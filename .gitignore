@@ -1,0 +1,51 @@
+# rust
+target/
+build/
+**/*.rs.bk
+*.profraw
+*.profdata
+lcov.info
+
+# screens
+apps/ui/dist/
+apps/ui/pkg/
+apps/ui/js/*/dist/
+node_modules
+
+# tests
+coverage/
+playwright-report/
+test-results/
+blob-report/
+**/snapshots/*.snap.new
+**/*.pending-snap
+
+# local data (app store, vault key, exports)
+.data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+secret.key
+
+# env
+.env
+.env.*
+!.env.example
+
+# logs
+logs/
+*.log
+
+# claude local
+.claude/settings.local.json
+
+# os / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
