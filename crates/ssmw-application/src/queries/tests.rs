@@ -819,3 +819,13 @@ async fn a_run_waits_for_short_work_but_not_for_another_run() {
 	});
 	assert!(matches!(refused, Err(Error::Conflict(_))), "{refused:?}");
 }
+
+#[tokio::test]
+async fn disconnecting_a_server_closes_its_windows() {
+	let h = harness().await;
+	let id = h.open().await.id;
+	h.workspace.close(h.connection).await.expect("disconnect");
+	assert!(matches!(h.workspace.queries.get(id).await, Err(Error::NotFound)));
+	let late = h.service.open(&h.workspace, h.connection, None).await;
+	assert!(late.is_err(), "nothing opens on a server that is gone");
+}

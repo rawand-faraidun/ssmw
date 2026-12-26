@@ -73,6 +73,7 @@ impl Workspace {
 
 	pub async fn close(&self, id: ConnectionId) -> Result<()> {
 		let conn = self.open.lock().await.remove(&id).ok_or(Error::NotFound)?;
+		self.queries.close_of(id).await;
 		close(conn).await;
 		Ok(())
 	}

@@ -146,6 +146,20 @@ impl QueryWindows {
 		Ok(Reservation(&self.opening))
 	}
 
+	/// The windows of a server that is being disconnected.
+	pub(crate) async fn close_of(&self, connection: ConnectionId) {
+		let its: Vec<_> = {
+			let mut open = self.open.lock().await;
+			open
+				.extract_if(|_, w| w.connection == connection)
+				.map(|(_, w)| w)
+				.collect()
+		};
+		for window in its {
+			close(window).await;
+		}
+	}
+
 	pub(crate) async fn close_all(&self) {
 		let all: Vec<_> = self.open.lock().await.drain().map(|(_, w)| w).collect();
 		for window in all {
@@ -339,6 +353,11 @@ impl QueryService {
 		});
 		workspace.queries.open.lock().await.insert(opened.id, window);
 		drop(reservation);
+		// The server was disconnected while this window opened: its connection goes too.
+		if let Err(gone) = workspace.get(connection).await {
+			workspace.queries.close_of(connection).await;
+			return Err(gone);
+		}
 		Ok(opened)
 	}
 

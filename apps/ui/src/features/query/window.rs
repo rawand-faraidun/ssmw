@@ -396,6 +396,11 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 	spawn_local(async move {
 		match api.call(QueryCall::Open { connection, database }).await {
 			Ok(Reply::QueryOpened { query, database, spid }) => {
+				// The window was closed meanwhile: nobody else knows of this connection.
+				if session.try_get_untracked().is_none() {
+					let _ = api.call(QueryCall::Close { query }).await;
+					return;
+				}
 				current_db.set(database);
 				// The connection starts with SQL Server's defaults: the user's own go on before anything runs.
 				let wanted = defaults.map(|d| {
@@ -421,7 +426,9 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 						}),
 					}
 				}
-				session.set(Session::Open { query, spid });
+				if session.try_set(Session::Open { query, spid }).is_some() {
+					let _ = api.call(QueryCall::Close { query }).await;
+				}
 			}
 			Ok(_) => session.set(Session::Failed(t!("unexpected reply").into())),
 			Err(e) => session.set(Session::Failed(e.message)),
