@@ -22,7 +22,7 @@ const COMMANDS: &[&str] = &[
 fn main() {
 	let mut commands = COMMANDS.to_vec();
 	if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "macos") {
-		commands.push("set_menu");
+		commands.extend(["second_key", "set_menu"]);
 	}
 	if std::env::var_os("CARGO_FEATURE_SMOKE").is_some() {
 		commands.push("smoke");

@@ -328,6 +328,14 @@ const mouse = {
 		mouse.held = null
 	}
 }
+// What a page copies outside a real click goes nowhere, and the clipboard is the user's: tell the test, copy nothing.
+const reallyCopy = Document.prototype.execCommand
+Document.prototype.execCommand = function (command, ...more) {
+	if (command !== 'copy' || !mac()) return reallyCopy.call(this, command, ...more)
+	const event = new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: new DataTransfer() })
+	active()?.dispatchEvent(event)
+	return true
+}
 const keyboard = {
 	async press(keys) {
 		const names = keys.split('+').map(key => {

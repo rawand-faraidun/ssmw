@@ -63,6 +63,32 @@
 		}
 	}
 
+	// The keys of two parts, ⌘K ⌘C and the like: the menu bar must leave the second one to the editor (src/menu.rs).
+	if (system === 'macos') {
+		let waiting = 0
+		const over = () => {
+			clearTimeout(waiting)
+			waiting = 0
+			invoke('second_key', { waiting: false })
+		}
+		addEventListener(
+			'keydown',
+			event => {
+				if (['Meta', 'Shift', 'Control', 'Alt'].includes(event.key)) {
+					return
+				}
+				if (waiting) {
+					over()
+				} else if (event.metaKey && event.code === 'KeyK' && !event.shiftKey && !event.altKey) {
+					// As long as the editor waits.
+					waiting = setTimeout(over, 4000)
+					invoke('second_key', { waiting: true })
+				}
+			},
+			true
+		)
+	}
+
 	const listeners = new Map()
 	// What happened before the page listens waits for it.
 	const waiting = []

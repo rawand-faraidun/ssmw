@@ -101,6 +101,8 @@ fn main() -> ExitCode {
 			commands::piece_of_file,
 			commands::read_file,
 			#[cfg(target_os = "macos")]
+			menu::second_key,
+			#[cfg(target_os = "macos")]
 			menu::set_menu,
 			commands::start_file,
 			#[cfg(feature = "smoke")]

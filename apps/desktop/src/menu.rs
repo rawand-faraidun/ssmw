@@ -100,6 +100,13 @@ impl Bar {
 		}
 	}
 
+	/// The same to look at, but no key chooses anything.
+	fn without_keys(&self) -> Self {
+		let mut bar = self.clone();
+		bar.menus = bar.menus.iter().map(List::without_keys).collect();
+		bar
+	}
+
 	fn build(&self, app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 		let menu = Menu::new(app)?;
 		menu.append(&self.own_menu(app)?)?;
@@ -145,6 +152,36 @@ impl Bar {
 }
 
 impl List {
+	fn without_keys(&self) -> Self {
+		let line = |line: &Line| match line {
+			Line::Own { name, .. } => Line::Action {
+				name: name.clone(),
+				number: 0,
+				keys: None,
+				enabled: false,
+				checked: None,
+			},
+			Line::Sub(list) => Line::Sub(list.without_keys()),
+			Line::Action {
+				name,
+				number,
+				enabled,
+				checked,
+				..
+			} => Line::Action {
+				name: name.clone(),
+				number: *number,
+				keys: None,
+				enabled: *enabled,
+				checked: *checked,
+			},
+		};
+		Self {
+			name: self.name.clone(),
+			items: self.items.iter().map(|item| item.as_ref().map(line)).collect(),
+		}
+	}
+
 	fn build(&self, app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
 		let menu = Submenu::new(app, &self.name, true)?;
 		for line in &self.items {
@@ -221,6 +258,22 @@ pub(crate) async fn set_menu(app: AppHandle, menu: Bar) -> Result<(), String> {
 		}
 		*shown = Some(menu.clone());
 	}
+	put(&app, menu)
+}
+
+/// The page got ⌘K, the first key of two, or it has the second. macOS asks the menu bar about keys with ⌘ before the
+/// page, so ⌘K ⌘C would copy in place of turning lines into comments.
+#[tauri::command]
+pub(crate) async fn second_key(app: AppHandle, waiting: bool) -> Result<(), String> {
+	let shown = {
+		let shown = app.state::<Shown>();
+		let shown = shown.0.lock().unwrap_or_else(PoisonError::into_inner);
+		shown.clone().unwrap_or_else(Bar::first)
+	};
+	put(&app, if waiting { shown.without_keys() } else { shown })
+}
+
+fn put(app: &AppHandle, menu: Bar) -> Result<(), String> {
 	let handle = app.clone();
 	// At once, not one trip to the main thread for each entry.
 	app
@@ -272,5 +325,11 @@ mod tests {
 		assert_eq!(items[1], None);
 		assert!(matches!(&items[2], Some(Line::Own { own: Own::Copy, .. })));
 		assert!(matches!(&items[3], Some(Line::Sub(theme)) if theme.items.len() == 1));
+		let quiet = bar.without_keys();
+		assert!(quiet.menus[0].items.iter().flatten().all(|line| match line {
+			Line::Own { .. } => false,
+			Line::Action { keys, .. } => keys.is_none(),
+			Line::Sub(_) => true,
+		}));
 	}
 }
