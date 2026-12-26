@@ -61,6 +61,24 @@ laptop. To run the SQL Server suites against one, seed it and point the tests at
 that go-sqlcmd rejects: seed it with `SSMW_DEV_SQLCMD_ENCRYPT=disable cargo xtask seed-db` (SSMW itself connects
 fine).
 
+## The desktop app
+
+It is built on the system it is for. Linux needs the libraries of its web view, which the dev image has; macOS needs
+Xcode's command line tools, Windows the Visual Studio build tools.
+
+| Command | What it does |
+|---|---|
+| `cargo xtask desktop dev` | Starts the app from this source (`-- --data-dir <folder>`: with its own data) |
+| `cargo xtask desktop check` | Clippy and its tests; `cargo xtask check` runs it where the libraries are |
+| `cargo xtask desktop smoke` | Starts the real app twice on an empty data folder and lets `apps/desktop/tests/*.js` drive it from inside the page: keys, files, a server, closing. With `SSMW_TEST_SQL_SERVER` and `MSSQL_SA_PASSWORD` also on that server |
+| `cargo xtask desktop build` | The app and its installers in `target/release/bundle`: `.dmg`, Windows installer, `.deb` and AppImage |
+
+The screens are built first when their source changed; that needs trunk and wasm-opt (`cargo xtask doctor`). Without them
+build the screens in the dev image (`cargo xtask ui`): the folder is the same. On Linux without a display, put
+`xvfb-run -a dbus-run-session --` before the smoke test; `SSMW_SMOKE_CLIPBOARD=1` lets it use the clipboard.
+
+An unsigned build is for the computer it was made on. How releases are signed is in [release.md](release.md).
+
 ## Snapshot tests
 
 The script generators in `ssmw-scripting` keep whole-script snapshots next to their tests

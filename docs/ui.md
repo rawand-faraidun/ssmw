@@ -46,6 +46,20 @@ Everything that can take long or fail says so where it happens, and in the notif
 | Results grid: change the cell in place / keep / cancel / next cell / NULL | F2 or double-click / Enter / Esc / Tab, Shift+Tab / Ctrl+0 |
 | Command palette (servers, windows and the shell's actions by name) | F1, Ctrl/Cmd+Shift+P (Firefox keeps Ctrl+Shift+P: use F1) |
 
+In the desktop app SSMS's own keys work, and the stand-ins above too:
+
+| Action | Keys |
+|---|---|
+| New query | Ctrl+N |
+| Results to text; without a query window in front: find object | Ctrl+T |
+| Next / previous window | Ctrl+Tab / Ctrl+Shift+Tab |
+| Close the window in front | Ctrl+F4 |
+| `sp_who` / `sp_lock` | Ctrl+1 / Ctrl+2 |
+
+On a Mac Cmd takes the place of Ctrl. Different there: Cmd+W closes the window in front, Cmd+. stops a query, Ctrl+M (not
+Cmd) includes the actual plan, Cmd+, opens Settings. The menus are in the menu bar of macOS; they show only keys with Cmd,
+because a key in that menu bar never reaches the page.
+
 Browser-reserved shortcuts get documented alternatives. Browsers don't let a page take Ctrl+N, Ctrl+T, Ctrl+W,
 Ctrl+Tab or Ctrl+1…9, so SSMS's Ctrl+1 (`sp_who`) / Ctrl+2 (`sp_lock`) query shortcuts and Ctrl+F4 / Ctrl+Tab window
 keys aren't available: close a tab with its ✕ or Delete, switch windows with the tab strip or the command palette.

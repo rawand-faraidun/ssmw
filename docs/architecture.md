@@ -32,7 +32,7 @@ browser reuses them (protocol types, T-SQL lexer/completion, plan parser).
 | `ssmw-adapter-sqlite` | SSMW's own store: users, saved connections and logins, history, settings. |
 | `ssmw-adapter-crypto` | Credential vault (XChaCha20-Poly1305) and password hashing (Argon2id). |
 | `ssmw-adapter-entra` | Placeholder (empty). Planned: Microsoft Entra ID tokens for Azure SQL. Access tokens you paste already work through `ssmw-adapter-mssql`. |
-| `ssmw-adapter-http` | Axum router: health, `/ws` protocol endpoint, embedded UI, security headers. |
+| `ssmw-adapter-http` | Axum router: health, `/ws` protocol endpoint, embedded UI, security headers, and the door of the desktop app. |
 | `ssmw-ui-kit` | Shared Leptos components: the confirm dialog (`Confirm`, `ConfirmHost`), menus, icons, focus handling and sortable table headers (`SortHead`, `sort_rows`); and the texts' language (`t!`, `tn!`, see [languages.md](languages.md)). Knows nothing about SQL Server or the protocol. |
 | `ssmw-host` | Starts SSMW for either product: `start(listener, HostConfig)` opens the data folder, wires the use cases and serves the embedded screens (`build.rs`) until its handle stops it. Reads no options and no environment. |
 | `apps/web` | The web product, program `ssmw`: options and environment, `ssmw admin`, health check, signals. |
@@ -99,6 +99,28 @@ admins also query and operate, admins administer SSMW. No use case checks a role
   them, and a layer in `ssmw-host` hands them to `AuditRecorder`, which queues them to one writer of SSMW's SQLite
   `audit_log` (`SSMW_AUDIT`). Scripts run in query windows go to the recorder directly, sealed. The use cases emit
   these events, not the transports, so every entry point is recorded the same way.
+
+## Desktop app
+
+`apps/desktop` starts `ssmw-host` in its own process on `127.0.0.1`, on a free port, and shows its screens in the
+system's web view (WKWebView, WebView2, WebKitGTK) through Tauri 2 ([ADR-0011](adr/0011-desktop-app.md)).
+
+- **Only its own window gets in** (`ssmw-adapter-http/src/door.rs`). Each start makes a secret; the window's first
+  address carries a ticket that works once and buys an `HttpOnly`, `SameSite=Strict` cookie. Every request needs the
+  cookie and the right `Host`, the WebSocket also the right `Origin`. Other programs, other users of the computer and web
+  pages get a 403.
+- **The page may call a short list of native commands** (`build.rs`), allowed at run time for this window and this
+  address. They cover what a web page can't do: file dialogs, notifications, links to the browser, the menu bar of
+  macOS, the question before closing. Everything else goes over the WebSocket, as in a browser.
+- **Files are numbers to the page.** It asks for a dialog, gets a number for what the user chose, and reads or writes that
+  one. A file is written beside its target and moved over it when it is complete.
+- **The web view keeps nothing.** What the page stores is mirrored to `page.json` in the data folder and given back at the
+  next start.
+- **The data folder** is the system's: `~/Library/Application Support/SSMW`, `%LOCALAPPDATA%\SSMW`,
+  `~/.local/share/ssmw`. The key for saved passwords is in the system's keychain. `--data-dir <folder>` starts a
+  separate SSMW with its key in a file.
+- The screens don't know which product shows them. What differs goes through `apps/ui/src/platform.rs` (and
+  `shortcuts.rs`: a browser keeps Ctrl+N and a few others of SSMS's keys, the app doesn't).
 
 ## Web UI
 
