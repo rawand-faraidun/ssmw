@@ -11,8 +11,7 @@ use ssmw_domain::reports::{
 };
 use ssmw_domain::server::Engine;
 use ssmw_protocol::{ConnectionId, DiagnosticsCall, Reply};
-use ssmw_ui_kit::{HeadColumn, Sort, SortHead, SortKey, icon, sort_rows, tr};
-use wasm_bindgen::JsCast;
+use ssmw_ui_kit::{HeadColumn, Sort, SortHead, SortKey, icon, sort_rows, tab_keys, tr};
 
 use crate::connection::{Api, use_link};
 use crate::documents::use_documents;
@@ -159,37 +158,6 @@ pub(crate) fn ServerReportsView(connection: ConnectionId) -> impl IntoView {
 			shown.update(|v| v.push(s));
 		}
 	};
-	let keys = move |ev: leptos::ev::KeyboardEvent| {
-		// Alt+arrows go back and forward in the browser: only plain keys move between tabs.
-		if ev.alt_key() || ev.ctrl_key() || ev.meta_key() || ev.shift_key() {
-			return;
-		}
-		let count = SECTIONS.len();
-		let at = SECTIONS
-			.iter()
-			.position(|x| x.0 == section.get_untracked())
-			.unwrap_or(0);
-		let rtl = document()
-			.document_element()
-			.and_then(|e| e.get_attribute("dir"))
-			.is_some_and(|d| d == "rtl");
-		let next = match ev.key().as_str() {
-			"ArrowRight" if rtl => at + count - 1,
-			"ArrowLeft" if !rtl => at + count - 1,
-			"ArrowRight" | "ArrowLeft" => at + 1,
-			"Home" => 0,
-			"End" => count - 1,
-			_ => return,
-		} % count;
-		ev.prevent_default();
-		let s = SECTIONS[next].0;
-		choose(s);
-		ssmw_ui_kit::refocus(
-			document()
-				.get_element_by_id(&tab_id(s))
-				.and_then(|el| el.dyn_into().ok()),
-		);
-	};
 	let panel = move |s: Section| match s {
 		Section::Dashboard => view! { <DashboardPanel connection=connection server=server azure_db=azure_db /> }.into_any(),
 		Section::TopQueries => {
@@ -205,7 +173,7 @@ pub(crate) fn ServerReportsView(connection: ConnectionId) -> impl IntoView {
 			<header class="page-head">
 				<h2>{title}</h2>
 			</header>
-			<div class="activity-tabs report-tabs" role="tablist" aria-label=t!("Reports") on:keydown=keys>
+			<div class="activity-tabs report-tabs" role="tablist" aria-label=t!("Reports") on:keydown=move |ev| tab_keys(&ev)>
 				{SECTIONS
 					.into_iter()
 					.map(|(s, name)| {

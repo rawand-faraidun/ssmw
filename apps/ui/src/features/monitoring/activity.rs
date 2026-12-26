@@ -7,7 +7,7 @@ use leptos::task::spawn_local;
 use ssmw_domain::activity::{KillOutcome, Process, Processes};
 use ssmw_domain::plan::Plan;
 use ssmw_protocol::{ConnectionId, DiagnosticsCall, Reply};
-use ssmw_ui_kit::{HeadColumn, Sort, SortHead, SortKey, icon, sort_rows, tr};
+use ssmw_ui_kit::{HeadColumn, KeyedRows, Sort, SortHead, SortKey, icon, sort_rows, tab_keys, tr};
 use wasm_bindgen::JsCast as _;
 
 use crate::connection::use_link;
@@ -443,7 +443,7 @@ pub(crate) fn ActivityMonitor(doc: u32, connection: ConnectionId) -> impl IntoVi
 			<div class="activity-lists">
 				<section class="activity-list">
 					<div class="activity-bar">
-						<div class="activity-tabs" role="tablist" aria-label=t!("Lists")>
+						<div class="activity-tabs" role="tablist" aria-label=t!("Lists") on:keydown=move |ev| tab_keys(&ev)>
 							{Tab::ALL
 								.into_iter()
 								.map(|(t, name)| {
@@ -452,6 +452,7 @@ pub(crate) fn ActivityMonitor(doc: u32, connection: ConnectionId) -> impl IntoVi
 											role="tab"
 											id=format!("activity-{doc}-{t:?}")
 											aria-selected=move || (tab.get() == t).to_string()
+											tabindex=move || if tab.get() == t { "0" } else { "-1" }
 											on:click=move |_| tab.set(t)
 										>
 											{tr(name)}
@@ -569,21 +570,11 @@ pub(crate) fn ActivityMonitor(doc: u32, connection: ConnectionId) -> impl IntoVi
 											<SortHead columns=COLUMNS.to_vec() sort=sort />
 										</thead>
 										<tbody>
-											<For
-												each=rows
-												key=|p| (
-													p.session_id,
-													p.login_time.clone(),
-													p.status.clone(),
-													p.cpu_ms,
-													p.wait_ms,
-													p.blocked_by,
-													p.open_transactions,
-												)
-												let:p
-											>
-												{process_row(&p, selected)}
-											</For>
+											<KeyedRows
+												rows=Signal::derive(rows)
+												key=|p: &Process| (p.session_id, p.login_time.clone())
+												row=move |p| process_row(p, selected)
+											/>
 										</tbody>
 									</table>
 								}
@@ -695,9 +686,8 @@ impl Tab {
 	];
 }
 
-fn process_row(p: &Process, selected: RwSignal<Option<i32>>) -> impl IntoView + use<> {
-	let id = p.session_id;
-	let (mark, state) = state(p);
+fn process_row(process: Memo<Process>, selected: RwSignal<Option<i32>>) -> impl IntoView {
+	let id = process.with_untracked(|p| p.session_id);
 	view! {
 		<tr
 			class:selected=move || selected.get() == Some(id)
@@ -711,28 +701,35 @@ fn process_row(p: &Process, selected: RwSignal<Option<i32>>) -> impl IntoView + 
 				}
 			}
 		>
-			<td class="num">
-				<strong>{id}</strong>
-			</td>
-			<td>{p.login.clone()}</td>
-			<td>{p.database.clone()}</td>
-			<td>
-				<i class=format!("session-mark {mark}") />
-				{state}
-				{p.head_blocker.then_some(t!(", holds up others"))}
-			</td>
-			<td>{p.command.clone()}</td>
-			<td class="mono">{p.wait_type.clone()}</td>
-			<td class="num">{(p.wait_ms > 0).then(|| p.wait_ms.to_string())}</td>
-			<td>{blocked_text(p)}</td>
-			<td class="num">{count(p.cpu_ms)}</td>
-			<td class="num">{count(p.reads)}</td>
-			<td class="num">{count(p.writes)}</td>
-			<td class="num">{(p.open_transactions > 0).then(|| p.open_transactions.to_string())}</td>
-			<td class="num">{p.percent_complete.map(|v| format!("{v:.0}"))}</td>
-			<td>{p.program.clone()}</td>
-			<td>{p.host.clone()}</td>
+			{move || process.with(process_cells)}
 		</tr>
+	}
+}
+
+fn process_cells(p: &Process) -> impl IntoView + use<> {
+	let (mark, state) = state(p);
+	view! {
+		<td class="num">
+			<strong>{p.session_id}</strong>
+		</td>
+		<td>{p.login.clone()}</td>
+		<td>{p.database.clone()}</td>
+		<td>
+			<i class=format!("session-mark {mark}") />
+			{state}
+			{p.head_blocker.then_some(t!(", holds up others"))}
+		</td>
+		<td>{p.command.clone()}</td>
+		<td class="mono">{p.wait_type.clone()}</td>
+		<td class="num">{(p.wait_ms > 0).then(|| p.wait_ms.to_string())}</td>
+		<td>{blocked_text(p)}</td>
+		<td class="num">{count(p.cpu_ms)}</td>
+		<td class="num">{count(p.reads)}</td>
+		<td class="num">{count(p.writes)}</td>
+		<td class="num">{(p.open_transactions > 0).then(|| p.open_transactions.to_string())}</td>
+		<td class="num">{p.percent_complete.map(|v| format!("{v:.0}"))}</td>
+		<td>{p.program.clone()}</td>
+		<td>{p.host.clone()}</td>
 	}
 }
 

@@ -1449,7 +1449,12 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 	};
 	let output_tab = move |which: Pane, label: &'static str, name: &'static str| {
 		view! {
-			<button role="tab" aria-selected=move || (pane.get() == which).to_string() on:click=move |_| pane.set(which)>
+			<button
+				role="tab"
+				aria-selected=move || (pane.get() == which).to_string()
+				tabindex=move || if pane.get() == which { "0" } else { "-1" }
+				on:click=move |_| pane.set(which)
+			>
 				{icon(name)}
 				{label}
 			</button>
@@ -1684,7 +1689,12 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 			</div>
 			<section class="query-output">
 				<div class="output-bar">
-					<div class="output-tabs" role="tablist" aria-label=t!("Output")>
+					<div
+						class="output-tabs"
+						role="tablist"
+						aria-label=t!("Output")
+						on:keydown=move |ev| ssmw_ui_kit::tab_keys(&ev)
+					>
 						{output_tab(Pane::Results, t!("Results"), "table-2")}
 						{output_tab(Pane::Messages, t!("Messages"), "message-square-text")}
 						<Show when=move || !plans.with(Vec::is_empty)>{output_tab(Pane::Plan, t!("Execution plan"), "map")}</Show>

@@ -5,7 +5,7 @@
 use leptos::prelude::*;
 use ssmw_domain::identity::User;
 use ssmw_domain::objects::{NodeState, ObjectNode, ObjectRef};
-use ssmw_ui_kit::{Mark, Question, icon, toward};
+use ssmw_ui_kit::{Mark, Question, icon};
 
 use crate::connection::{Api, Link, LinkState};
 use crate::documents::{DocKind, Documents};
@@ -580,56 +580,23 @@ fn workspace_tab_id(owner: Option<ssmw_protocol::ConnectionId>) -> String {
 	owner.map_or_else(|| "ws-tab-home".to_owned(), |c| format!("ws-tab-{c}"))
 }
 
-/// Arrow keys, Home and End move between the tabs of a tablist (and select them); Delete closes the focused one.
+/// Arrows, Home and End go from tab to tab ([`ssmw_ui_kit::tab_keys`]); Delete closes the one with the focus.
 fn tab_keys(ev: &leptos::ev::KeyboardEvent) {
 	use wasm_bindgen::JsCast;
-	let key = ev.key();
-	if !matches!(key.as_str(), "ArrowLeft" | "ArrowRight" | "Home" | "End" | "Delete") {
+	if ev.key() != "Delete" {
+		ssmw_ui_kit::tab_keys(ev);
 		return;
 	}
-	let Some(tab) = ev.target().and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok()) else {
-		return;
-	};
-	if key == "Delete" {
-		if let Some(close) = tab
-			.parent_element()
-			.and_then(|w| w.query_selector(".tab-close").ok().flatten())
-			.and_then(|c| c.dyn_into::<web_sys::HtmlElement>().ok())
-		{
-			ev.prevent_default();
-			close.click();
-		}
-		return;
+	if let Some(close) = ev
+		.target()
+		.and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+		.and_then(|tab| tab.parent_element())
+		.and_then(|w| w.query_selector(".tab-close").ok().flatten())
+		.and_then(|c| c.dyn_into::<web_sys::HtmlElement>().ok())
+	{
+		ev.prevent_default();
+		close.click();
 	}
-	let Some(list) = tab.closest("[role=tablist]").ok().flatten() else {
-		return;
-	};
-	// The tabs, one per wrapper (walking siblings needs no extra web-sys features).
-	let mut all = Vec::new();
-	let mut wrapper = list.first_element_child();
-	while let Some(w) = wrapper {
-		if let Some(t) = w
-			.query_selector("[role=tab]")
-			.ok()
-			.flatten()
-			.and_then(|t| t.dyn_into::<web_sys::HtmlElement>().ok())
-		{
-			all.push(t);
-		}
-		wrapper = w.next_element_sibling();
-	}
-	let Some(here) = all.iter().position(|t| *t == tab) else {
-		return;
-	};
-	let next = match toward(&key) {
-		"ArrowLeft" => (here + all.len() - 1) % all.len(),
-		"ArrowRight" => (here + 1) % all.len(),
-		"Home" => 0,
-		_ => all.len() - 1,
-	};
-	ev.prevent_default();
-	let _ = all[next].focus();
-	all[next].click();
 }
 
 /// The Connections home, then one tab per open server (environment-colored and labelled), closing = disconnecting.

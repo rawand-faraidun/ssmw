@@ -5,7 +5,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use ssmw_domain::agent::{Job, JobAction, JobRun};
 use ssmw_protocol::{AgentCall, ConnectionId, Reply};
-use ssmw_ui_kit::{HeadColumn, Sort, SortHead, SortKey, icon, sort_rows};
+use ssmw_ui_kit::{HeadColumn, KeyedRows, Sort, SortHead, SortKey, icon, sort_rows};
 
 use crate::connection::use_link;
 use crate::documents::use_documents;
@@ -299,6 +299,30 @@ pub(crate) fn JobActivityMonitor(doc: u32, connection: ConnectionId) -> impl Int
 		list
 	};
 
+	let job_row = move |job: Memo<Job>| {
+		let id = StoredValue::new(job.with_untracked(|j| j.id.clone()));
+		let choose = move || {
+			selected.set(Some(id.get_value()));
+			load_history(id.get_value());
+		};
+		view! {
+			<tr
+				class:selected=move || selected.with(|s| s.as_deref() == Some(id.get_value().as_str()))
+				class:dimmed=move || job.with(|j| !j.enabled)
+				tabindex="0"
+				on:click=move |_| choose()
+				on:keydown=move |ev| {
+					if ev.key() == "Enter" || ev.key() == " " {
+						ev.prevent_default();
+						choose();
+					}
+				}
+			>
+				{move || job.with(job_cells)}
+			</tr>
+		}
+	};
+
 	view! {
 		<div class="page-form activity-monitor" role="region" aria-label=t!("Job Activity Monitor")>
 			<header class="page-head">
@@ -357,52 +381,7 @@ pub(crate) fn JobActivityMonitor(doc: u32, connection: ConnectionId) -> impl Int
 						<SortHead columns=JOB_COLUMNS.to_vec() sort=sort />
 					</thead>
 					<tbody>
-						<For
-							each=rows
-							key=|j| (j.id.clone(), j.enabled, j.status.clone(), j.current_step.clone(), j.last_run.clone())
-							let:job
-						>
-							{
-								let id = job.id.clone();
-								let selected_id = id.clone();
-								let status = match &job.current_step {
-									Some((step, name)) => t!("{0} (step {step}: {name})", 0 = job.status, step = step, name = name),
-									None => job.status.clone(),
-								};
-								let outcome = job.last_outcome.clone().unwrap_or_default();
-								view! {
-									<tr
-										class=move || if selected.get().as_deref() == Some(selected_id.as_str()) { "selected" } else { "" }
-										class:dimmed=!job.enabled
-										tabindex="0"
-										on:click={
-											let id = id.clone();
-											move |_| {
-												selected.set(Some(id.clone()));
-												load_history(id.clone());
-											}
-										}
-										on:keydown=move |ev| {
-											if ev.key() == "Enter" || ev.key() == " " {
-												ev.prevent_default();
-												selected.set(Some(id.clone()));
-												load_history(id.clone());
-											}
-										}
-									>
-										<td>{job.name.clone()}</td>
-										<td>{if job.enabled { t!("Yes") } else { t!("No") }}</td>
-										<td>{status}</td>
-										<td class=outcome_class(&outcome)>{outcome.clone()}</td>
-										<td>{job.last_run.clone()}</td>
-										<td class="num">{job.last_duration_s.map(duration)}</td>
-										<td>{job.next_run.clone()}</td>
-										<td>{job.category.clone()}</td>
-										<td>{job.owner.clone()}</td>
-									</tr>
-								}
-							}
-						</For>
+						<KeyedRows rows=Signal::derive(rows) key=|j: &Job| j.id.clone() row=job_row />
 					</tbody>
 				</table>
 			</div>
@@ -569,6 +548,25 @@ pub(crate) fn JobActivityMonitor(doc: u32, connection: ConnectionId) -> impl Int
 				)
 			}}
 		</div>
+	}
+}
+
+fn job_cells(job: &Job) -> impl IntoView + use<> {
+	let status = match &job.current_step {
+		Some((step, name)) => t!("{0} (step {step}: {name})", 0 = job.status, step = step, name = name),
+		None => job.status.clone(),
+	};
+	let outcome = job.last_outcome.clone().unwrap_or_default();
+	view! {
+		<td>{job.name.clone()}</td>
+		<td>{if job.enabled { t!("Yes") } else { t!("No") }}</td>
+		<td>{status}</td>
+		<td class=outcome_class(&outcome)>{outcome.clone()}</td>
+		<td>{job.last_run.clone()}</td>
+		<td class="num">{job.last_duration_s.map(duration)}</td>
+		<td>{job.next_run.clone()}</td>
+		<td>{job.category.clone()}</td>
+		<td>{job.owner.clone()}</td>
 	}
 }
 

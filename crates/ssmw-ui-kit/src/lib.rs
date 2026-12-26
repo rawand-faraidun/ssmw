@@ -13,7 +13,9 @@ pub mod focus;
 pub mod icon;
 pub mod keys;
 pub mod menu;
+pub mod rows;
 pub mod table;
+pub mod tabs;
 
 pub use confirm::{Confirm, ConfirmHost, Place, Question, Tone, use_confirm};
 pub use dialog::Dialog;
@@ -22,4 +24,6 @@ pub use i18n::{known, rtl, start_edge, toward, tr, tr_dyn};
 pub use icon::{Mark, icon};
 pub use keys::{key_label, write_keys_with};
 pub use menu::{Menu, MenuItem};
+pub use rows::KeyedRows;
 pub use table::{HeadColumn, Sort, SortHead, SortKey, next_sort, sort_rows};
+pub use tabs::tab_keys;
