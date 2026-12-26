@@ -145,11 +145,9 @@ test('a long run that finishes while the page is in the background notifies', as
 	expect(body).toBe('Completed successfully.')
 })
 
-test('the menu bar works with the keyboard, and zooming changes the size of everything', async ({ page }) => {
+test('the menu bar works with the keyboard', async ({ page }) => {
 	test.skip(inApp, 'loads the page again, or changes what a browser does')
 	await signIn(page)
-	const rootSize = () => page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize))
-	expect(await rootSize()).toBeCloseTo(81, 1)
 	// F10 goes to the names, the arrows along them and into a menu; Left and Right move to the menu beside it.
 	await page.keyboard.press('F10')
 	const name = (text: string) => page.locator('.menubar').getByRole('menuitem', { name: text, exact: true })
@@ -167,12 +165,19 @@ test('the menu bar works with the keyboard, and zooming changes the size of ever
 	await expect(page.getByRole('menuitem', { name: 'Zoom' })).toBeFocused()
 	await page.keyboard.press('Escape')
 	await expect(name('View')).toBeFocused()
+})
 
+test('zooming changes the size of everything', async ({ page }) => {
+	await signIn(page)
+	const rootSize = () => page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize))
+	expect(await rootSize()).toBeCloseTo(81, 1)
 	// 100% is 81% of the design size: 125% is 101.25px to the rem, 110% is 89.1px.
 	await menu(page, 'View', 'Zoom', '125%')
 	await expect.poll(rootSize).toBeCloseTo(101.25, 1)
-	await page.reload()
-	await expect.poll(rootSize).toBeCloseTo(101.25, 1)
+	if (!inApp) {
+		await page.reload()
+		await expect.poll(rootSize).toBeCloseTo(101.25, 1)
+	}
 	await page.keyboard.press('Control+Alt+-')
 	await expect.poll(rootSize).toBeCloseTo(89.1, 1)
 	await page.keyboard.press('Control+Alt+0')

@@ -495,6 +495,7 @@ const ELEMENTS = {
 		const is = e?.getAttribute(name) ?? null
 		return [is !== null && (value instanceof RegExp ? value.test(is) : is === value), is]
 	},
+	toHaveClass: ([e], pattern) => [Boolean(e) && pattern.test(e.className), e?.className],
 	toHaveText: ([e], should) => [
 		Boolean(e) && (should instanceof RegExp ? should.test(text(e)) : text(e) === squash(should)),
 		text(e)
