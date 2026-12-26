@@ -5104,9 +5104,14 @@
 @layer components {
 	.home {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 3.84rem;
+		grid-template-columns: minmax(0, 1fr);
 		height: 100%;
 		background: var(--desk);
+	}
+
+	/* The column of the panel exists only with the panel: without servers the page has the whole width. */
+	.home:has(> .home-panel) {
+		grid-template-columns: minmax(0, 1fr) 3.84rem;
 	}
 
 	.home-main {
@@ -5122,12 +5127,20 @@
 		flex: none;
 	}
 
+	.home-main > .blank {
+		flex: 1 0 auto;
+	}
+
 	.home-bar,
 	.home-filters {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.08rem;
+	}
+
+	.home-filters[hidden] {
+		display: none;
 	}
 
 	.home-bar h1 {
@@ -5204,6 +5217,10 @@
 
 	.home .blank .mark {
 		color: var(--accent);
+	}
+
+	.home .blank button {
+		margin-block-start: 0.08rem;
 	}
 
 	.home-section {
@@ -5674,7 +5691,8 @@
 	}
 
 	@media (width < 1100px) {
-		.home {
+		.home,
+		.home:has(> .home-panel) {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: auto;
 			overflow: auto;

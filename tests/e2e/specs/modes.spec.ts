@@ -23,6 +23,12 @@ test('the link in the log makes the first administrator, and wrong passwords loc
 	await ready(page)
 	expect(new URL(page.url()).search).toBe('')
 
+	// No server yet: the page has the whole width, and no search for nothing.
+	const home = await page.locator('.home').boundingBox()
+	const blank = await page.locator('.home .blank').boundingBox()
+	expect(blank && home && Math.abs(blank.x + blank.width / 2 - (home.x + home.width / 2))).toBeLessThan(2)
+	await expect(page.getByRole('searchbox', { name: 'Search servers' })).toBeHidden()
+
 	// The link works once.
 	await page.getByRole('menuitem', { name: 'File', exact: true }).click()
 	await page.getByRole('menuitem', { name: 'Sign out' }).click()

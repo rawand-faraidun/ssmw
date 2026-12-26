@@ -666,6 +666,7 @@ pub(crate) fn Home() -> impl IntoView {
 			.map(|(_, server)| crate::lazy::server_editor(server, groups.get_untracked(), EditorPlace { panel, on_done }))
 	};
 	let is_editing = Memo::new(move |_| editing.with(Option::is_some));
+	let nothing_saved = Memo::new(move |_| loaded.get() && servers.with(Vec::is_empty));
 	view! {
 		<div class="home">
 			<section class="home-main" aria-label=t!("Servers") node_ref=main>
@@ -701,7 +702,7 @@ pub(crate) fn Home() -> impl IntoView {
 						{t!("New server")}
 					</button>
 				</header>
-				<div class="home-filters" role="group" aria-label=t!("Filter")>
+				<div class="home-filters" role="group" aria-label=t!("Filter") hidden=nothing_saved>
 					<label class="search-field">
 						{icon("search")}
 						<input
@@ -750,7 +751,7 @@ pub(crate) fn Home() -> impl IntoView {
 					</p>
 				</Show>
 				{editor}
-				<Show when=move || loaded.get() && servers.with(Vec::is_empty) && !is_editing.get()>
+				<Show when=move || nothing_saved.get() && !is_editing.get()>
 					<div class="blank">
 						<Mark />
 						<strong>{t!("No saved servers yet.")}</strong>
