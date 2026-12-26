@@ -1,0 +1,10 @@
+{
+	"name": "@ssmw/e2e",
+	"description": "Playwright smoke tests against a running SSMW (BASE_URL) with the dev SQL Server.",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"devDependencies": {
+		"@playwright/test": "1.65.0"
+	}
+}
