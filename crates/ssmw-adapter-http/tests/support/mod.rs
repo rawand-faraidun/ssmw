@@ -132,6 +132,7 @@ async fn app_with(
 			max_upload_bytes: 1_048_576,
 			keepalive,
 			session_grace: std::time::Duration::from_secs(300),
+			stop: ssmw_adapter_http::Stop::default(),
 		},
 		Services {
 			auth,

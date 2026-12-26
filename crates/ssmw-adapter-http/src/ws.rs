@@ -79,8 +79,11 @@ pub(crate) async fn upgrade(State(state): State<Arc<AppState>>, headers: HeaderM
 			.then(|| session_token(&headers))
 			.flatten(),
 	};
-	ws.max_message_size(MAX_FRAME_LEN)
-		.on_upgrade(move |socket| run(state, user, owner, socket))
+	let guard = state.config.stop.guard();
+	ws.max_message_size(MAX_FRAME_LEN).on_upgrade(move |socket| async move {
+		run(state, user, owner, socket).await;
+		drop(guard);
+	})
 }
 
 /// Milliseconds since `since`, for the "last frame written" clock shared with the writer task.
@@ -186,15 +189,14 @@ async fn run(state: Arc<AppState>, user: User, owner: Owner, socket: WebSocket) 
 	let mut greeted = false;
 	loop {
 		let message = tokio::select! {
-			message = stream.next() => {
-				let Some(Ok(message)) = message else { break };
-				message
-			}
+			message = stream.next() => { let Some(Ok(message)) = message else { break }; message }
 			// The page reconnected on a new socket and wants its workspace: this socket is dead to it.
 			() = release.cancelled() => {
 				tracing::debug!(user = %user.username.as_str(), "websocket superseded by a reconnect");
 				break;
 			}
+			// SSMW stops: there will be nothing to come back to.
+			() = state.config.stop.begun() => { leaving = true; break; }
 			_ = ping.tick() => {
 				if silent(heard, started, &written, keepalive.silence_limit) {
 					tracing::debug!(user = %user.username.as_str(), "websocket silent; closing");

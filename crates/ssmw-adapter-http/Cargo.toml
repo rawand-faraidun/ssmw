@@ -12,6 +12,7 @@ publish.workspace = true
 [dependencies]
 async-trait = { workspace = true }
 axum = { workspace = true }
+flate2 = { workspace = true }
 futures-util = { workspace = true }
 serde = { workspace = true }
 ssmw-application = { workspace = true }

@@ -8,32 +8,23 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 publish.workspace = true
-build = "build.rs"
 
 [[bin]]
 name = "ssmw"
 path = "src/main.rs"
 
 [dependencies]
-axum = { workspace = true }
 clap = { workspace = true }
 mimalloc = { workspace = true }
 ssmw-adapter-crypto = { workspace = true }
-ssmw-adapter-http = { workspace = true }
-ssmw-adapter-mssql = { workspace = true }
 ssmw-adapter-sqlite = { workspace = true }
 ssmw-application = { workspace = true }
 ssmw-domain = { workspace = true }
-ssmw-protocol = { workspace = true }
+ssmw-host = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 zeroize = { workspace = true }
-
-[build-dependencies]
-brotli = { workspace = true }
-flate2 = { workspace = true }
-sha2 = { workspace = true }
 
 [lints]
 workspace = true

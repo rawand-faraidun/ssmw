@@ -20,7 +20,8 @@ const KEY_LEN: usize = 32;
 /// Where the master key came from (logged at startup, never the key itself).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeySource {
-	Environment,
+	/// Handed over by the product (an environment variable, the system's keychain).
+	Given,
 	ExistingFile,
 	GeneratedFile,
 }
@@ -44,21 +45,21 @@ impl Vault {
 		}
 	}
 
-	/// From `SSMW_SECRET_KEY` (base64 of 32 bytes) when given, otherwise from `key_file`, generating it (mode 0600)
+	/// From the key handed over (base64 of 32 bytes), otherwise from `key_file`, generating it (mode 0600)
 	/// on first start.
-	pub fn load(env_key: Option<&str>, key_file: &Path) -> Result<(Self, KeySource)> {
-		if env_key.is_some() || key_file.exists() {
-			return Self::existing(env_key, key_file);
+	pub fn load(given: Option<&str>, key_file: &Path) -> Result<(Self, KeySource)> {
+		if given.is_some() || key_file.exists() {
+			return Self::existing(given, key_file);
 		}
 		let text = Self::new_key_text()?;
 		write_key_file(key_file, &text)?;
 		Ok((Self::from_text(&text)?, KeySource::GeneratedFile))
 	}
 
-	/// The key in use: `SSMW_SECRET_KEY` when given, else `key_file` (never generated).
-	pub fn existing(env_key: Option<&str>, key_file: &Path) -> Result<(Self, KeySource)> {
-		if let Some(text) = env_key {
-			return Ok((Self::from_text(text)?, KeySource::Environment));
+	/// The key in use: the one handed over, else `key_file` (never generated).
+	pub fn existing(given: Option<&str>, key_file: &Path) -> Result<(Self, KeySource)> {
+		if let Some(text) = given {
+			return Ok((Self::from_text(text)?, KeySource::Given));
 		}
 		Ok((Self::from_file(key_file)?, KeySource::ExistingFile))
 	}
@@ -219,10 +220,10 @@ mod tests {
 	}
 
 	#[test]
-	fn environment_key_wins_and_is_validated() {
+	fn a_given_key_wins_and_is_validated() {
 		let key = STANDARD.encode([9u8; KEY_LEN]);
 		let (_, src) = Vault::load(Some(&key), Path::new("/nonexistent/never-created")).expect("env");
-		assert_eq!(src, KeySource::Environment);
+		assert_eq!(src, KeySource::Given);
 		assert!(Vault::load(Some("too-short"), Path::new("/x")).is_err());
 	}
 }

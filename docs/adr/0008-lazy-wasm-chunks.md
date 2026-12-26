@@ -23,7 +23,7 @@ M5–M7 screens (Activity Monitor, Query Store, reports, Agent, designers) would
 - Trunk still builds the page (CSS hashing, minification, `trunk serve` with live reload and proxying). It runs
   `cargo xtask wasm` as its pre-build hook and copies `apps/ui/pkg` into `dist/pkg`. The page lives in
   `apps/ui/www/index.html` so that Trunk does not add its own Rust build. The boot script is inline, and its CSP hash
-  is computed by `apps/web/build.rs` as before.
+  is computed by `crates/ssmw-host/build.rs` as before.
 - Size budgets: `wasm` is the first-load module, now 400 KiB. `lazy` caps the largest chunk at 192 KiB, because
   chunks load one at a time. Chunks are not counted in `total`.
 

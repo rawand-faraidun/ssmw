@@ -4,7 +4,9 @@ SSMW is a Cargo workspace organised as a **hexagonal architecture** (ports & ada
 contexts** and the Clean-Architecture dependency rule: code depends only inwards.
 
 ```
-apps          server (bin `ssmw`, composition root)        web (Leptos, wasm)
+products      web (bin `ssmw`)     desktop (Tauri)         ui (Leptos, wasm)
+                └────────┬───────────┘                        │
+host          ssmw-host: starts SSMW                          │
                 │ wires                                       │ uses
 adapters      http · mssql · sqlite · crypto · entra        ui-kit
                 │ implement ports                             │
@@ -32,8 +34,10 @@ browser reuses them (protocol types, T-SQL lexer/completion, plan parser).
 | `ssmw-adapter-entra` | Placeholder (empty). Planned: Microsoft Entra ID tokens for Azure SQL. Access tokens you paste already work through `ssmw-adapter-mssql`. |
 | `ssmw-adapter-http` | Axum router: health, `/ws` protocol endpoint, embedded UI, security headers. |
 | `ssmw-ui-kit` | Shared Leptos components: the confirm dialog (`Confirm`, `ConfirmHost`), menus, icons, focus handling and sortable table headers (`SortHead`, `sort_rows`); and the texts' language (`t!`, `tn!`, see [languages.md](languages.md)). Knows nothing about SQL Server or the protocol. |
-| `apps/web` | `ssmw` binary: configuration, wiring, embedded web UI (`build.rs`), graceful shutdown. |
-| `apps/ui` | Leptos CSR app + CodeMirror 6 island (`js/editor`). |
+| `ssmw-host` | Starts SSMW for either product: `start(listener, HostConfig)` opens the data folder, wires the use cases and serves the embedded screens (`build.rs`) until its handle stops it. Reads no options and no environment. |
+| `apps/web` | The web product, program `ssmw`: options and environment, `ssmw admin`, health check, signals. |
+| `apps/desktop` | The desktop app (Tauri 2, [ADR-0011](adr/0011-desktop-app.md)): the same host inside a native window. |
+| `apps/ui` | The screens both products show: Leptos CSR app + CodeMirror 6 island (`js/editor`). |
 | `xtask` | Developer tasks and CI gates. |
 
 ## Bounded contexts
@@ -92,12 +96,12 @@ admins also query and operate, admins administer SSMW. No use case checks a role
   goodbye and its connections close at once, as they do when the grace period runs out.
 - **Audit events are `tracing` events with the target `ssmw_application::audit::TARGET`** (`"audit"`): the message
   is the action, `user` who acted, WARN/ERROR a refusal, the other fields the details (never a secret). The log shows
-  them, and a layer in `apps/web` hands them to `AuditRecorder`, which queues them to one writer of SSMW's SQLite
+  them, and a layer in `ssmw-host` hands them to `AuditRecorder`, which queues them to one writer of SSMW's SQLite
   `audit_log` (`SSMW_AUDIT`). Scripts run in query windows go to the recorder directly, sealed. The use cases emit
   these events, not the transports, so every entry point is recorded the same way.
 
 ## Web UI
 
-The UI is client-side rendered Leptos compiled to WebAssembly, embedded into the server binary pre-compressed
-(brotli + gzip) by `apps/web/build.rs`. CodeMirror 6 renders the editor; completion, formatting and batch
+The UI is client-side rendered Leptos compiled to WebAssembly, embedded into both products compressed (brotli and
+gzip, no plain copy) by `crates/ssmw-host/build.rs`. CodeMirror 6 renders the editor; completion, formatting and batch
 splitting run in Rust inside the same WebAssembly module. Size budgets live in `size-budget.toml`.

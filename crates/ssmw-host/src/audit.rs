@@ -2,7 +2,7 @@
 //! database is open), besides the log lines SSMW always writes.
 
 use std::fmt::Write as _;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use ssmw_adapter_crypto::{OsIds, SystemClock};
 use ssmw_adapter_sqlite::SqliteStore;
@@ -13,7 +13,12 @@ use tracing::field::{Field, Visit};
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::Context;
 
-static RECORDER: OnceLock<AuditRecorder> = OnceLock::new();
+/// The running SSMW's recorder: a later start in the same process replaces it.
+static RECORDER: RwLock<Option<AuditRecorder>> = RwLock::new(None);
+
+fn recorder() -> Option<AuditRecorder> {
+	RECORDER.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
 
 /// Starts recording into `store` (on the current runtime). Events before this aren't recorded.
 pub(crate) fn start(
@@ -32,12 +37,12 @@ pub(crate) fn start(
 		level,
 		keep_days,
 	);
-	let _ = RECORDER.set(recorder.clone());
+	*RECORDER.write().unwrap_or_else(PoisonError::into_inner) = Some(recorder.clone());
 	recorder
 }
 
 /// Recording for `ssmw admin`: no scripts (it seals nothing), and old entries are the server's to drop.
-pub(crate) fn start_console(store: &Arc<SqliteStore>, level: AuditLevel) {
+pub fn start_console(store: &Arc<SqliteStore>, level: AuditLevel) {
 	let level = if level == AuditLevel::Off {
 		AuditLevel::Off
 	} else {
@@ -47,8 +52,8 @@ pub(crate) fn start_console(store: &Arc<SqliteStore>, level: AuditLevel) {
 }
 
 /// Writes what is still queued (before the process ends).
-pub(crate) async fn flush() {
-	if let Some(recorder) = RECORDER.get() {
+pub async fn flush() {
+	if let Some(recorder) = recorder() {
 		recorder.flush().await;
 	}
 }
@@ -67,11 +72,12 @@ impl SecretVault for NoSealing {
 }
 
 /// Hands `audit` events to the recorder. Warnings and errors there are refusals.
-pub(crate) struct AuditLayer;
+#[derive(Debug)]
+pub struct AuditLayer;
 
 impl AuditLayer {
 	/// Only what it records: `audit` events (also for the cost of the others, which then stay disabled).
-	pub(crate) fn filtered<S>() -> impl tracing_subscriber::Layer<S>
+	pub fn filtered<S>() -> impl tracing_subscriber::Layer<S>
 	where
 		S: Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>,
 	{
@@ -82,7 +88,7 @@ impl AuditLayer {
 
 impl<S: Subscriber> tracing_subscriber::Layer<S> for AuditLayer {
 	fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
-		let (Some(recorder), Some(seen)) = (RECORDER.get(), Seen::of(event)) else {
+		let (Some(recorder), Some(seen)) = (recorder(), Seen::of(event)) else {
 			return;
 		};
 		recorder.event(&seen.user, &seen.action, seen.refused, &seen.details);

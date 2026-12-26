@@ -1,6 +1,6 @@
 //! SSMW application layer: use cases orchestrating the domain through ports (traits) that adapters implement.
 //!
-//! Ports live in [`ports`]; adapters implement them; `apps/web` wires concrete adapters into use cases.
+//! Ports live in [`ports`]; adapters implement them; `ssmw-host` wires concrete adapters into use cases.
 
 pub mod agent;
 pub mod audit;

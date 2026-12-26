@@ -20,7 +20,7 @@ on:
       - apps/ui/js/**
       - apps/ui/Trunk.toml
       - apps/ui/www/**
-      - apps/web/build.rs
+      - crates/ssmw-host/build.rs
   workflow_dispatch:
     inputs:
       version:

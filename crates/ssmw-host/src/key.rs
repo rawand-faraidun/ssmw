@@ -1,5 +1,5 @@
-//! The vault key on the data directory: one SSMW at a time (a lock file), the key checked at start, and
-//! `ssmw admin rotate-key`.
+//! The vault key on the data directory: one SSMW at a time (a lock file), the key checked at start, and its rotation
+//! (`ssmw admin rotate-key`).
 //!
 //! A rotation with the key file writes the new key to `secret.key.new` first, re-seals everything in one SQLite
 //! transaction, then renames it over `secret.key`. If it stops in between, the next start finishes it: the data's key
@@ -14,7 +14,7 @@ use ssmw_adapter_crypto::{Vault, write_key_file};
 use ssmw_adapter_sqlite::SqliteStore;
 use ssmw_application::vault_key::{self, KeyCheck};
 
-pub(crate) const KEY_FILE: &str = "secret.key";
+pub const KEY_FILE: &str = "secret.key";
 const NEW_KEY_FILE: &str = "secret.key.new";
 const LOCK_FILE: &str = "ssmw.lock";
 
@@ -46,16 +46,22 @@ fn lock(data_dir: &Path) -> Result<Lock, String> {
 	})
 }
 
-/// For the server: one SSMW per data directory (a key rotation must not run beside it), held until the process ends.
-pub(crate) fn hold(data_dir: &Path) -> Result<(), String> {
+/// The data directory is this process's as long as this lives (or the process does).
+#[derive(Debug)]
+pub(crate) struct Hold {
+	_file: Option<File>,
+}
+
+/// For the server: one SSMW per data directory (a key rotation must not run beside it).
+pub(crate) fn hold(data_dir: &Path) -> Result<Hold, String> {
 	match lock(data_dir)? {
-		Lock::Held(file) => std::mem::forget(file),
-		Lock::Busy => return Err(format!("another SSMW is running on {}", data_dir.display())),
+		Lock::Held(file) => Ok(Hold { _file: Some(file) }),
+		Lock::Busy => Err(format!("another SSMW is running on {}", data_dir.display())),
 		Lock::Unsupported(why) => {
-			tracing::warn!("{why}: run only one SSMW on this data directory, and stop it for `ssmw admin rotate-key`");
+			tracing::warn!("{why}: run only one SSMW on this data directory, and stop it before the key is rotated");
+			Ok(Hold { _file: None })
 		}
 	}
-	Ok(())
 }
 
 /// Refuses a link, folder or device where SSMW keeps a file of its own (the admin commands may run as root).
@@ -69,16 +75,25 @@ fn plain_or_missing(path: &Path) -> Result<bool, String> {
 }
 
 /// Makes a new or renamed file in the data directory survive a power cut.
+#[cfg(unix)]
 fn sync_dir(data_dir: &Path) -> Result<(), String> {
 	File::open(data_dir)
 		.and_then(|dir| dir.sync_all())
 		.map_err(|e| format!("syncing {}: {e}", data_dir.display()))
 }
 
-/// At start: finishes a rotation that stopped before its rename, or drops what it left.
-pub(crate) async fn settle(store: &SqliteStore, data_dir: &Path, env_key: Option<&str>) -> Result<(), String> {
+/// Windows can't open a folder as a file; NTFS writes renames to its own journal.
+#[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps, reason = "the other systems can fail")]
+fn sync_dir(_data_dir: &Path) -> Result<(), String> {
+	Ok(())
+}
+
+/// At start: finishes a rotation that stopped before its rename, or drops what it left. Not when the key is `given`
+/// from somewhere else.
+pub(crate) async fn settle(store: &SqliteStore, data_dir: &Path, given: bool) -> Result<(), String> {
 	let pending = data_dir.join(NEW_KEY_FILE);
-	if env_key.is_some() || !plain_or_missing(&pending)? {
+	if given || !plain_or_missing(&pending)? {
 		return Ok(());
 	}
 	// Its text is on disk before the transaction starts, so one that doesn't parse never sealed anything.
@@ -97,20 +112,23 @@ pub(crate) async fn settle(store: &SqliteStore, data_dir: &Path, env_key: Option
 	Ok(())
 }
 
-/// After the vault is loaded: its key must be the data's.
-pub(crate) async fn check(store: &SqliteStore, vault: &Vault, from_env: bool) -> Result<(), String> {
+/// After the vault is loaded: its key must be the data's. `place`: where it came from, when that isn't the key file.
+pub(crate) async fn check(store: &SqliteStore, vault: &Vault, place: Option<&str>) -> Result<(), String> {
 	match vault_key::check(store, vault).await.map_err(|e| e.to_string())? {
 		KeyCheck::Matches => Ok(()),
 		KeyCheck::Recorded => {
 			tracing::info!("recorded which vault key this data needs");
 			Ok(())
 		}
-		KeyCheck::Wrong => Err(if from_env {
-			"SSMW_SECRET_KEY is not the key this data was sealed with (after `ssmw admin rotate-key`, start with the new one)"
-				.to_owned()
-		} else {
-			format!("{KEY_FILE} is not the key this data was sealed with: put back the key file that belongs to it")
-		}),
+		KeyCheck::Wrong => Err(place.map_or_else(
+			|| format!("{KEY_FILE} is not the key this data was sealed with: put back the key file that belongs to it"),
+			|place| {
+				format!(
+					"the key from {place} is not the one this data was sealed with (after a key rotation, start with the \
+					 new one)"
+				)
+			},
+		)),
 	}
 }
 
@@ -155,7 +173,7 @@ fn key_from_stdin() -> Result<zeroize::Zeroizing<String>, String> {
 }
 
 /// `ssmw admin rotate-key`: seals every saved password, script and history entry with a new key.
-pub(crate) async fn rotate(data_dir: &Path, env_key: Option<&str>, new_key_stdin: bool) -> Result<String, String> {
+pub async fn rotate(data_dir: &Path, env_key: Option<&str>, new_key_stdin: bool) -> Result<String, String> {
 	let _lock = match lock(data_dir)? {
 		Lock::Held(file) => file,
 		Lock::Busy => return Err("SSMW is running on this data directory: stop it first, then rotate the key".into()),

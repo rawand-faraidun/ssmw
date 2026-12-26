@@ -1,0 +1,33 @@
+[package]
+name = "ssmw-host"
+description = "Starts SSMW for either product: storage, vault key, audit trail, use cases, embedded screens and the HTTP server."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+axum = { workspace = true }
+ssmw-adapter-crypto = { workspace = true }
+ssmw-adapter-http = { workspace = true }
+ssmw-adapter-mssql = { workspace = true }
+ssmw-adapter-sqlite = { workspace = true }
+ssmw-application = { workspace = true }
+ssmw-domain = { workspace = true }
+ssmw-protocol = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+zeroize = { workspace = true }
+
+[build-dependencies]
+brotli = { workspace = true }
+flate2 = { workspace = true }
+sha2 = { workspace = true }
+
+[lints]
+workspace = true

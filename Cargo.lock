@@ -2907,19 +2907,13 @@ dependencies = [
 name = "ssmw"
 version = "0.1.0"
 dependencies = [
- "axum",
- "brotli",
  "clap",
- "flate2",
  "mimalloc",
- "sha2 0.11.1",
  "ssmw-adapter-crypto",
- "ssmw-adapter-http",
- "ssmw-adapter-mssql",
  "ssmw-adapter-sqlite",
  "ssmw-application",
  "ssmw-domain",
- "ssmw-protocol",
+ "ssmw-host",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -2951,6 +2945,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "flate2",
  "futures-util",
  "rustix",
  "serde",
@@ -3027,6 +3022,27 @@ dependencies = [
  "postcard",
  "serde",
  "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "ssmw-host"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "brotli",
+ "flate2",
+ "sha2 0.11.1",
+ "ssmw-adapter-crypto",
+ "ssmw-adapter-http",
+ "ssmw-adapter-mssql",
+ "ssmw-adapter-sqlite",
+ "ssmw-application",
+ "ssmw-domain",
+ "ssmw-protocol",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
  "zeroize",
 ]
 

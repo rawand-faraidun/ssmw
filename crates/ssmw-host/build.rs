@@ -1,5 +1,6 @@
-//! Embeds the built web UI (`apps/ui/dist`, or `$SSMW_UI_DIST`) into the binary, pre-compressed with
-//! brotli and gzip. Without a built UI a placeholder page is embedded so the server still runs.
+//! Embeds the built screens (`apps/ui/dist`, or `$SSMW_UI_DIST`) into the program, compressed with brotli and gzip and
+//! without a third, plain copy of what compresses. Without built screens a placeholder page is embedded, so the server
+//! still runs.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -14,7 +15,7 @@ const PLACEHOLDER: &str = "<!doctype html><html lang=\"en\"><head><meta charset=
 fn main() {
 	println!("cargo:rerun-if-env-changed=SSMW_UI_DIST");
 	let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-	let dist = env::var_os("SSMW_UI_DIST").map_or_else(|| manifest.join("../ui/dist"), PathBuf::from);
+	let dist = env::var_os("SSMW_UI_DIST").map_or_else(|| manifest.join("../../apps/ui/dist"), PathBuf::from);
 	let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
 	let assets_dir = out.join("assets");
 	let _ = fs::remove_dir_all(&assets_dir);
@@ -40,8 +41,6 @@ fn main() {
 			let _ = write!(s, "{b:02x}");
 			s
 		});
-		let raw_path = assets_dir.join(format!("{i}.raw"));
-		fs::write(&raw_path, raw).expect("write raw");
 		let compressible = is_compressible(url) && raw.len() > 512;
 		let br = compressible
 			.then(|| write_variant(&assets_dir, i, "br", &brotli_compress(raw), raw.len()))
@@ -49,13 +48,19 @@ fn main() {
 		let gz = compressible
 			.then(|| write_variant(&assets_dir, i, "gz", &gzip_compress(raw), raw.len()))
 			.flatten();
+		// Whoever takes neither gets the gzip copy unpacked (`ssmw_adapter_http::assets`).
+		let plain = gz.is_none().then(|| {
+			let path = assets_dir.join(format!("{i}.raw"));
+			fs::write(&path, raw).expect("write raw");
+			path.display().to_string()
+		});
 		let _ = writeln!(
 			code,
 			"\tssmw_adapter_http::Asset {{ path: {url:?}, content_type: {ct:?}, etag: \"\\\"{etag}\\\"\", immutable: {imm}, \
-			 raw: include_bytes!({raw:?}), br: {br}, gzip: {gz} }},",
+			 raw: {raw}, br: {br}, gzip: {gz} }},",
 			ct = content_type(url),
 			imm = is_hashed(url),
-			raw = raw_path.display().to_string(),
+			raw = opt_include(plain.as_deref()),
 			br = opt_include(br.as_deref()),
 			gz = opt_include(gz.as_deref()),
 		);

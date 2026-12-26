@@ -12,6 +12,7 @@ mod headers;
 mod parking;
 mod share_fs;
 mod shares;
+mod stop;
 mod ws;
 
 use std::sync::Arc;
@@ -37,6 +38,7 @@ use ssmw_application::uploads::Uploads;
 use ssmw_protocol::ServerInfo;
 
 pub use assets::Asset;
+pub use stop::Stop;
 pub use ws::Keepalive;
 
 /// Settings the router needs from the composition root.
@@ -63,6 +65,8 @@ pub struct HttpConfig {
 	/// How long a tab's SQL Server connections are kept after its socket is lost, for a reconnect
 	/// (`SSMW_SESSION_GRACE`); zero closes them with the socket.
 	pub session_grace: std::time::Duration,
+	/// Ends the sockets, and says when they are gone.
+	pub stop: Stop,
 }
 
 /// The use cases the transport exposes.
@@ -174,12 +178,27 @@ pub fn router(config: HttpConfig, services: Services) -> Router {
 		.with_state(Arc::clone(&state));
 	if state.parking.enabled() {
 		tokio::spawn(sweep_parked(Arc::downgrade(&state)));
+		let guard = state.config.stop.guard();
+		tokio::spawn(end_parked(Arc::downgrade(&state), state.config.stop.clone(), guard));
 	}
 	let folders = state.shares.local_folders();
 	if !folders.is_empty() {
 		tokio::spawn(sweep_uploads(Arc::downgrade(&state), folders));
 	}
 	headers::apply(router, &csp)
+}
+
+/// When SSMW stops, nobody comes back for what lost sockets left.
+async fn end_parked(state: std::sync::Weak<AppState>, stop: Stop, guard: stop::Guard) {
+	stop.begun().await;
+	if let Some(state) = state.upgrade() {
+		for (token, ..) in state.parking.parked() {
+			if let Some(workspace) = state.parking.take(&token) {
+				workspace.close_all().await;
+			}
+		}
+	}
+	drop(guard);
 }
 
 /// How often parked workspaces are checked against their owner's session.

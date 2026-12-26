@@ -217,9 +217,11 @@ impl ServeArgs {
 	}
 
 	/// `SSMW_ADMIN_USER` and its password; behind a proxy (the only mode `run` lets through without one) none.
-	pub(crate) fn first_admin(&self) -> Option<(&str, &str)> {
-		let user = self.admin_user.as_deref()?;
-		Some((user, self.admin_password.as_deref().unwrap_or_default()))
+	pub(crate) fn first_admin(&self) -> Option<ssmw_host::FirstAdmin> {
+		Some(ssmw_host::FirstAdmin {
+			username: self.admin_user.clone()?,
+			password: ssmw_domain::Secret(self.admin_password.clone().unwrap_or_default()),
+		})
 	}
 
 	fn parse_from_env() -> Self {

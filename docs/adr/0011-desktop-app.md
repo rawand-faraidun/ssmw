@@ -1,6 +1,6 @@
 # ADR-0011: A desktop app from the same repository
 
-- Status: accepted, not built yet · 2026-12-26
+- Status: accepted, being built · 2026-12-26
 - Builds on: ADR-0001 (architecture), ADR-0004 (protocol), ADR-0010 (no Node)
 
 ## Context
@@ -10,7 +10,7 @@ could do what a server can't, such as signing in to SQL Server as the Windows us
 
 ## Decision
 - **Two products, one repository.** `apps/web` is the web product (the `ssmw` binary), `apps/desktop` the desktop app,
-  and `apps/ui` the screens both show. Until the folders are moved, the first is `apps/server` and the last `apps/web`.
+  and `apps/ui` the screens both show.
 - **The code that starts SSMW becomes a crate**, `ssmw-host`: the wiring, the vault key, the audit trail and the embedded
   UI. Both products use it, and neither depends on the other.
 - **Tauri 2** shows the screens in the system's web view. The server runs inside the app, on `127.0.0.1`, and the screens

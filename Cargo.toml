@@ -23,6 +23,7 @@ ssmw-adapter-mssql = { path = "crates/ssmw-adapter-mssql" }
 ssmw-adapter-sqlite = { path = "crates/ssmw-adapter-sqlite" }
 ssmw-application = { path = "crates/ssmw-application" }
 ssmw-domain = { path = "crates/ssmw-domain" }
+ssmw-host = { path = "crates/ssmw-host" }
 ssmw-protocol = { path = "crates/ssmw-protocol" }
 ssmw-scripting = { path = "crates/ssmw-scripting" }
 ssmw-showplan = { path = "crates/ssmw-showplan" }
