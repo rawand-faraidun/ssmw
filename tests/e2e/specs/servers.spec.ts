@@ -1,5 +1,16 @@
 import { expect, test } from '@playwright/test'
-import { contextMenu, deleteServer, expectServer, goToServers, newServer, serverCard, signIn } from './helpers'
+import {
+	contextMenu,
+	deleteServer,
+	expectServer,
+	goToServers,
+	newQuery,
+	newServer,
+	serverCard,
+	serverTest,
+	signIn,
+	write
+} from './helpers'
 
 test('a server is tried, saved, opened once, and deleted', async ({ page }) => {
 	const name = `E2E ${Date.now()}`
@@ -76,4 +87,96 @@ test('export connections and import them back', async ({ page }) => {
 		.click()
 	await expect(page.locator('.toasts')).toContainText('Connections imported')
 	await expect(serverCard(page, name)).toHaveCount(2)
+})
+
+test('servers in folders and in an order of their own', async ({ page }) => {
+	const stamp = Date.now()
+	// Side by side on the page, whatever other servers there are.
+	const names = ['A', 'B', 'C'].map(letter => `Order ${stamp} ${letter}`)
+	await signIn(page)
+	for (const name of names) {
+		const form = await newServer(page, name)
+		await form.getByRole('button', { name: 'Add server' }).click()
+		await expect(serverCard(page, name)).toBeVisible()
+	}
+	const order = async () => {
+		const all = await page.locator('.server-card .server-name').allTextContents()
+		return all.filter(name => name.includes(`${stamp}`)).map(name => name.slice(-1))
+	}
+	const card = (name: string) => serverCard(page, name).getByRole('button', { name, exact: true })
+
+	// A folder, made, renamed and filled.
+	const folder = `F ${stamp}`
+	await page.getByRole('button', { name: 'New folder' }).click()
+	const dialog = page.getByRole('dialog', { name: 'New folder' })
+	await dialog.getByRole('button', { name: 'Create folder' }).click()
+	await expect(dialog.getByRole('alert')).toContainText('name')
+	await dialog.getByLabel('Folder name').fill('Wrong')
+	await dialog.getByRole('button', { name: 'Create folder' }).click()
+	const heading = (name: string) => page.getByRole('heading', { name })
+	await heading('Wrong').getByRole('button', { name: 'Actions on this folder' }).click()
+	await page.getByRole('menuitem', { name: 'Edit…' }).click()
+	await page.getByRole('dialog', { name: 'Edit folder' }).getByLabel('Folder name').fill(folder)
+	await page.getByRole('dialog', { name: 'Edit folder' }).getByRole('button', { name: 'Save' }).click()
+	await expect(heading(folder)).toBeVisible()
+	await contextMenu(page, card(names[1]), 'Move to', folder)
+	await expect.poll(order).toEqual(['B', 'A', 'C'])
+
+	// Only these, so that the mouse needn't scroll.
+	await page.getByLabel('Search servers').fill(`${stamp}`)
+	// Beside each other: by the menu, then with the mouse, which also takes the card out of its folder.
+	await contextMenu(page, card(names[2]), 'Order', 'Move up')
+	await expect.poll(order).toEqual(['B', 'C', 'A'])
+	await serverCard(page, names[1]).dragTo(serverCard(page, names[0]), { targetPosition: { x: 5, y: 20 } })
+	await expect.poll(order).toEqual(['C', 'B', 'A'])
+	await page.getByLabel('Search servers').fill('')
+
+	await heading(folder).getByRole('button', { name: 'Actions on this folder' }).click()
+	await page.getByRole('menuitem', { name: 'Delete…' }).click()
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete folder' }).click()
+	await expect(heading(folder)).toHaveCount(0)
+	await contextMenu(page, card(names[0]), 'Order', 'By last use')
+	await expect.poll(order).toEqual(['A', 'B', 'C'])
+	for (const name of names) await deleteServer(page, name)
+})
+
+serverTest('a second login, a favorite, and the search', async ({ page, name, tree }) => {
+	const login = `e2e_second_${Date.now()}`
+	const window = await newQuery(page, tree)
+	const run = async (script: string) => {
+		await write(page, window, script)
+		await window.getByRole('button', { name: /Execute/ }).click()
+		await expect(window.getByRole('status')).toContainText('Query executed successfully', { timeout: 20_000 })
+	}
+	await run(`CREATE LOGIN ${login} WITH PASSWORD = 'E2e-Passw0rd!2', CHECK_POLICY = OFF;`)
+	await goToServers(page)
+	const card = serverCard(page, name)
+	await card.getByRole('button', { name, exact: true }).click()
+	const panel = page.getByRole('complementary', { name: 'Open the server' })
+	await panel.getByRole('button', { name: 'Another login' }).click()
+	const form = page.getByRole('form', { name: 'Another login' })
+	await form.getByRole('textbox', { name: 'Login' }).fill(login)
+	await form.getByRole('textbox', { name: 'Password' }).fill('E2e-Passw0rd!2')
+	await form.getByRole('button', { name: 'Add and connect' }).click()
+	await expect(page.locator('.statusbar')).toContainText(login, { timeout: 20_000 })
+	// Two open servers now, one for each login: close the second again.
+	await page.getByRole('complementary', { name: 'Object Explorer' }).getByRole('button', { name: 'Disconnect' }).click()
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Disconnect', exact: true }).click()
+	await goToServers(page)
+
+	// What the server looked like when it was open last: its product, its databases, its backups.
+	await expect(card).toContainText(/Edition|Developer|Enterprise|Standard|Express/)
+	await expect(card.locator('.server-db').first()).toBeVisible()
+	await expect(card.locator('.server-backup')).toContainText(/back/)
+	await contextMenu(page, card.getByRole('button', { name, exact: true }), 'Favorite')
+	await expect(card.locator('.i-star')).toBeVisible()
+	const search = page.getByLabel('Search servers')
+	await search.fill('no such server')
+	await expect(card).toHaveCount(0)
+	await search.fill(login.toUpperCase())
+	await expect(card).toBeVisible()
+	await search.fill('')
+	await contextMenu(page, card.getByRole('button', { name, exact: true }), 'Connect as', 'sa')
+	await expectServer(page, name)
+	await run(`DROP LOGIN ${login};`)
 })

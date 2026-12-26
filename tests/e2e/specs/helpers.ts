@@ -156,7 +156,12 @@ export async function menu(page: Page, top: string, ...path: string[]) {
 /** Right-click, then the item; `path` leads through submenus. */
 export async function contextMenu(page: Page, on: Locator, ...path: string[]) {
 	await on.click({ button: 'right' })
-	for (const name of path) await page.getByRole('menu').getByRole('menuitem', { name, exact: true }).click()
+	const lists = page.getByRole('menu')
+	for (const name of path)
+		await lists
+			.getByRole('menuitem', { name, exact: true })
+			.or(lists.getByRole('menuitemcheckbox', { name, exact: true }))
+			.click()
 }
 
 export async function deleteServer(page: Page, name: string) {

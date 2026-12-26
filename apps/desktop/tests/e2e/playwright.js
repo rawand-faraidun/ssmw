@@ -204,6 +204,24 @@ class Locator {
 	dblclick() {
 		return this.click({ times: 2 })
 	}
+	/** What a page hears of a drag. The system's own part of it can't be driven from in here. */
+	async dragTo(target, { targetPosition } = {}) {
+		const [from, to] = [await this.ready(), await target.ready()]
+		const at = to.getBoundingClientRect()
+		const { x, y } = targetPosition ?? { x: at.width / 2, y: at.height / 2 }
+		const about = {
+			bubbles: true,
+			cancelable: true,
+			dataTransfer: new DataTransfer(),
+			clientX: at.left + x,
+			clientY: at.top + y
+		}
+		from.dispatchEvent(new DragEvent('dragstart', about))
+		to.dispatchEvent(new DragEvent('dragover', about))
+		to.dispatchEvent(new DragEvent('drop', about))
+		from.dispatchEvent(new DragEvent('dragend', about))
+		await turn()
+	}
 	async focus() {
 		;(await this.ready()).focus()
 	}
