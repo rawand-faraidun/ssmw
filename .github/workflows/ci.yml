@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          wasm-opt: "true"
+      - name: Build web UI
+        run: cargo xtask ui
+      - name: All gates (fmt, clippy native + wasm, biome, tests, deny, machete, typos, arch, size)
+        run: cargo xtask check
+      - name: Size report
+        if: always()
+        run: cargo xtask size-check --report >> "$GITHUB_STEP_SUMMARY" || true

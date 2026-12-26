@@ -1,0 +1,39 @@
+# Example deployment: SSMW plus (optionally) a SQL Server to try it with. To download and upload its backup files from
+# the browser, share a folder between the two: docs/configuration.md, "Backup shares".
+# docker compose -f docker/compose.yml up -d
+name: ssmw
+
+services:
+  ssmw:
+    image: rawandfaraidun/ssmw:latest
+    restart: unless-stopped
+    ports:
+      # Sign-in is off by default: only this machine can reach SSMW. Set SSMW_AUTH_MODE=local before widening this.
+      - "127.0.0.1:8080:8080"
+    environment:
+      # SSMW_AUTH_MODE: local
+      # Set to the URL you open SSMW with when it runs behind a reverse proxy.
+      SSMW_PUBLIC_URL: http://localhost:8080
+    volumes:
+      - ssmw-data:/data
+    # Lets `localhost` / `host.docker.internal` reach SQL Servers on the host (needed on Linux; built in elsewhere).
+    extra_hosts:
+      - host.docker.internal:host-gateway
+
+  # Optional local SQL Server for trying SSMW out (amd64 only).
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2025-latest
+    platform: linux/amd64
+    profiles: [sqlserver]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set MSSQL_SA_PASSWORD}
+    ports:
+      - "1433:1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+
+volumes:
+  ssmw-data:
+  mssql-data:

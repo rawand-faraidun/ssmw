@@ -1,0 +1,18 @@
+# Keep the build context small; the image is built from sources only.
+.git
+.github
+.claude
+.devcontainer
+!.devcontainer/install-wasm-opt.sh
+!.devcontainer/install-tool.sh
+.vscode
+.data
+build
+target
+**/node_modules
+**/dist
+apps/ui/pkg
+docs
+tests
+*.md
+!README.md

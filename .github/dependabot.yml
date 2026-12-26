@@ -1,0 +1,40 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    # A version a week old, not one published minutes ago (a hijacked release is usually pulled within days).
+    cooldown:
+      default-days: 7
+    groups:
+      # Must move together (first matching group wins): wasm-bindgen-cli-support is pinned to the exact wasm-bindgen
+      # version, and wasm_split_cli_support must match the wasm_split_helpers that Leptos uses.
+      wasm:
+        patterns: ["wasm-bindgen*", "js-sys", "web-sys", "wasm_split*", "leptos*"]
+      rust:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  # The editor's CodeMirror, esbuild, TypeScript and Biome; and Playwright. `xtask` reads the first lock itself (no Node).
+  - package-ecosystem: npm
+    directories: [/apps/ui/js/editor, /tests/e2e]
+    schedule:
+      interval: weekly
+    # `xtask` runs esbuild, TypeScript and Biome from these packages.
+    cooldown:
+      default-days: 7
+    groups:
+      npm:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directories: [/docker, /.devcontainer, /tests/e2e]
+    schedule:
+      interval: weekly
