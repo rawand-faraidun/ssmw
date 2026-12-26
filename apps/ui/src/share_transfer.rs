@@ -57,7 +57,10 @@ pub(crate) fn save(server_path: String, error: RwSignal<Option<(String, String)>
 	error.set(None);
 	leptos::task::spawn_local(async move {
 		match can_download(&server_path).await {
-			Ok(()) => crate::files::download_from(&download_url(&server_path), ""),
+			Ok(()) => {
+				let name = server_path.rsplit(['/', '\\']).next().unwrap_or_default().to_owned();
+				crate::platform::download(download_url(&server_path), name);
+			}
 			Err(why) => {
 				let _ = error.try_set(Some((server_path, why)));
 			}

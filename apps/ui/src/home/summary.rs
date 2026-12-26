@@ -3,7 +3,6 @@
 
 use std::fmt::Write as _;
 
-use leptos::prelude::*;
 use ssmw_domain::RegistrationId;
 use ssmw_domain::backup::{Protection, protection};
 use ssmw_domain::objects::{Measure, ObjectKind, ObjectRef};
@@ -11,6 +10,7 @@ use ssmw_domain::server::{Engine, ServerInfo};
 use ssmw_protocol::{BackupCall, ConnectionId, ExplorerCall, Reply};
 
 use crate::connection::Api;
+use crate::platform;
 
 /// Backup ages are asked for again after this long (msdb can be large).
 const BACKUPS_KEPT_MS: f64 = 6.0 * 3_600_000.0;
@@ -51,10 +51,6 @@ pub(crate) struct Summary {
 
 fn key(server: RegistrationId) -> String {
 	format!("ssmw.server.v2.{server}")
-}
-
-fn storage() -> Option<web_sys::Storage> {
-	window().local_storage().ok().flatten()
 }
 
 /// `2022 Standard` from the product and edition.
@@ -116,21 +112,17 @@ impl Summary {
 	}
 
 	pub(crate) fn load(server: RegistrationId) -> Option<Self> {
-		Self::from_text(&storage()?.get_item(&key(server)).ok()??)
+		Self::from_text(&platform::recall(&key(server))?)
 	}
 
 	fn save(&self, server: RegistrationId) {
-		if let Some(s) = storage() {
-			let _ = s.set_item(&key(server), &self.to_text());
-		}
+		platform::keep(&key(server), &self.to_text());
 	}
 }
 
 /// Forgets a deleted server.
 pub(crate) fn forget(server: RegistrationId) {
-	if let Some(s) = storage() {
-		let _ = s.remove_item(&key(server));
-	}
+	platform::forget(&key(server));
 }
 
 /// Looks at a server that was just connected and remembers it. `can_write`: backups are only for roles that may see

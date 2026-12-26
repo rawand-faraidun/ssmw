@@ -471,24 +471,16 @@ fn items(top: Top, actions: ShellActions) -> Vec<MenuItem> {
 				MenuItem::new("search", t!("Search everything…"), move || palette.set(true)).keys("F1"),
 				MenuItem::new("external-link", t!("User guide"), move || {
 					let page = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/docs/user-guide.md");
-					let _ = window_open(page);
+					crate::platform::open_link(page);
 				}),
 				MenuItem::new("external-link", t!("Report a problem"), move || {
-					let _ = window_open(concat!(env!("CARGO_PKG_REPOSITORY"), "/issues"));
+					crate::platform::open_link(concat!(env!("CARGO_PKG_REPOSITORY"), "/issues"));
 				}),
 				MenuItem::Rule,
 				MenuItem::new("info", concat!("SSMW ", env!("CARGO_PKG_VERSION")), || ()).enabled(false),
 			]
 		}
 	}
-}
-
-/// A new browser tab that can't reach back into this one.
-fn window_open(url: &str) -> Option<()> {
-	let _ = leptos::prelude::window()
-		.open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer")
-		.ok()?;
-	Some(())
 }
 
 fn tools(can_write: bool, can_query: bool, on_prem: bool) -> Vec<MenuItem> {

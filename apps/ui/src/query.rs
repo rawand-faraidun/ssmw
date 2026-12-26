@@ -19,6 +19,7 @@ use crate::drafts;
 use crate::editor::{EditorApi, QueryEditor};
 use crate::files::{download, read_file};
 use crate::notices::Kind;
+use crate::platform::Saved;
 use crate::query_options::{WindowOptions, script};
 use crate::results::{Grid, ResultActions, ResultGrid, results_text, rows_text, thousands};
 use crate::steps::Stepping;
@@ -878,15 +879,29 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 					if let Some(out) = written {
 						let name = format!("{}.csv", file_name.get_untracked().trim_end_matches(".sql"));
 						let (sets, rows) = (out.result_sets, out.rows);
-						crate::files::download_parts(&name, &out.finish());
-						lines.update(|l| {
-							l.push(Line::Info(t!(
+						let saved = crate::platform::save(&name, &out.finish()).await;
+						let (rows, sets) = (rows_text(rows), tn!(sets, "{n} result set", "{n} result sets"));
+						let line = match saved {
+							Ok(Saved::Downloads) => Line::Info(t!(
 								"{rows} of {sets} saved to {name} (your downloads).",
-								rows = rows_text(rows),
-								sets = tn!(sets, "{n} result set", "{n} result sets"),
+								rows = rows,
+								sets = sets,
 								name = name
-							)));
-						});
+							)),
+							Ok(Saved::At(name)) => Line::Info(t!(
+								"{rows} of {sets} saved to {name}.",
+								rows = rows,
+								sets = sets,
+								name = name
+							)),
+							Ok(Saved::Not) => Line::Info(t!("The results were not saved.").to_owned()),
+							Err(why) => Line::Error {
+								header: t!("The results were not saved").to_owned(),
+								text: why,
+								line: None,
+							},
+						};
+						lines.update(|l| l.push(line));
 					}
 					if s.errors > 0 || to_file {
 						pane.set(Pane::Messages);

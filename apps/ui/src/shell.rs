@@ -169,12 +169,34 @@ pub(crate) fn Shell(
 	});
 	on_cleanup(move || keys.remove());
 	// Leaving the page drops every connection and the windows on it: ask first while a server is open.
-	let leaving = window_event_listener_untyped("beforeunload", move |ev| {
-		if !open.with_untracked(Vec::is_empty) && !crate::language::leaving() {
-			ev.prevent_default();
-		}
-	});
-	on_cleanup(move || leaving.remove());
+	let transactions = Signal::derive(move || docs.open_transactions.with(|m| m.values().sum::<u32>()));
+	let running = Signal::derive(move || docs.windows.with(|w| w.values().filter(|w| w.running.get()).count()));
+	crate::platform::guard_leaving(
+		Signal::derive(move || !open.with(Vec::is_empty)),
+		Signal::derive(move || transactions.get() > 0 || running.get() > 0),
+		move |close| {
+			let (open, running) = (transactions.get_untracked(), running.get_untracked());
+			let mut lost = Vec::new();
+			if open > 0 {
+				lost.push(tn!(
+					open,
+					"{n} open transaction is rolled back.",
+					"{n} open transactions are rolled back."
+				));
+			}
+			if running > 0 {
+				lost.push(tn!(
+					running,
+					"{n} running script is stopped.",
+					"{n} running scripts are stopped."
+				));
+			}
+			lost.push(t!("Scripts in query windows are kept for the next start.").to_owned());
+			let mut question = Question::new(t!("Close SSMW?"), t!("Close")).danger();
+			question.detail = lost.join(" ");
+			confirm.ask(question, close);
+		},
+	);
 
 	let can_query = user.role.can_open_query_windows();
 	// Like SSMS's New Query: on the workspace's server, in the database selected in Object Explorer.

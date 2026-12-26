@@ -14,6 +14,7 @@ use wasm_bindgen::closure::Closure;
 
 use crate::connection::{Api, LinkState};
 use crate::layout::Layout;
+use crate::platform::{forget, keep, recall};
 use crate::query_options::WindowOptions;
 
 const THEME_KEY: &str = "ssmw.theme";
@@ -39,26 +40,6 @@ pub(crate) struct Settings {
 	pub(crate) layout: Layout,
 	/// Whether the page is dark now: the chosen theme, or the system's.
 	pub(crate) dark: Memo<bool>,
-}
-
-fn storage() -> Option<web_sys::Storage> {
-	window().local_storage().ok().flatten()
-}
-
-pub(crate) fn remembered(key: &str) -> Option<String> {
-	storage().and_then(|s| s.get_item(key).ok().flatten())
-}
-
-pub(crate) fn remember(key: &str, value: &str) {
-	if let Some(s) = storage() {
-		let _ = s.set_item(key, value);
-	}
-}
-
-pub(crate) fn forget(key: &str) {
-	if let Some(s) = storage() {
-		let _ = s.remove_item(key);
-	}
 }
 
 const fn theme_name(theme: Theme) -> &'static str {
@@ -214,8 +195,8 @@ pub(crate) fn rem(design_px: f64) -> String {
 
 /// Before anyone is signed in: the theme and look this browser last had.
 pub(crate) fn first_paint() {
-	apply_theme(remembered(THEME_KEY).map_or(Theme::System, |t| theme_named(&t)));
-	apply_look(look_from(&remembered(LOOK_KEY).unwrap_or_default()));
+	apply_theme(recall(THEME_KEY).map_or(Theme::System, |t| theme_named(&t)));
+	apply_look(look_from(&recall(LOOK_KEY).unwrap_or_default()));
 }
 
 /// Changes the language (a tag), asking first while servers are open.
@@ -224,8 +205,8 @@ pub(crate) struct Speak(pub(crate) Callback<&'static str>);
 
 impl Settings {
 	pub(crate) fn start(api: Api, user: UserId) -> Self {
-		let theme = RwSignal::new(remembered(THEME_KEY).map_or(Theme::System, |t| theme_named(&t)));
-		let look = RwSignal::new(look_from(&remembered(LOOK_KEY).unwrap_or_default()));
+		let theme = RwSignal::new(recall(THEME_KEY).map_or(Theme::System, |t| theme_named(&t)));
+		let look = RwSignal::new(look_from(&recall(LOOK_KEY).unwrap_or_default()));
 		let unit = RwSignal::new(apply_look(look.get_untracked()));
 		let hold_writes = RwSignal::new(false);
 		let language = RwSignal::new(crate::language::unsaved().unwrap_or_default());
@@ -270,12 +251,12 @@ impl Settings {
 		Effect::new(move |_| {
 			let chosen = theme.get();
 			apply_theme(chosen);
-			remember(THEME_KEY, theme_name(chosen));
+			keep(THEME_KEY, theme_name(chosen));
 		});
 		Effect::new(move |_| {
 			let look = look.get();
 			unit.set(apply_look(look));
-			remember(LOOK_KEY, &look_text(look));
+			keep(LOOK_KEY, &look_text(look));
 		});
 
 		// The stored copy once the link is up (again after a reconnect if the first try failed). Nothing is saved
@@ -290,7 +271,7 @@ impl Settings {
 			spawn_local(async move {
 				if let Ok(Reply::Settings(stored)) = api.call(CatalogCall::Settings).await {
 					let mut merged = stored.clone();
-					if remembered(PENDING_KEY).is_some_and(|who| who == user.to_string()) {
+					if recall(PENDING_KEY).is_some_and(|who| who == user.to_string()) {
 						let here = untrack(|| settings.snapshot());
 						merged.theme = here.theme;
 						merged.layout = here.layout;
@@ -319,7 +300,7 @@ impl Settings {
 			if !changed {
 				return now;
 			}
-			remember(PENDING_KEY, &user.to_string());
+			keep(PENDING_KEY, &user.to_string());
 			round.update_value(|r| *r = r.wrapping_add(1));
 			let mine = round.get_value();
 			set_timeout(

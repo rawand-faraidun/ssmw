@@ -1,19 +1,15 @@
-//! Unsaved scripts kept in this browser (like SSMS's AutoRecover): a query window's text is saved a second after
+//! Unsaved scripts kept in this browser, or by the app (like SSMS's AutoRecover): a query window's text is saved a second after
 //! typing stops and removed when the window is closed. Drafts left by a reload or crash are offered on Connections.
 
 use std::sync::OnceLock;
 
-use leptos::prelude::*;
+use crate::platform::{forget, keep, recall};
 
 const INDEX: &str = "ssmw.drafts.v1";
 /// Drafts kept; the oldest go first.
-const MAX_DRAFTS: usize = 10;
+const MAX_DRAFTS: usize = 30;
 /// Longest draft kept (characters).
 const MAX_TEXT: usize = 256 * 1024;
-
-fn storage() -> Option<web_sys::Storage> {
-	window().local_storage().ok().flatten()
-}
 
 /// Identifies this page load, so drafts of windows that are still open aren't offered for recovery.
 fn page() -> &'static str {
@@ -26,12 +22,10 @@ fn field(key: &str, name: &str) -> String {
 	format!("ssmw.draft.{key}.{name}")
 }
 
-fn index(s: &web_sys::Storage) -> Vec<String> {
-	s.get_item(INDEX)
-		.ok()
-		.flatten()
-		.map(|v| v.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect())
-		.unwrap_or_default()
+/// The keys of the drafts, newest first.
+fn index() -> Vec<String> {
+	let list = recall(INDEX).unwrap_or_default();
+	list.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()
 }
 
 /// A recovered script.
@@ -52,57 +46,59 @@ pub(crate) fn key_for(doc: u32) -> String {
 	format!("{}-{doc}", page())
 }
 
-/// Saves (or replaces) a window's draft. Storage errors (full, private mode) are ignored: drafts are a convenience.
+/// Saves (or replaces) a window's draft. Without room for it the oldest ones go; without storage (private mode)
+/// nothing is kept: drafts are a convenience.
 pub(crate) fn save(key: &str, server: &str, server_name: &str, title: &str, text: &str) {
-	let Some(s) = storage() else {
-		return;
-	};
 	if text.trim().is_empty() {
 		remove(key);
 		return;
 	}
 	let text: String = text.chars().take(MAX_TEXT).collect();
-	let mut keys = index(&s);
+	let mut keys = index();
 	keys.retain(|k| k != key);
 	keys.insert(0, key.to_owned());
 	for old in keys.split_off(MAX_DRAFTS.min(keys.len())) {
-		clear_fields(&s, &old);
+		forget_fields(&old);
 	}
-	for (name, value) in [
+	let fields = [
+		("text", text.as_str()),
 		("server", server),
 		("name", server_name),
 		("title", title),
-		("text", text.as_str()),
 		("at", &js_sys::Date::now().to_string()),
-	] {
-		let _ = s.set_item(&field(key, name), value);
+	];
+	while !fields.iter().all(|(name, value)| keep(&field(key, name), value)) {
+		if keys.len() == 1 {
+			forget_fields(key);
+			keys.clear();
+			break;
+		}
+		if let Some(oldest) = keys.pop() {
+			forget_fields(&oldest);
+		}
 	}
-	let _ = s.set_item(INDEX, &keys.join("\n"));
+	keep(INDEX, &keys.join("\n"));
 }
 
-fn clear_fields(s: &web_sys::Storage, key: &str) {
+fn forget_fields(key: &str) {
 	for name in ["server", "name", "title", "text", "at"] {
-		let _ = s.remove_item(&field(key, name));
+		forget(&field(key, name));
 	}
 }
 
 pub(crate) fn remove(key: &str) {
-	let Some(s) = storage() else {
-		return;
-	};
-	clear_fields(&s, key);
-	let mut keys = index(&s);
-	keys.retain(|k| k != key);
-	let _ = s.set_item(INDEX, &keys.join("\n"));
+	let mut keys = index();
+	if keys.iter().any(|k| k == key) {
+		forget_fields(key);
+		keys.retain(|k| k != key);
+		keep(INDEX, &keys.join("\n"));
+	}
 }
 
 /// Drafts left by earlier page loads, newest first.
 pub(crate) fn recoverable() -> Vec<Draft> {
-	let Some(s) = storage() else {
-		return Vec::new();
-	};
-	let get = |key: &str, name: &str| s.get_item(&field(key, name)).ok().flatten().unwrap_or_default();
-	index(&s)
+	let get = |key: &str, name: &str| recall(&field(key, name)).unwrap_or_default();
+	index()
 		.into_iter()
 		.filter(|k| !k.starts_with(&format!("{}-", page())))
 		.map(|key| Draft {

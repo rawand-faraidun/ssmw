@@ -64,6 +64,7 @@ mod notify;
 mod operator_page;
 mod ordering;
 mod plan_view;
+mod platform;
 mod policy_page;
 mod pretty;
 mod properties;

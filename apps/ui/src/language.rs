@@ -10,7 +10,7 @@ use ssmw_ui_kit::i18n::{Text, Words, speak};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 
-use crate::settings::{forget, remember, remembered};
+use crate::platform::{forget, keep, recall};
 
 /// A language the app speaks. Every one but English has a file `www/locales/<tag>.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,7 +51,7 @@ thread_local! {
 
 /// The choice this browser remembers; empty when there is none: the browser's own language then.
 pub(crate) fn chosen() -> String {
-	remembered(KEY).or_else(in_address).unwrap_or_default()
+	recall(KEY).or_else(in_address).unwrap_or_default()
 }
 
 /// Where the choice is when the browser keeps nothing for the page: `?lang=`.
@@ -69,7 +69,7 @@ fn pairs(search: &str) -> impl Iterator<Item = &str> {
 
 /// A choice that isn't in the user's settings yet.
 pub(crate) fn unsaved() -> Option<String> {
-	remembered(UNSAVED_KEY)
+	recall(UNSAVED_KEY)
 }
 
 pub(crate) fn saved() {
@@ -126,7 +126,7 @@ pub(crate) fn current() -> Language {
 
 /// The user chose `tag`, here and for the next start. A page that speaks another language starts again.
 pub(crate) fn choose(tag: &str) {
-	remember(UNSAVED_KEY, tag);
+	keep(UNSAVED_KEY, tag);
 	start_in(tag);
 }
 
@@ -139,13 +139,13 @@ pub(crate) fn follow(tag: &str) {
 
 /// Starts the page again in the language of `tag`, unless it speaks it.
 pub(crate) fn start_in(tag: &str) {
-	remember(KEY, tag);
+	keep(KEY, tag);
 	if language_of(tag) == current() {
 		return;
 	}
 	LEAVING.set(true);
 	let location = window().location();
-	if remembered(KEY).as_deref() == Some(tag) {
+	if recall(KEY).as_deref() == Some(tag) {
 		let _ = location.reload();
 	} else {
 		let search = location.search().unwrap_or_default();

@@ -1,4 +1,4 @@
-//! Files the browser saves.
+//! Text for the clipboard, files to save, files the user picked.
 
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -39,36 +39,15 @@ pub(crate) fn copy_text(text: &str) {
 	area.remove();
 }
 
-/// Saves bytes as a download.
+/// Saves bytes as a file.
 pub(crate) fn download(name: &str, bytes: &[u8]) {
-	download_parts(name, &js_sys::Array::of1(&js_sys::Uint8Array::from(bytes)));
-}
-
-/// Saves a download made of parts (strings or byte arrays) kept by the browser, not in the page's memory.
-pub(crate) fn download_parts(name: &str, parts: &js_sys::Array) {
-	let options = web_sys::BlobPropertyBag::new();
-	options.set_type("application/octet-stream");
-	let Ok(blob) = web_sys::Blob::new_with_u8_array_sequence_and_options(parts, &options) else {
-		return;
-	};
-	let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
-		return;
-	};
-	download_from(&url, name);
-	let _ = web_sys::Url::revoke_object_url(&url);
-}
-
-/// Saves what `url` answers with as a download; an empty `name` leaves the name to the answer.
-pub(crate) fn download_from(url: &str, name: &str) {
-	if let Some(a) = document()
-		.create_element("a")
-		.ok()
-		.and_then(|e| e.dyn_into::<web_sys::HtmlAnchorElement>().ok())
-	{
-		a.set_href(url);
-		a.set_download(name);
-		a.click();
-	}
+	let name = name.to_owned();
+	let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+	leptos::task::spawn_local(async move {
+		if let Err(why) = crate::platform::save(&name, &parts).await {
+			crate::platform::not_saved(&name, &why);
+		}
+	});
 }
 
 /// Reads the file chosen in an `<input type=file>`.

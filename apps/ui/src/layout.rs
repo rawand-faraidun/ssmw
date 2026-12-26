@@ -22,16 +22,10 @@ pub(crate) struct Layout {
 	beside: RwSignal<(bool, bool)>,
 }
 
-fn storage() -> Option<web_sys::Storage> {
-	window().local_storage().ok().flatten()
-}
-
 impl Layout {
 	pub(crate) fn load() -> Self {
 		// Format: "explorer,properties,explorerWidth,propertiesWidth" — browser storage may be unavailable.
-		let saved = storage()
-			.and_then(|s| s.get_item(KEY).ok().flatten())
-			.unwrap_or_default();
+		let saved = crate::platform::recall(KEY).unwrap_or_default();
 		let mut parts = saved.split(',');
 		let flag = |p: Option<&str>, d: bool| p.filter(|v| !v.is_empty()).map_or(d, |v| v != "0");
 		let width = |p: Option<&str>, d: i32| p.and_then(|v| v.parse().ok()).map_or(d, |w: i32| w.clamp(MIN, MAX));
@@ -52,9 +46,7 @@ impl Layout {
 				layout.explorer_width.get(),
 				layout.properties_width.get()
 			);
-			if let Some(s) = storage() {
-				let _ = s.set_item(KEY, &text);
-			}
+			crate::platform::keep(KEY, &text);
 		});
 		layout
 	}
