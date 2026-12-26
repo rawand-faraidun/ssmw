@@ -10,7 +10,7 @@ description: Keep SSMW's local planning files current — tick steps in build/_i
 | File | Purpose |
 |---|---|
 | `build/_plan.md` | Accepted architecture & scope. Change only when the user agrees to a scope/design change; note it in its header. |
-| `build/_implementation.md` | Tables, one row per item, **a status for each product**: ✅ done · 🚧 in progress · ⬜ to do · 📦 exists in the old repository, not checked here yet · ⏸ waits for the owner (its note starts with `Owner:`) · ➖ doesn't apply · ❌ dropped. |
+| `build/_implementation.md` | Tables, one row per item, **a status for each product**: ✅ done · 🚧 in progress · ⬜ to do · 📦 written, not checked in both products yet · ⏸ waits for the owner (its note starts with `Owner:`) · ➖ doesn't apply · ❌ dropped. |
 | `build/tools/status.sh` | Counts the rows, lists what is next, ends with READY or NOT READY. |
 | `build/_handover.md` | What someone (or a fresh session) needs to continue: state, last commits, decisions, gotchas, exact next action. |
 
