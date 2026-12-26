@@ -1,7 +1,7 @@
 //! Serving the embedded, pre-compressed web UI.
 
-use std::io::Read as _;
-use std::sync::Arc;
+use std::io::{Read as _, Write as _};
+use std::sync::{Arc, OnceLock};
 
 use axum::body::{Body, Bytes};
 use axum::extract::State;
@@ -20,10 +20,16 @@ pub struct Asset {
 	pub etag: &'static str,
 	/// File names with a content hash may be cached forever.
 	pub immutable: bool,
-	/// The file as it is, when it isn't kept as `gzip`.
-	pub raw: Option<&'static [u8]>,
-	pub br: Option<&'static [u8]>,
-	pub gzip: Option<&'static [u8]>,
+	pub stored: Stored,
+	/// Made when the first client asks for it. Browsers take brotli only over HTTPS and from this computer.
+	pub gzip: OnceLock<Bytes>,
+}
+
+/// How the program carries a file: once, in the form that is smallest.
+#[derive(Debug, Clone, Copy)]
+pub enum Stored {
+	Plain(&'static [u8]),
+	Brotli(&'static [u8]),
 }
 
 pub(crate) async fn serve(
@@ -49,7 +55,7 @@ pub(crate) async fn serve(
 	let Some(asset) = asset else {
 		return StatusCode::NOT_FOUND.into_response();
 	};
-	respond(asset, &headers, method == Method::HEAD)
+	respond(asset, &headers, method == Method::HEAD).await
 }
 
 fn find(assets: &'static [Asset], path: &str) -> Option<&'static Asset> {
@@ -57,7 +63,7 @@ fn find(assets: &'static [Asset], path: &str) -> Option<&'static Asset> {
 	assets.iter().find(|a| a.path == path)
 }
 
-fn respond(asset: &'static Asset, req: &HeaderMap, head_only: bool) -> Response {
+async fn respond(asset: &'static Asset, req: &HeaderMap, head_only: bool) -> Response {
 	let cache = if asset.immutable {
 		"public, max-age=31536000, immutable"
 	} else {
@@ -77,17 +83,20 @@ fn respond(asset: &'static Asset, req: &HeaderMap, head_only: bool) -> Response 
 		.get(header::ACCEPT_ENCODING)
 		.and_then(|v| v.to_str().ok())
 		.unwrap_or_default();
-	let (body, encoding) = match (asset.br, asset.gzip) {
-		(Some(br), _) if accepts(accept, "br") => (Bytes::from_static(br), Some("br")),
-		(_, Some(gz)) if accepts(accept, "gzip") => (Bytes::from_static(gz), Some("gzip")),
-		(_, Some(gz)) if asset.raw.is_none() => match unpacked(gz) {
-			Ok(raw) => (raw, None),
-			Err(err) => {
-				tracing::error!(%err, path = asset.path, "embedded file can't be unpacked");
-				return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+	let (body, encoding) = match asset.stored {
+		Stored::Plain(raw) => (Bytes::from_static(raw), None),
+		Stored::Brotli(br) if accepts(accept, "br") => (Bytes::from_static(br), Some("br")),
+		Stored::Brotli(br) => {
+			let gzip = accepts(accept, "gzip");
+			let made = tokio::task::spawn_blocking(move || if gzip { gzipped(asset, br) } else { unpacked(br) }).await;
+			match made.map_err(std::io::Error::other).flatten() {
+				Ok(body) => (body, gzip.then_some("gzip")),
+				Err(err) => {
+					tracing::error!(%err, path = asset.path, "embedded file can't be unpacked");
+					return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+				}
 			}
-		},
-		_ => (Bytes::from_static(asset.raw.unwrap_or_default()), None),
+		}
 	};
 	let length = body.len();
 	let mut res = Response::new(if head_only { Body::empty() } else { Body::from(body) });
@@ -103,11 +112,20 @@ fn respond(asset: &'static Asset, req: &HeaderMap, head_only: bool) -> Response 
 	res
 }
 
-/// For the rare client that takes no compression (every browser takes gzip).
-fn unpacked(gzip: &[u8]) -> std::io::Result<Bytes> {
-	let mut raw = Vec::with_capacity(gzip.len() * 4);
-	flate2::read::GzDecoder::new(gzip).read_to_end(&mut raw)?;
+fn unpacked(br: &[u8]) -> std::io::Result<Bytes> {
+	let mut raw = Vec::with_capacity(br.len() * 4);
+	brotli_decompressor::Decompressor::new(br, 64 * 1024).read_to_end(&mut raw)?;
 	Ok(raw.into())
+}
+
+fn gzipped(asset: &Asset, br: &[u8]) -> std::io::Result<Bytes> {
+	if let Some(made) = asset.gzip.get() {
+		return Ok(made.clone());
+	}
+	let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+	gzip.write_all(&unpacked(br)?)?;
+	let made = Bytes::from(gzip.finish()?);
+	Ok(asset.gzip.get_or_init(|| made).clone())
 }
 
 fn accepts(header: &str, encoding: &str) -> bool {
@@ -121,17 +139,69 @@ fn accepts(header: &str, encoding: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use std::io::Write as _;
+	use std::io::Read as _;
+	use std::sync::OnceLock;
 
-	use super::{accepts, unpacked};
+	use axum::body::to_bytes;
+	use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 
-	#[test]
-	fn a_client_without_compression_gets_the_file_itself() {
-		let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
-		gzip.write_all(b"<html>app</html>").expect("write");
-		let gzip = gzip.finish().expect("finish");
-		assert_eq!(unpacked(&gzip).expect("unpack").as_ref(), b"<html>app</html>");
-		assert!(unpacked(b"not gzip").is_err());
+	use super::{Asset, Stored, accepts, respond};
+
+	/// `<html>app</html>`, compressed with brotli.
+	const PAGE_BR: &[u8] = b"\xf0\x00\x10<html>app</html>\x03";
+
+	static PAGE: Asset = Asset {
+		path: "/index.html",
+		content_type: "text/html",
+		etag: "\"1\"",
+		immutable: false,
+		stored: Stored::Brotli(PAGE_BR),
+		gzip: OnceLock::new(),
+	};
+	static BROKEN: Asset = Asset {
+		path: "/broken.js",
+		content_type: "text/javascript",
+		etag: "\"2\"",
+		immutable: false,
+		stored: Stored::Brotli(b"not brotli"),
+		gzip: OnceLock::new(),
+	};
+
+	async fn get(asset: &'static Asset, accept: &'static str) -> (StatusCode, Option<HeaderValue>, Vec<u8>) {
+		let mut headers = HeaderMap::new();
+		headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(accept));
+		let res = respond(asset, &headers, false).await;
+		let encoding = res.headers().get(header::CONTENT_ENCODING).cloned();
+		let status = res.status();
+		let body = to_bytes(res.into_body(), 1024).await.expect("body");
+		(status, encoding, body.to_vec())
+	}
+
+	#[tokio::test]
+	async fn every_client_gets_the_file_in_a_form_it_takes() {
+		let (_, encoding, body) = get(&PAGE, "gzip, deflate, br").await;
+		assert_eq!(
+			(encoding.expect("br").as_bytes(), body.as_slice()),
+			(&b"br"[..], PAGE_BR)
+		);
+
+		for _ in 0..2 {
+			let (_, encoding, body) = get(&PAGE, "gzip, deflate").await;
+			assert_eq!(encoding.expect("gzip").as_bytes(), b"gzip");
+			let mut page = String::new();
+			flate2::read::GzDecoder::new(body.as_slice())
+				.read_to_string(&mut page)
+				.expect("gzip");
+			assert_eq!(page, "<html>app</html>");
+		}
+
+		let (_, encoding, body) = get(&PAGE, "").await;
+		assert_eq!((encoding, body.as_slice()), (None, &b"<html>app</html>"[..]));
+	}
+
+	#[tokio::test]
+	async fn a_broken_file_is_an_error_and_not_an_empty_page() {
+		assert_eq!(get(&BROKEN, "gzip").await.0, StatusCode::INTERNAL_SERVER_ERROR);
 	}
 
 	#[test]

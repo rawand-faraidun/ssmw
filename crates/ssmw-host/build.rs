@@ -1,9 +1,8 @@
-//! Embeds the built screens (`apps/ui/dist`, or `$SSMW_UI_DIST`) into the program, compressed with brotli and gzip and
-//! without a third, plain copy of what compresses. Without built screens a placeholder page is embedded, so the server
-//! still runs.
+//! Embeds the built screens (`apps/ui/dist`, or `$SSMW_UI_DIST`) into the program, each file once: compressed with
+//! brotli, or as it is where that saves nothing. Without built screens a placeholder page is embedded, so the server still
+//! runs.
 
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -34,35 +33,31 @@ fn main() {
 	}
 	files.sort_by(|a, b| a.0.cmp(&b.0));
 
-	let mut code = String::from("pub(crate) static ASSETS: &[ssmw_adapter_http::Asset] = &[\n");
+	let mut code = format!(
+		"pub(crate) static ASSETS: [ssmw_adapter_http::Asset; {}] = [\n",
+		files.len()
+	);
 	for (i, (url, raw)) in files.iter().enumerate() {
 		let hash = Sha256::digest(raw);
 		let etag: String = hash.iter().take(12).fold(String::new(), |mut s, b| {
 			let _ = write!(s, "{b:02x}");
 			s
 		});
-		let compressible = is_compressible(url) && raw.len() > 512;
-		let br = compressible
-			.then(|| write_variant(&assets_dir, i, "br", &brotli_compress(raw), raw.len()))
-			.flatten();
-		let gz = compressible
-			.then(|| write_variant(&assets_dir, i, "gz", &gzip_compress(raw), raw.len()))
-			.flatten();
-		// Whoever takes neither gets the gzip copy unpacked (`ssmw_adapter_http::assets`).
-		let plain = gz.is_none().then(|| {
-			let path = assets_dir.join(format!("{i}.raw"));
-			fs::write(&path, raw).expect("write raw");
-			path.display().to_string()
-		});
+		let br = if is_compressible(url) && raw.len() > 512 {
+			Some(brotli_compress(raw)).filter(|br| br.len() * 100 < raw.len() * 95)
+		} else {
+			None
+		};
+		let (form, data) = br.as_deref().map_or(("Plain", raw.as_slice()), |br| ("Brotli", br));
+		let path = assets_dir.join(i.to_string());
+		fs::write(&path, data).expect("write asset");
+		let path = path.display().to_string();
 		let _ = writeln!(
 			code,
 			"\tssmw_adapter_http::Asset {{ path: {url:?}, content_type: {ct:?}, etag: \"\\\"{etag}\\\"\", immutable: {imm}, \
-			 raw: {raw}, br: {br}, gzip: {gz} }},",
+			 stored: ssmw_adapter_http::Stored::{form}(include_bytes!({path:?})), gzip: std::sync::OnceLock::new() }},",
 			ct = content_type(url),
 			imm = is_hashed(url),
-			raw = opt_include(plain.as_deref()),
-			br = opt_include(br.as_deref()),
-			gz = opt_include(gz.as_deref()),
 		);
 	}
 	code.push_str("];\n");
@@ -154,20 +149,6 @@ fn collect(root: &Path, dir: &Path, files: &mut Vec<(String, Vec<u8>)>) {
 	}
 }
 
-fn write_variant(dir: &Path, i: usize, ext: &str, data: &[u8], raw_len: usize) -> Option<String> {
-	// Only keep a compressed variant when it actually saves at least 5 %.
-	if data.len() * 100 >= raw_len * 95 {
-		return None;
-	}
-	let path = dir.join(format!("{i}.{ext}"));
-	fs::write(&path, data).expect("write variant");
-	Some(path.display().to_string())
-}
-
-fn opt_include(path: Option<&str>) -> String {
-	path.map_or_else(|| "None".to_owned(), |p| format!("Some(include_bytes!({p:?}))"))
-}
-
 fn brotli_compress(data: &[u8]) -> Vec<u8> {
 	let mut out = Vec::new();
 	let params = brotli::enc::BrotliEncoderParams {
@@ -177,12 +158,6 @@ fn brotli_compress(data: &[u8]) -> Vec<u8> {
 	};
 	brotli::BrotliCompress(&mut &data[..], &mut out, &params).expect("brotli");
 	out
-}
-
-fn gzip_compress(data: &[u8]) -> Vec<u8> {
-	let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
-	enc.write_all(data).expect("gzip");
-	enc.finish().expect("gzip")
 }
 
 fn is_compressible(url: &str) -> bool {

@@ -37,7 +37,7 @@ use ssmw_application::transfer::Transfer;
 use ssmw_application::uploads::Uploads;
 use ssmw_protocol::ServerInfo;
 
-pub use assets::Asset;
+pub use assets::{Asset, Stored};
 pub use stop::Stop;
 pub use ws::Keepalive;
 

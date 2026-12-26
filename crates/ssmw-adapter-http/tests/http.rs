@@ -2,37 +2,38 @@
 
 mod support;
 
+use std::sync::OnceLock;
+
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use ssmw_adapter_http::Asset;
+use ssmw_adapter_http::{Asset, Stored};
 use ssmw_application::auth::AuthMode;
 use ssmw_protocol::http::{AuthStatus, CONTENT_TYPE, LoginRequest};
 use ssmw_protocol::{decode, encode};
 use tower::ServiceExt;
 
-static ASSETS: &[Asset] = &[
+static ASSETS: [Asset; 2] = [
 	Asset {
 		path: "/index.html",
 		content_type: "text/html; charset=utf-8",
 		etag: "\"idx\"",
 		immutable: false,
-		raw: Some(b"<html>app</html>"),
-		br: Some(b"BR"),
-		gzip: Some(b"GZ"),
+		// `<html>app</html>`
+		stored: Stored::Brotli(b"\xf0\x00\x10<html>app</html>\x03"),
+		gzip: OnceLock::new(),
 	},
 	Asset {
 		path: "/ssmw-ui-0123abcd.wasm",
 		content_type: "application/wasm",
 		etag: "\"wasm\"",
 		immutable: true,
-		raw: Some(b"\0asm"),
-		br: None,
-		gzip: None,
+		stored: Stored::Plain(b"\0asm"),
+		gzip: OnceLock::new(),
 	},
 ];
 
 async fn app() -> axum::Router {
-	support::app(AuthMode::Local, ASSETS, "'sha256-abc='").await
+	support::app(AuthMode::Local, &ASSETS, "'sha256-abc='").await
 }
 
 async fn send(req: Request<Body>) -> axum::response::Response {
@@ -69,7 +70,11 @@ async fn serves_precompressed_assets_by_accept_encoding() {
 	let res = get("/", Some("gzip, br")).await;
 	assert_eq!(res.headers()[header::CONTENT_ENCODING], "br");
 	assert_eq!(res.headers()[header::CACHE_CONTROL], "no-cache");
-	assert_eq!(to_bytes(res.into_body(), 1024).await.expect("body").as_ref(), b"BR");
+	let body = to_bytes(res.into_body(), 1024).await.expect("body");
+	assert!(
+		body.ends_with(b"<html>app</html>\x03"),
+		"one stored brotli block: {body:?}"
+	);
 
 	let res = get("/", None).await;
 	assert!(res.headers().get(header::CONTENT_ENCODING).is_none());
@@ -431,7 +436,7 @@ async fn an_upload_goes_on_where_it_stopped() {
 
 #[tokio::test]
 async fn without_sign_in_only_local_host_names_are_served() {
-	let app = support::app(AuthMode::None, ASSETS, "").await;
+	let app = support::app(AuthMode::None, &ASSETS, "").await;
 	let req = |host: &str| {
 		Request::get("/api/auth/status")
 			.header(header::HOST, host)
@@ -541,7 +546,7 @@ async fn proxy_status(app: &axum::Router, peer: Option<&str>, users: &[&str]) ->
 
 #[tokio::test]
 async fn behind_a_proxy_only_the_proxy_names_the_user() {
-	let app = support::app(AuthMode::Proxy, ASSETS, "").await;
+	let app = support::app(AuthMode::Proxy, &ASSETS, "").await;
 	let from_proxy = proxy_status(&app, Some("10.0.0.1:5000"), &["Admin"]).await;
 	assert_eq!(from_proxy.mode, ssmw_protocol::http::AuthMode::Proxy);
 	assert!(!from_proxy.setup_required);
