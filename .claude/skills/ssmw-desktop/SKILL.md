@@ -5,83 +5,88 @@ description: Rules and facts for SSMW's desktop app (Tauri 2, apps/desktop) — 
 
 # SSMW desktop app
 
-> **Draft from 2026-12-26, written from Tauri's documentation (2.13.1) before anything was built.** Lines marked **[try]**
-> are assumptions. The spike has to confirm or correct them; then remove the marks and this note.
+What is written here was tried on macOS (WKWebView) and Linux (WebKitGTK), except lines marked **[try]**. Windows
+(WebView2) has only been compiled so far. Results: `docs/adr/0011-desktop-app.md`.
 
 ## Shape
 
 - `apps/desktop` is a Tauri 2 program that starts `ssmw-host` on `127.0.0.1` in its own process and shows that address
   in the system's web view. The screens are `apps/ui`, the same build as in the web product.
 - Calls go over the WebSocket, as in the web product. **Never add a Tauri command for something the server can do.**
-  Commands exist for: save and open dialogs, writing a chosen file, menu state, notifications, opening a link outside,
-  closing.
 - `apps/desktop` depends on `ssmw-host`, never on `apps/web`. It is a workspace member but not a default member.
-- No Node and no npm: `cargo tauri`, not `npm run tauri`. Most guides and skills start with npm; ignore that part.
+- No Node and no npm. Most guides start with npm; ignore that part.
+
+| File | What |
+|---|---|
+| `src/window.rs` | The window, the permission for the page's commands, links to the outside, size and place |
+| `src/commands.rs` | What the page may ask for. A new one also goes into `build.rs` (`COMMANDS`) and `main.rs` |
+| `src/page.js` | `window.ssmwApp`, put into the page before it runs |
+| `src/files.rs`, `dialogs.rs` | Files the user chose, by number |
+| `src/kept.rs` | What the page stored, in `page.json` |
+| `src/menu.rs` | The menu bar of macOS, from the lists the page sends |
+| `src/closing.rs`, `vault_key.rs`, `log_file.rs` | Closing, keychain, log |
+| `src/smoke.rs`, `smoke_keys.rs`, `tests/*.js` | The smoke test (feature `smoke`, never in a release) |
 
 ## Differences between the products
 
-All of them are in `apps/ui/src/platform.rs`. A screen never asks which product it runs in: it calls
+All of them are in `apps/ui/src/platform.rs` and `shortcuts.rs`. A screen never asks which product it runs in: it calls
 `platform::save(…)`, `platform::open_link(…)`, `platform::notify(…)`. If a screen needs something new, extend the
-module for both products in the same change.
+module for both products in the same change. Texts must be true in both: don't write "in this browser".
 
 ## The local server
 
-1. Listen on `127.0.0.1`, never on `0.0.0.0` or `localhost`.
-2. Make a random secret at each start. The window's first address carries it once; the server answers with an `HttpOnly`,
-   `SameSite=Strict` cookie and forgets the secret. Every request and the WebSocket need the cookie.
-3. Keep the `Host` and `Origin` checks and the content security policy of the web product.
-4. Keep the port between starts. Drafts, theme and language are in `localStorage`, which belongs to an address with its
-   port. Port taken: choose another one and bring the drafts along.
-5. Don't use `tauri-plugin-localhost`. It serves files without protection; its own page warns about that.
-6. Never log the secret or put it into a crash report. Never show a foreign page in the window or in a frame: on Linux
-   and Android Tauri can't tell a frame's requests from the window's.
+1. Listen on `127.0.0.1`, never on `0.0.0.0` or `localhost`. The port is a free one, another at each start.
+2. A secret at each start (`crates/ssmw-adapter-http/src/door.rs`): the window's first address carries a ticket that
+   works once and buys an `HttpOnly`, `SameSite=Strict` cookie. Every request and the WebSocket need the cookie, the
+   right `Host`, and the socket the right `Origin`.
+3. The web view is `incognito`: it forgets everything. What the page keeps goes through `platform::keep`, which also
+   tells the app.
+4. The content security policy is the web product's, plus `ipc:` in the app only.
+5. Don't use `tauri-plugin-localhost`: it serves files without protection.
+6. Never log the secret. Never show a foreign page in the window or in a frame: on Linux Tauri can't tell a frame's
+   requests from the window's.
 
-## Native commands for a page from an address
+## Traps
 
-- To Tauri, a page from `http://127.0.0.1:<port>` is a **remote** page **[try]**. It gets commands only through a capability
-  with `remote.urls`. The port is known at run time, so make the capability in code: `CapabilityBuilder::new(…)
-  .remote(url).local(false).window("main").permission(…)` (feature `dynamic-acl`, on by default) **[try]**.
-- Tauri must be 2.10.3 or newer (CVE-2026-42184: remote pages taken for local ones).
-- Allow single permissions, not a plugin's `default` set. Own commands need their permission too.
-- If commands can't be given to this page, the way out is a small HTTP route in the app itself, behind the same cookie.
+- To Tauri, our page is a **remote** page. Its commands are allowed at run time with a capability for this window and
+  address (`dynamic-acl`). Allow single permissions, never a plugin's `default` set.
+- **Downloads of the web view go out without the cookie on macOS.** `on_download` refuses all of them; the page fetches and
+  the app writes (`page.js`, `download`).
+- **Tauri's notification plugin breaks the page**: its script asks for permissions the page doesn't have. `notify-rust` is
+  used directly.
+- **A key in the menu bar of macOS never reaches the page, unless it has ⌘.** So only keys with ⌘ are shown there
+  (`shortcuts::accelerator`). With ⌘ the page gets it first and the menu what is left.
+- **macOS's own Quit ends the app without asking.** Ours is an ordinary entry that asks (`closing::request`).
+- Without Cut, Copy and Paste in the menu bar they don't work in the page.
+- Shift+Tab has another name on Linux: look at `ev.code()`.
+- `xvfb-run` hangs as the first process of a container: end the command with `; exit $?`.
+- The dmg script tells Finder how to lay out the window, and macOS asks for permission. `CI=true` leaves that out.
+- Nothing may raise a permission question of macOS while testing (screen recording, System Events, accessibility).
 
-## Window and files
+## Files opened from the file manager
 
-| Need | Tauri |
-|---|---|
-| Downloads | `on_download` on the window's builder: `Requested { url, destination }` can set the target, `Finished { url, path, success }`. Whether `blob:` arrives there on macOS: **[try]** |
-| Links to the outside | `on_navigation(&Url) -> bool` and `on_new_window`: refuse, then open with the `opener` plugin |
-| Closing with unsaved work | `WindowEvent::CloseRequested { api, .. }`: stop it, ask the page, then close. Also `RunEvent::ExitRequested` for Cmd+Q **[try]** |
-| One instance | Plugin `single-instance`; it must be the first plugin. The second start's arguments arrive in its callback |
-| Files from the file manager | `bundle.fileAssociations` (`ext` is required). macOS: `RunEvent::Opened { urls }` **[try]**; Windows and Linux: program arguments, and the single-instance callback if it already runs **[try]** |
-| Size and place | Plugin `window-state` |
-| Dialogs, notifications | Plugins `dialog`, `notification` |
-| Menu | Built from SSMW's own list of actions (`menubar.rs`); macOS needs the Edit menu for copy and paste to work **[try]** |
+`bundle.fileAssociations` (`ext` is required). macOS: `RunEvent::Opened { urls }` **[try]**; Windows and Linux: program
+arguments, and the single-instance callback if it already runs **[try]**.
 
 ## Keys and sign-in
 
-- Vault key: macOS Keychain, Windows Credential Manager, Linux Secret Service (`keyring-core` and its stores). No store:
-  the key file, and a note in Settings.
+- Vault key: macOS Keychain, Windows Credential Manager, Linux Secret Service (`keyring-core` and its stores), only in
+  release builds without `--data-dir`. No store: the key file.
 - SSPI, LocalDB and named pipes are compiled in only for the desktop. `apps/web` must keep refusing them: they would
   sign everybody in as the server's own account. A test in the web product guards this.
 
-## Configuration
+## Building and trying
 
-- `build.frontendDist` may be an address; then the app has no bundled files of its own. `devUrl` isn't needed. **[try]** which
-  of the two our window needs, since it opens an address made at run time.
-- `bundle.active` is off by default. The identifier `com.tauri.dev` is refused: use our own and never change it (data and
-  keychain entries belong to it).
-- Pin `tauri` and `tauri-cli` like every other tool. The updater plugin needs Rust 1.94 or newer (we have 1.99).
-
-## Building
-
-| System | Needs |
+| What | How |
 |---|---|
-| macOS | A Mac with Rust and the Xcode command line tools. Universal: both `apple-darwin` targets |
-| Windows | Its own runner. Building it elsewhere means signing it with a command of your own |
-| Linux | `libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev`. Works in a container |
+| Run it | `cargo xtask desktop dev -- --data-dir <folder>` |
+| Lints and tests | `cargo xtask desktop check` |
+| The real app | `cargo xtask desktop smoke` (on this Mac: `build/tools/desktop.sh smoke`; Linux: in the dev image, `docs/development.md`) |
+| Installers | `cargo xtask desktop build` → `target/release/bundle` |
+| Windows, only compiling | In the dev image: `mingw-w64`, target `x86_64-pc-windows-gnu`, `cargo clippy --target …` |
 
-`cargo install tauri-cli --version <pinned> --locked`, then `cargo tauri build --bundles …`.
+The identifier `io.github.rawand-faraidun.ssmw` never changes: data and keychain entries belong to it. `tauri` and
+`tauri-cli` (`xtask/src/desktop.rs`) have the same version. Linux libraries: `.devcontainer/Dockerfile`.
 
 ## Signing and updates
 
@@ -97,14 +102,6 @@ module for both products in the same change.
   reputation first.
 - Ask for as few macOS entitlements as possible: outgoing connections and what the web view needs, nothing copied from a
   guide.
-
-## Testing
-
-| What | How |
-|---|---|
-| Screens | Playwright in Chromium **and** WebKit, against the web product |
-| The local server | Rust tests: no cookie, wrong cookie, other origin, other host, secret used twice |
-| The real app | `tauri-driver` on Windows and Linux (Linux in a container with a virtual display). macOS: WebdriverIO's service with an embedded server, which needs Node, or the written checklist |
 
 ## Documentation
 

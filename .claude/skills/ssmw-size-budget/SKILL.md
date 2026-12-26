@@ -9,7 +9,7 @@ Budgets live in `size-budget.toml` and are enforced by `cargo xtask size-check` 
 
 | Asset | Budget |
 |---|---|
-| App wasm (initial) | 450 KB |
+| App wasm (initial) | 400 KB |
 | JS (wasm-bindgen glue + CodeMirror island) | 160 KB |
 | CSS + icon sprite | 40 KB |
 | Total first load | 650 KB |

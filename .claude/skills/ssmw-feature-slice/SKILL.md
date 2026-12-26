@@ -12,7 +12,7 @@ Work inside-out; each step compiles and has tests before the next.
 3. **T-SQL** — if the feature runs SQL: catalog query `.sql` file (see `ssmw-catalog-queries`) or a pure generator in `ssmw-scripting` returning `Script`. Snapshot tests with `insta`.
 4. **Protocol** (`ssmw-protocol`) — add a `Call` variant + `Reply` (and `Push` variants if streaming). Calls and replies may change between builds (the handshake checks the build); bump `PROTOCOL_VERSION` only when a handshake frame changes (`docs/protocol.md`). A reply only a lazy page reads (a form) carries `Packed<T>` and the page calls `.open()`, so its decoder stays out of the first-load wasm. Round-trip test (`round_trip`, or `round_trip_packed` for packed replies).
 5. **Use case** (`ssmw-application`) — struct with injected ports, one public `execute`/`run` method, authorization check first (role + read-only mode). Tests with fakes.
-6. **Adapter** — implement any new port method; conformance test against real SQL Server (`tests/integration`).
+6. **Adapter** — implement any new port method; conformance test against real SQL Server (`crates/ssmw-adapter-mssql/tests`).
 7. **Transport** (`ssmw-adapter-http`) — route the `Call` in the RPC dispatcher; long work runs in a task that pushes progress and respects cancellation.
 8. **UI** (`apps/ui/src/features/<feature>/`) — `mod.rs` (public view), `state.rs` (signals/stores), `api.rs` (typed RPC calls), components. Reuse `ssmw-ui-kit`. Keyboard shortcut + command palette entry. Every dialog that changes the server has **Script** and **Run**.
 9. **E2E** — the area's Playwright file, in Chromium and WebKit.

@@ -19,7 +19,7 @@ Run these through `build/tools/dev.sh "<command>"`: the dev container has every 
 Mac itself is for the macOS app: `cargo xtask desktop …`.
 
 - `cargo xtask ui && cargo xtask check`: build the screens, then every check CI runs. Always chained.
-- `cargo xtask dev`: web product with live reload. `cargo xtask desktop dev | check | build`: desktop app.
+- `cargo xtask dev`: web product with live reload. `cargo xtask desktop dev | check | smoke | build`: desktop app.
 - `build/tools/fmt.sh <files>`: format only these. `build/tools/image.sh`: release image and browser tests.
 
 ## Rules
