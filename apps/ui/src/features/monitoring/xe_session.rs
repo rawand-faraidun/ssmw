@@ -382,7 +382,8 @@ pub(crate) fn XeSessionView(doc: u32, connection: ConnectionId, name: Option<Str
 													loaded.set(fresh.clone());
 													session.set(fresh);
 												};
-												if dirty() {
+												let changed = session.with_untracked(|s| *s != template.get_untracked().session(&s.name));
+												if changed {
 													confirm
 														.ask(
 															Question::new(t!("Start again from this template? Your changes go."), t!("Start again"))
