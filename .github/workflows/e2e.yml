@@ -107,3 +107,58 @@ jobs:
             tests/e2e/playwright-report
             tests/e2e/test-results
           retention-days: 7
+
+  desktop:
+    # The same tests inside the real app.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2025-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_PID: Developer
+          MSSQL_AGENT_ENABLED: "true"
+          MSSQL_SA_PASSWORD: ${{ env.MSSQL_SA_PASSWORD }}
+        ports:
+          - 1433:1433
+        # The backup folder is shared with SSMW (SSMW_BACKUP_SHARES), as in docker/compose.dev.yml.
+        volumes:
+          - /tmp/ssmw-backups:/var/opt/mssql/backup
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: desktop
+          wasm-opt: "true"
+      - name: Libraries of the web view
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends acl dbus librsvg2-dev libwebkit2gtk-4.1-dev libxdo-dev xauth \
+            xdotool xvfb
+      - name: Install go-sqlcmd (pinned + checksum-verified)
+        run: sudo .devcontainer/install-tool.sh sqlcmd /usr/local/bin
+      - name: Wait for SQL Server and seed fixtures
+        run: |
+          # Docker created the shared folder as root: let SQL Server's account (uid 10001) write backups there.
+          sudo chmod 0777 /tmp/ssmw-backups
+          for _ in $(seq 1 60); do
+            sqlcmd -S localhost,1433 -U sa -P "$MSSQL_SA_PASSWORD" -C -Q "SELECT 1" >/dev/null 2>&1 && break
+            sleep 3
+          done
+          # What `cargo xtask seed-db` does, without building Rust here.
+          for f in tests/fixtures/sql/*.sql; do
+            echo "seeding $f"
+            SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" sqlcmd -S localhost,1433 -U sa -C -b -i "$f"
+          done
+      - name: The browser tests in the app
+        env:
+          SSMW_TEST_SQL_SERVER: localhost,1433
+          SSMW_TEST_SHARE: /var/opt/mssql/backup=/tmp/ssmw-backups
+        run: |
+          # SQL Server's backups are readable by its own account only.
+          sudo setfacl -R -d -m "u:$(id -u):rwX" /tmp/ssmw-backups
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- cargo xtask desktop e2e

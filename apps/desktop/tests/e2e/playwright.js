@@ -4,6 +4,13 @@
 
 const ask = what => window.__TAURI_INTERNALS__.invoke('smoke', { ask: what })
 const sleep = ms => new Promise(done => setTimeout(done, ms))
+/** Lets the page go on, without a timer: macOS slows those of a window that is covered down to one a second. */
+const turn = () =>
+	new Promise(done => {
+		const { port1, port2 } = new MessageChannel()
+		port1.onmessage = () => done()
+		port2.postMessage(null)
+	})
 const mac = () => window.ssmwApp.system === 'macos'
 
 /* ------------------------------------------------------------------------------------------------ what is on the page */
@@ -192,7 +199,7 @@ class Locator {
 		await mouse.move(x, y)
 		for (let detail = 1; detail <= times; detail++) press(hit, x, y, button === 'right' ? 2 : 0, detail)
 		if (times === 2) send(hit, 'dblclick', x, y, { detail: 2 })
-		await sleep(0)
+		await turn()
 	}
 	dblclick() {
 		return this.click({ times: 2 })
@@ -207,7 +214,7 @@ class Locator {
 		Object.getOwnPropertyDescriptor(proto, 'value').set.call(input, value)
 		input.dispatchEvent(new Event('input', { bubbles: true }))
 		input.dispatchEvent(new Event('change', { bubbles: true }))
-		await sleep(0)
+		await turn()
 	}
 	async press(key) {
 		await this.focus()
@@ -230,7 +237,7 @@ class Locator {
 		select.value = find().value
 		select.dispatchEvent(new Event('input', { bubbles: true }))
 		select.dispatchEvent(new Event('change', { bubbles: true }))
-		await sleep(0)
+		await turn()
 	}
 	async setInputFiles(files) {
 		const input = await this.ready({ seen: false })
@@ -340,12 +347,12 @@ const keyboard = {
 		for (const letter of text) {
 			if (letter === '\n') await keyboard.press('Enter')
 			else document.execCommand('insertText', false, letter)
-			await sleep(0)
+			await turn()
 		}
 	},
 	async insertText(text) {
 		document.execCommand('insertText', false, text)
-		await sleep(0)
+		await turn()
 	}
 }
 
