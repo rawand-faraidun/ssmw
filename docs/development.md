@@ -122,6 +122,10 @@ Git hooks (`.githooks`; the devcontainer turns them on, elsewhere `git config co
 staged files on commit and run clippy on push. A tool that isn't there is named and skipped; CI runs
 everything.
 
+The app's icon is `assets/app-icon.svg`, and `assets/app-icon-macos.svg` with the margin and the shadow macOS expects.
+`cargo tauri icon <file> -o <folder>` turns them into `apps/desktop/icons`: `icon.icns` from the second, the rest from
+the first.
+
 ## Tests
 
 - Unit tests live next to the code; `cargo nextest run --workspace`.
