@@ -132,7 +132,10 @@ fn show(identifier: &str, title: &str, body: &str) -> Answer<()> {
 	#[cfg(windows)]
 	note.app_id(identifier);
 	#[cfg(target_os = "linux")]
-	note.appname("SSMW").icon(identifier);
+	{
+		let _ = identifier;
+		note.appname("SSMW").icon("ssmw-desktop");
+	}
 	note.show().map(drop).map_err(|e| e.to_string())
 }
 

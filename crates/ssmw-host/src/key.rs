@@ -153,6 +153,8 @@ fn replaceable(data_dir: &Path, key_file: &Path) -> Result<(), String> {
 			return Err(mounted());
 		}
 	}
+	#[cfg(not(unix))]
+	let _ = data_dir;
 	Ok(())
 }
 

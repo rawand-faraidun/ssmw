@@ -192,6 +192,8 @@ mod imp {
 		std::fs::remove_file(root.join(name))
 	}
 
+	/// Not asked here: a full disk stops the upload when it is full.
+	#[allow(clippy::unnecessary_wraps, reason = "as on Unix")]
 	pub(crate) fn free_space(_root: &Path) -> io::Result<u64> {
 		Ok(u64::MAX)
 	}
