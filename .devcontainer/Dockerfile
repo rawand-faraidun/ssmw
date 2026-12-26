@@ -44,5 +44,11 @@ RUN cargo binstall -y --locked --disable-telemetry \
 	&& rm -rf $CARGO_HOME/registry $CARGO_HOME/git \
 	&& chown -R $USER_UID:$USER_GID $CARGO_HOME $RUSTUP_HOME
 
+# The desktop app: the system's web view to build against, and a display and driver to try it on
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends \
+		dbus file fonts-dejavu-core librsvg2-dev libwebkit2gtk-4.1-dev libxdo-dev patchelf webkit2gtk-driver xauth xvfb \
+	&& rm -rf /var/lib/apt/lists/*
+
 USER $USERNAME
 WORKDIR /workspace
