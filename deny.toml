@@ -17,6 +17,10 @@ yanked = "deny"
 ignore = [
 	# `paste` is unmaintained but compile-time only (proc-macro), pulled in by Leptos (`tachys`). Revisit when Leptos drops it.
 	{ id = "RUSTSEC-2024-0436", reason = "proc-macro only, no runtime code; transitive via leptos" },
+	# Desktop app on Linux: maintained on inside zbus 6. Drop these when the plugin moves to it.
+	{ id = "RUSTSEC-2026-0370", reason = "merged into zbus 6; via tauri-plugin-single-instance on Linux" },
+	{ id = "RUSTSEC-2026-0371", reason = "merged into zbus 6; via tauri-plugin-single-instance on Linux" },
+	{ id = "RUSTSEC-2026-0372", reason = "merged into zbus 6; via tauri-plugin-single-instance on Linux" },
 ]
 
 [licenses]

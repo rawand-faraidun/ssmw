@@ -82,5 +82,11 @@
 				}
 			}
 		}
-	}
+	},
+	"overrides": [
+		{
+			"includes": ["apps/desktop/tests/**"],
+			"linter": { "rules": { "performance": { "useDomNodeTextContent": "off" }, "suspicious": { "noConsole": "off" } } }
+		}
+	]
 }

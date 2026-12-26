@@ -134,7 +134,7 @@ mod tests {
 	#[test]
 	fn compares_whole_texts() {
 		assert!(same("abc", "abc"));
-		assert!(!same("abc", "abd"));
+		assert!(!same("abc", "abx"));
 		assert!(!same("abc", "ab"));
 		assert!(!same("", "a"));
 	}
