@@ -1,0 +1,35 @@
+[package]
+name = "ssmw-adapter-mssql"
+description = "SQL Server adapter (Microsoft mssql-tds): sessions, execution streaming and catalog queries."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+mssql-tds = { workspace = true }
+quick-xml = { workspace = true }
+ssmw-application = { workspace = true }
+ssmw-domain = { workspace = true }
+ssmw-scripting = { workspace = true }
+ssmw-showplan = { workspace = true }
+ssmw-tsql = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+
+# Static OpenSSL for native-tls on Linux, so the binary stays fully static (musl, `scratch` image).
+[target.'cfg(target_os = "linux")'.dependencies]
+openssl = { workspace = true }
+
+[package.metadata.cargo-machete]
+# Only linked for its `vendored` feature.
+ignored = ["openssl"]
+
+[lints]
+workspace = true

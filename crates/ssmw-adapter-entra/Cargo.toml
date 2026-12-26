@@ -1,0 +1,15 @@
+[package]
+name = "ssmw-adapter-entra"
+description = "Microsoft Entra ID adapter: access tokens for Azure SQL (device code, service principal, managed identity)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
