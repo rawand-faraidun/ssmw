@@ -1,0 +1,51 @@
+[build]
+# Not next to Cargo.toml: trunk would otherwise add its own Rust build (the app is built by the hook below).
+target = "www/index.html"
+dist = "dist"
+filehash = true
+minify = "on_release"
+
+# Builds the editor island and the wasm app (split into lazy chunks) into pkg/, which www/index.html copies.
+[[hooks]]
+stage = "pre_build"
+command = "cargo"
+command_arguments = ["xtask", "wasm"]
+
+# Versions the copied pkg (pkg-<hash>, cached for good) and rewrites the references in index.html.
+[[hooks]]
+stage = "post_build"
+command = "cargo"
+command_arguments = ["xtask", "stamp"]
+
+# What the wasm build reads (trunk no longer knows the Rust side).
+[watch]
+watch = [
+	"src",
+	"www",
+	"styles",
+	"js/editor/src",
+	"Cargo.toml",
+	"../../Cargo.toml",
+	"../../Cargo.lock",
+	"../../.cargo",
+	"../../crates/ssmw-domain",
+	"../../crates/ssmw-protocol",
+	"../../crates/ssmw-tsql",
+	"../../crates/ssmw-showplan",
+	"../../crates/ssmw-scripting",
+	"../../crates/ssmw-ui-kit",
+]
+ignore = ["pkg", "dist", "js/editor/dist", "js/editor/node_modules"]
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 8080
+open = false
+
+# The Rust server runs on 8081 during development (cargo xtask dev).
+[[proxy]]
+backend = "ws://127.0.0.1:8081/ws"
+ws = true
+
+[[proxy]]
+backend = "http://127.0.0.1:8081/api/"

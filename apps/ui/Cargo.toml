@@ -1,0 +1,75 @@
+[package]
+name = "ssmw-ui"
+description = "SSMW browser app (Leptos, client-side rendered, compiled to WebAssembly)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+console_error_panic_hook = { workspace = true }
+futures-channel = { workspace = true }
+js-sys = { workspace = true }
+leptos = { workspace = true }
+serde = { workspace = true }
+ssmw-domain = { workspace = true }
+ssmw-protocol = { workspace = true }
+ssmw-scripting = { workspace = true }
+ssmw-tsql = { workspace = true }
+ssmw-ui-kit = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = [
+	"BinaryType",
+	"Blob",
+	"BlobPropertyBag",
+	"ClipboardEvent",
+	"CloseEvent",
+	"CssStyleDeclaration",
+	"DataTransfer",
+	"Document",
+	"DomRect",
+	"DragEvent",
+	"Element",
+	"File",
+	"FileList",
+	"Headers",
+	"HtmlAnchorElement",
+	"HtmlDocument",
+	"HtmlElement",
+	"HtmlInputElement",
+	"HtmlSelectElement",
+	"HtmlTextAreaElement",
+	"Location",
+	"MediaQueryList",
+	"MediaQueryListEvent",
+	"MessageEvent",
+	"Navigator",
+	"Notification",
+	"NotificationOptions",
+	"NotificationPermission",
+	"PointerEvent",
+	"ProgressEvent",
+	"Request",
+	"RequestInit",
+	"Response",
+	"ScrollIntoViewOptions",
+	"ScrollLogicalPosition",
+	"Storage",
+	"Url",
+	"WebSocket",
+	"Window",
+	"XmlHttpRequest",
+	"XmlHttpRequestEventTarget",
+	"XmlHttpRequestResponseType",
+	"XmlHttpRequestUpload",
+] }
+
+[lints]
+workspace = true

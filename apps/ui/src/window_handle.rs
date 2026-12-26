@@ -1,0 +1,46 @@
+//! What the rest of the app can ask of an open query window: the menu bar and the command palette run the same
+//! actions as the window's own toolbar and keys.
+
+use leptos::prelude::*;
+
+/// Results as grids, as text like SSMS's "Results to Text", or written to a `.csv` file as they arrive ("Results to
+/// File").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Output {
+	Grid,
+	Text,
+	File,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Action {
+	Execute,
+	Parse,
+	EstimatedPlan,
+	Stop,
+	OpenFile,
+	Save,
+	SaveToScripts,
+	Format,
+	Options,
+	ChangeConnection,
+	TemplateValues,
+	/// A named command of the editor (`commands` in `js/editor/src/index.ts`).
+	Editor(&'static str),
+}
+
+/// An open query window's switches, and the way to run its actions.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct WindowHandle {
+	/// Connected and not running anything.
+	pub(crate) ready: Signal<bool>,
+	pub(crate) running: Signal<bool>,
+	pub(crate) actual_plan: RwSignal<bool>,
+	pub(crate) live_stats: RwSignal<bool>,
+	pub(crate) client_stats: RwSignal<bool>,
+	pub(crate) sqlcmd: RwSignal<bool>,
+	pub(crate) split: RwSignal<bool>,
+	pub(crate) results_hidden: RwSignal<bool>,
+	pub(crate) output: RwSignal<Output>,
+	pub(crate) act: Callback<Action>,
+}

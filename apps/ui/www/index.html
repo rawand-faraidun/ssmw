@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="light dark" />
+		<title>SSMW</title>
+		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<link rel="preload" href="/fonts/plex-sans-latin-400.woff2" as="font" type="font/woff2" crossorigin />
+		<link data-trunk rel="css" href="../styles/fonts.css" />
+		<link data-trunk rel="css" href="../styles/icons.css" />
+		<link data-trunk rel="css" href="../styles/plan-icons.css" />
+		<link data-trunk rel="css" href="../styles/main.css" />
+		<link data-trunk rel="copy-dir" href="fonts" />
+		<link data-trunk rel="copy-dir" href="locales" />
+		<link data-trunk rel="copy-file" href="favicon.svg" />
+		<link data-trunk rel="copy-file" href="icons-LICENSE.txt" />
+		<link data-trunk rel="copy-dir" href="../pkg" />
+		<link rel="modulepreload" href="/pkg/ssmw-ui.js" />
+		<link rel="preload" href="/pkg/ssmw-ui_bg.wasm" as="fetch" type="application/wasm" crossorigin />
+		<script type="module">
+			import init from "/pkg/ssmw-ui.js";
+
+			await init({ module_or_path: "/pkg/ssmw-ui_bg.wasm" });
+		</script>
+	</head>
+	<body></body>
+</html>

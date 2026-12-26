@@ -1,0 +1,848 @@
+//! Feature areas loaded on first use: each `#[lazy]` function goes into its own wasm chunk (split by
+//! `cargo xtask ui`), fetched the first time it runs. Contexts still work — the chunks share the main
+//! module's memory and reactive runtime.
+
+use leptos::prelude::*;
+
+use crate::backup::BackupDialog;
+use crate::backup_history::BackupHistoryView;
+use crate::documents::DocKind;
+use crate::file_picker::PickMode;
+use crate::multi_backup::MultiBackupDialog;
+use crate::restore::RestoreDialog;
+
+/// Find Object.
+#[lazy]
+fn find_panel(connection: ssmw_protocol::ConnectionId) -> AnyView {
+	view! { <crate::find_object::FindObject connection=connection /> }.into_any()
+}
+
+/// A lazily loaded Find Object page.
+pub(crate) fn find_document(connection: ssmw_protocol::ConnectionId) -> impl IntoView {
+	Suspend::new(async move { find_panel(connection).await })
+}
+
+/// The server editor (New server / Edit): not on the first screen.
+#[lazy]
+fn server_editor_card(
+	server: Option<ssmw_domain::connection::ServerRegistration>,
+	groups: Vec<ssmw_domain::connection::ServerGroup>,
+	place: crate::home::EditorPlace,
+) -> AnyView {
+	view! { <crate::home::ServerEditor existing=server groups=groups place=place /> }.into_any()
+}
+
+/// A lazily loaded server editor.
+pub(crate) fn server_editor(
+	server: Option<ssmw_domain::connection::ServerRegistration>,
+	groups: Vec<ssmw_domain::connection::ServerGroup>,
+	place: crate::home::EditorPlace,
+) -> impl IntoView {
+	Suspend::new(async move { server_editor_card(server, groups, place).await })
+}
+
+/// The servers page's dialogs: export / import, and a password that isn't saved.
+#[lazy]
+fn home_dialog_panel(ask: crate::home::HomeDialog) -> AnyView {
+	crate::home::dialog(ask)
+}
+
+/// A lazily loaded dialog of the servers page.
+pub(crate) fn home_dialog(ask: crate::home::HomeDialog) -> impl IntoView {
+	Suspend::new(async move { home_dialog_panel(ask).await })
+}
+
+/// Another login for a saved server (the panel beside the servers).
+#[lazy]
+fn add_login_form(
+	server: ssmw_domain::connection::ServerRegistration,
+	on_done: Callback<Option<crate::home::add_login::Added>>,
+) -> AnyView {
+	view! { <crate::home::add_login::AddLogin server=server on_done=on_done /> }.into_any()
+}
+
+/// A lazily loaded form for another login.
+pub(crate) fn add_login(
+	server: ssmw_domain::connection::ServerRegistration,
+	on_done: Callback<Option<crate::home::add_login::Added>>,
+) -> impl IntoView {
+	Suspend::new(async move { add_login_form(server, on_done).await })
+}
+
+/// The restore document (a chunk of its own: the backup family together outgrew the chunk budget).
+#[lazy]
+fn restore_panel(doc: u32, connection: ssmw_protocol::ConnectionId, database: Option<String>) -> AnyView {
+	view! { <RestoreDialog doc=doc connection=connection database=database /> }.into_any()
+}
+
+/// The backup documents.
+#[lazy]
+fn backup_panel(doc: u32, kind: DocKind) -> AnyView {
+	match kind {
+		DocKind::MultiBackup { connection } => view! { <MultiBackupDialog doc=doc connection=connection /> }.into_any(),
+		DocKind::BackupHistory { connection, database } => {
+			view! { <BackupHistoryView doc=doc connection=connection database=database /> }.into_any()
+		}
+		DocKind::Backup { connection, database } => {
+			view! { <BackupDialog doc=doc connection=connection database=database /> }.into_any()
+		}
+		_ => ().into_any(),
+	}
+}
+
+/// Activity Monitor.
+#[lazy]
+fn activity_panel(doc: u32, connection: ssmw_protocol::ConnectionId) -> AnyView {
+	view! { <crate::activity::ActivityMonitor doc=doc connection=connection /> }.into_any()
+}
+
+/// A lazily loaded Activity Monitor.
+pub(crate) fn activity_document(doc: u32, connection: ssmw_protocol::ConnectionId) -> impl IntoView {
+	Suspend::new(async move { activity_panel(doc, connection).await })
+}
+
+/// Job Activity Monitor.
+#[lazy]
+fn jobs_panel(doc: u32, connection: ssmw_protocol::ConnectionId) -> AnyView {
+	view! { <crate::jobs::JobActivityMonitor doc=doc connection=connection /> }.into_any()
+}
+
+/// A lazily loaded Job Activity Monitor.
+pub(crate) fn jobs_document(doc: u32, connection: ssmw_protocol::ConnectionId) -> impl IntoView {
+	Suspend::new(async move { jobs_panel(doc, connection).await })
+}
+
+/// Query Store.
+#[lazy]
+fn query_store_panel(connection: ssmw_protocol::ConnectionId, database: String) -> AnyView {
+	view! { <crate::query_store::QueryStoreView connection=connection database=database /> }.into_any()
+}
+
+/// A lazily loaded Query Store view.
+pub(crate) fn query_store_document(connection: ssmw_protocol::ConnectionId, database: String) -> impl IntoView {
+	Suspend::new(async move { query_store_panel(connection, database).await })
+}
+
+/// Database reports.
+#[lazy]
+fn reports_panel(connection: ssmw_protocol::ConnectionId, database: String) -> AnyView {
+	view! { <crate::reports::ReportsView connection=connection database=database /> }.into_any()
+}
+
+/// Lazily loaded database reports.
+pub(crate) fn reports_document(connection: ssmw_protocol::ConnectionId, database: String) -> impl IntoView {
+	Suspend::new(async move { reports_panel(connection, database).await })
+}
+
+/// A server's reports.
+#[lazy]
+fn server_reports_panel(connection: ssmw_protocol::ConnectionId) -> AnyView {
+	view! { <crate::server_reports::ServerReportsView connection=connection /> }.into_any()
+}
+
+/// Lazily loaded server reports.
+pub(crate) fn server_reports_document(connection: ssmw_protocol::ConnectionId) -> impl IntoView {
+	Suspend::new(async move { server_reports_panel(connection).await })
+}
+
+/// Edit Top 200 Rows.
+#[lazy]
+fn edit_rows_panel(connection: ssmw_protocol::ConnectionId, names: (String, String, String)) -> AnyView {
+	let (database, schema, table) = names;
+	view! { <crate::edit_rows::EditRowsView connection=connection database=database schema=schema table=table /> }
+		.into_any()
+}
+
+/// A lazily loaded row editor.
+pub(crate) fn edit_rows_document(
+	connection: ssmw_protocol::ConnectionId,
+	database: String,
+	schema: String,
+	table: String,
+) -> impl IntoView {
+	Suspend::new(async move { edit_rows_panel(connection, (database, schema, table)).await })
+}
+
+/// Log File Viewer.
+#[lazy]
+fn log_panel(connection: ssmw_protocol::ConnectionId, log: (ssmw_domain::logs::LogKind, i32)) -> AnyView {
+	view! { <crate::log_viewer::LogViewer connection=connection kind=log.0 archive=log.1 /> }.into_any()
+}
+
+/// A lazily loaded Log File Viewer.
+pub(crate) fn log_document(
+	connection: ssmw_protocol::ConnectionId,
+	kind: ssmw_domain::logs::LogKind,
+	archive: i32,
+) -> impl IntoView {
+	Suspend::new(async move { log_panel(connection, (kind, archive)).await })
+}
+
+/// Server Configuration.
+#[lazy]
+fn server_config_panel(connection: ssmw_protocol::ConnectionId) -> AnyView {
+	view! { <crate::server_config::ServerConfig connection=connection /> }.into_any()
+}
+
+/// A lazily loaded Server Configuration.
+pub(crate) fn server_config_document(connection: ssmw_protocol::ConnectionId) -> impl IntoView {
+	Suspend::new(async move { server_config_panel(connection).await })
+}
+
+/// New Database.
+#[lazy]
+fn new_database_panel(connection: ssmw_protocol::ConnectionId) -> AnyView {
+	view! { <crate::new_database::NewDatabaseView connection=connection /> }.into_any()
+}
+
+/// A lazily loaded New Database dialog.
+pub(crate) fn new_database_document(connection: ssmw_protocol::ConnectionId) -> impl IntoView {
+	Suspend::new(async move { new_database_panel(connection).await })
+}
+
+/// New Login / Login Properties.
+#[lazy]
+fn login_panel(doc: u32, connection: ssmw_protocol::ConnectionId, name: Option<String>) -> AnyView {
+	view! { <crate::login_page::LoginView doc=doc connection=connection name=name /> }.into_any()
+}
+
+/// A lazily loaded Login dialog.
+pub(crate) fn login_document(doc: u32, connection: ssmw_protocol::ConnectionId, name: Option<String>) -> impl IntoView {
+	Suspend::new(async move { login_panel(doc, connection, name).await })
+}
+
+/// New User / User Properties.
+#[lazy]
+fn user_panel(doc: u32, connection: ssmw_protocol::ConnectionId, database: String, name: Option<String>) -> AnyView {
+	view! { <crate::user_page::UserView doc=doc connection=connection database=database name=name /> }.into_any()
+}
+
+/// A lazily loaded User page.
+pub(crate) fn user_document(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	database: String,
+	name: Option<String>,
+) -> impl IntoView {
+	Suspend::new(async move { user_panel(doc, connection, database, name).await })
+}
+
+/// New Role / Role Properties (server or database).
+#[lazy]
+fn role_panel(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	database: Option<String>,
+	name: Option<String>,
+) -> AnyView {
+	view! { <crate::role_page::RoleView doc=doc connection=connection database=database name=name /> }.into_any()
+}
+
+/// A lazily loaded Role page.
+pub(crate) fn role_document(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	database: Option<String>,
+	name: Option<String>,
+) -> impl IntoView {
+	Suspend::new(async move { role_panel(doc, connection, database, name).await })
+}
+
+/// Securables of a database user or role.
+#[lazy]
+fn securables_panel(doc: u32, connection: ssmw_protocol::ConnectionId, database: String, grantee: String) -> AnyView {
+	view! { <crate::securables_page::SecurablesView doc=doc connection=connection database=database grantee=grantee /> }
+		.into_any()
+}
+
+/// A lazily loaded Securables page.
+pub(crate) fn securables_document(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	database: String,
+	grantee: String,
+) -> impl IntoView {
+	Suspend::new(async move { securables_panel(doc, connection, database, grantee).await })
+}
+
+/// New Credential / Credential Properties.
+#[lazy]
+fn credential_panel(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	database: Option<String>,
+	name: Option<String>,
+) -> AnyView {
+	view! { <crate::credential_page::CredentialView doc=doc connection=connection database=database name=name /> }
+		.into_any()
+}
+
+/// A lazily loaded Credential page.
+pub(crate) fn credential_document(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	database: Option<String>,
+	name: Option<String>,
+) -> impl IntoView {
+	Suspend::new(async move { credential_panel(doc, connection, database, name).await })
+}
+
+/// A database task.
+#[lazy]
+fn database_task_panel(
+	connection: ssmw_protocol::ConnectionId,
+	database: String,
+	kind: ssmw_domain::database::TaskKind,
+) -> AnyView {
+	view! { <crate::database_task::DatabaseTaskView connection=connection database=database kind=kind /> }.into_any()
+}
+
+/// A lazily loaded database task page.
+pub(crate) fn database_task_document(
+	connection: ssmw_protocol::ConnectionId,
+	database: String,
+	kind: ssmw_domain::database::TaskKind,
+) -> impl IntoView {
+	Suspend::new(async move { database_task_panel(connection, database, kind).await })
+}
+
+/// Attach Database.
+#[lazy]
+fn attach_panel(connection: ssmw_protocol::ConnectionId) -> AnyView {
+	view! { <crate::database_task::AttachView connection=connection /> }.into_any()
+}
+
+/// A lazily loaded Attach Database page.
+pub(crate) fn attach_document(connection: ssmw_protocol::ConnectionId) -> impl IntoView {
+	Suspend::new(async move { attach_panel(connection).await })
+}
+
+/// Which SQL Server Agent page [`agent_panel`] draws.
+pub(crate) enum AgentPage {
+	Job {
+		job_id: Option<String>,
+		name: Option<String>,
+	},
+	Object {
+		kind: ssmw_domain::objects::ObjectKind,
+		name: Option<String>,
+	},
+}
+
+/// New Job / Operator / Alert / Proxy and their Properties: one chunk, so what they share stays out of the main one.
+#[lazy]
+fn agent_panel(doc: u32, connection: ssmw_protocol::ConnectionId, page: AgentPage) -> AnyView {
+	use ssmw_domain::objects::ObjectKind as K;
+	match page {
+		AgentPage::Job { job_id, name } => {
+			view! { <crate::job_page::JobView doc=doc connection=connection job_id=job_id name=name /> }.into_any()
+		}
+		AgentPage::Object { kind: K::Alert, name } => {
+			view! { <crate::alert_page::AlertView doc=doc connection=connection name=name /> }.into_any()
+		}
+		AgentPage::Object {
+			kind: K::Operator,
+			name,
+		} => view! { <crate::operator_page::OperatorView doc=doc connection=connection name=name /> }.into_any(),
+		AgentPage::Object { name, .. } => {
+			view! { <crate::proxy_page::ProxyView doc=doc connection=connection name=name /> }.into_any()
+		}
+	}
+}
+
+/// A lazily loaded Job page.
+pub(crate) fn job_document(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	job_id: Option<String>,
+	name: Option<String>,
+) -> impl IntoView {
+	Suspend::new(async move { agent_panel(doc, connection, AgentPage::Job { job_id, name }).await })
+}
+
+/// A lazily loaded Operator, Alert or Proxy page.
+pub(crate) fn agent_object_document(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	kind: ssmw_domain::objects::ObjectKind,
+	name: Option<String>,
+) -> impl IntoView {
+	Suspend::new(async move { agent_panel(doc, connection, AgentPage::Object { kind, name }).await })
+}
+
+/// Which Extended Events page [`xe_panel`] draws.
+pub(crate) enum XePage {
+	/// New Session (`None`) or Session Properties.
+	Session(Option<String>),
+	/// A session's live data.
+	Data(String),
+}
+
+/// The Extended Events pages (one chunk).
+#[lazy]
+fn xe_panel(doc: u32, connection: ssmw_protocol::ConnectionId, page: XePage) -> AnyView {
+	match page {
+		XePage::Session(name) => {
+			view! { <crate::xe_page::XeSessionView doc=doc connection=connection name=name /> }.into_any()
+		}
+		XePage::Data(name) => {
+			view! { <crate::xe_data_page::XeDataView doc=doc connection=connection name=name /> }.into_any()
+		}
+	}
+}
+
+/// A lazily loaded Extended Events page.
+pub(crate) fn xe_document(doc: u32, connection: ssmw_protocol::ConnectionId, page: XePage) -> impl IntoView {
+	Suspend::new(async move { xe_panel(doc, connection, page).await })
+}
+
+/// Which server administration page [`admin_panel`] draws.
+pub(crate) enum AdminPage {
+	Mail,
+	Governor,
+}
+
+/// Database Mail and Resource Governor (one chunk).
+#[lazy]
+fn admin_panel(doc: u32, connection: ssmw_protocol::ConnectionId, page: AdminPage) -> AnyView {
+	match page {
+		AdminPage::Mail => view! { <crate::mail_page::MailView doc=doc connection=connection /> }.into_any(),
+		AdminPage::Governor => view! { <crate::governor_page::GovernorView doc=doc connection=connection /> }.into_any(),
+	}
+}
+
+/// A lazily loaded server administration page.
+pub(crate) fn admin_document(doc: u32, connection: ssmw_protocol::ConnectionId, page: AdminPage) -> impl IntoView {
+	Suspend::new(async move { admin_panel(doc, connection, page).await })
+}
+
+/// New Linked Server / Linked Server Properties.
+#[lazy]
+fn linked_panel(doc: u32, connection: ssmw_protocol::ConnectionId, name: Option<String>) -> AnyView {
+	view! { <crate::linked_page::LinkedServerView doc=doc connection=connection name=name /> }.into_any()
+}
+
+/// A lazily loaded Linked Server page.
+pub(crate) fn linked_document(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	name: Option<String>,
+) -> impl IntoView {
+	Suspend::new(async move { linked_panel(doc, connection, name).await })
+}
+
+/// Server Properties.
+#[lazy]
+fn server_panel(connection: ssmw_protocol::ConnectionId) -> AnyView {
+	view! { <crate::server_page::ServerPropertiesView connection=connection /> }.into_any()
+}
+
+/// A lazily loaded Server Properties page.
+pub(crate) fn server_document(connection: ssmw_protocol::ConnectionId) -> impl IntoView {
+	Suspend::new(async move { server_panel(connection).await })
+}
+
+#[lazy]
+fn file_picker_panel(
+	connection: ssmw_protocol::ConnectionId,
+	start: String,
+	mode: PickMode,
+	on_pick: Callback<String>,
+	on_cancel: Callback<()>,
+) -> AnyView {
+	view! {
+		<crate::file_picker::FilePickerDialog
+			connection=connection
+			start=start
+			mode=mode
+			on_pick=on_pick
+			on_cancel=on_cancel
+		/>
+	}
+	.into_any()
+}
+
+/// The server file browser, loaded when a page first opens it.
+#[component]
+pub(crate) fn FilePicker(
+	connection: ssmw_protocol::ConnectionId,
+	#[prop(into)] start: String,
+	mode: PickMode,
+	on_pick: Callback<String>,
+	on_cancel: Callback<()>,
+) -> impl IntoView {
+	Suspend::new(async move { file_picker_panel(connection, start, mode, on_pick, on_cancel).await })
+}
+
+/// Data Masking.
+#[lazy]
+fn masking_panel(connection: ssmw_protocol::ConnectionId, database: String) -> AnyView {
+	view! { <crate::masking_page::MaskingView connection=connection database=database /> }.into_any()
+}
+
+/// A lazily loaded Data Masking page.
+pub(crate) fn masking_document(connection: ssmw_protocol::ConnectionId, database: String) -> impl IntoView {
+	Suspend::new(async move { masking_panel(connection, database).await })
+}
+
+/// Row-Level Security.
+#[lazy]
+fn policy_panel(connection: ssmw_protocol::ConnectionId, database: String) -> AnyView {
+	view! { <crate::policy_page::PolicyView connection=connection database=database /> }.into_any()
+}
+
+/// A lazily loaded Row-Level Security page.
+pub(crate) fn policy_document(connection: ssmw_protocol::ConnectionId, database: String) -> impl IntoView {
+	Suspend::new(async move { policy_panel(connection, database).await })
+}
+
+/// Database Properties.
+#[lazy]
+fn database_panel(connection: ssmw_protocol::ConnectionId, database: String) -> AnyView {
+	view! { <crate::database_page::DatabaseView connection=connection database=database /> }.into_any()
+}
+
+/// A lazily loaded Database Properties page.
+pub(crate) fn database_document(connection: ssmw_protocol::ConnectionId, database: String) -> impl IntoView {
+	Suspend::new(async move { database_panel(connection, database).await })
+}
+
+/// Database Encryption.
+#[lazy]
+fn encryption_panel(connection: ssmw_protocol::ConnectionId, database: String) -> AnyView {
+	view! { <crate::encryption_page::EncryptionView connection=connection database=database /> }.into_any()
+}
+
+/// A lazily loaded Database Encryption page.
+pub(crate) fn encryption_document(connection: ssmw_protocol::ConnectionId, database: String) -> impl IntoView {
+	Suspend::new(async move { encryption_panel(connection, database).await })
+}
+
+/// Certificate / Asymmetric Key / Symmetric Key Properties.
+#[lazy]
+fn key_panel(
+	connection: ssmw_protocol::ConnectionId,
+	database: String,
+	kind: ssmw_domain::keys::KeyKind,
+	name: String,
+) -> AnyView {
+	view! { <crate::key_page::KeyView connection=connection database=database kind=kind name=name /> }.into_any()
+}
+
+/// A lazily loaded Key Properties page.
+pub(crate) fn key_document(
+	connection: ssmw_protocol::ConnectionId,
+	database: String,
+	kind: ssmw_domain::keys::KeyKind,
+	name: String,
+) -> impl IntoView {
+	Suspend::new(async move { key_panel(connection, database, kind, name).await })
+}
+
+/// New Schema / Schema Properties.
+#[lazy]
+fn schema_panel(doc: u32, connection: ssmw_protocol::ConnectionId, database: String, name: Option<String>) -> AnyView {
+	view! { <crate::schema_page::SchemaView doc=doc connection=connection database=database name=name /> }.into_any()
+}
+
+/// A lazily loaded Schema page.
+pub(crate) fn schema_document(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	database: String,
+	name: Option<String>,
+) -> impl IntoView {
+	Suspend::new(async move { schema_panel(doc, connection, database, name).await })
+}
+
+/// Object Explorer Details (F7).
+#[lazy]
+fn details_panel(connection: ssmw_protocol::ConnectionId, node: ssmw_domain::objects::ObjectNode) -> AnyView {
+	view! { <crate::details::DetailsView connection=connection node=node /> }.into_any()
+}
+
+/// A lazily loaded Object Explorer Details view.
+pub(crate) fn details_document(
+	connection: ssmw_protocol::ConnectionId,
+	node: ssmw_domain::objects::ObjectNode,
+) -> impl IntoView {
+	Suspend::new(async move { details_panel(connection, node).await })
+}
+
+/// Query history.
+#[lazy]
+fn history_panel(doc: u32) -> AnyView {
+	view! { <crate::history::HistoryView doc=doc /> }.into_any()
+}
+
+/// Saved scripts.
+#[lazy]
+fn scripts_panel(doc: u32) -> AnyView {
+	view! { <crate::scripts::ScriptsView doc=doc /> }.into_any()
+}
+
+/// Save to Scripts… (query windows).
+#[lazy]
+fn save_script_panel(
+	doc: u32,
+	wiring: (
+		RwSignal<bool>,
+		Callback<(), String>,
+		Callback<ssmw_domain::scripts::ScriptPath>,
+	),
+) -> AnyView {
+	let (open, text, on_saved) = wiring;
+	view! { <crate::scripts::SaveScriptDialog doc=doc open=open text=text on_saved=on_saved /> }.into_any()
+}
+
+/// A lazily loaded Save to Scripts… dialog.
+pub(crate) fn save_script_dialog(
+	doc: u32,
+	open: RwSignal<bool>,
+	text: Callback<(), String>,
+	on_saved: Callback<ssmw_domain::scripts::ScriptPath>,
+) -> impl IntoView {
+	Suspend::new(async move { save_script_panel(doc, (open, text, on_saved)).await })
+}
+
+/// Template Browser.
+#[lazy]
+fn templates_panel(doc: u32) -> AnyView {
+	view! { <crate::templates::TemplatesView doc=doc /> }.into_any()
+}
+
+/// A lazily loaded Template Browser.
+pub(crate) fn templates_document(doc: u32) -> impl IntoView {
+	Suspend::new(async move { templates_panel(doc).await })
+}
+
+/// Specify Values for Template Parameters (query windows).
+#[lazy]
+fn template_values_panel(text: String, wiring: (Callback<String>, Callback<()>)) -> AnyView {
+	let (on_apply, on_cancel) = wiring;
+	view! { <crate::templates::TemplateValuesDialog text=text on_apply=on_apply on_cancel=on_cancel /> }.into_any()
+}
+
+/// A lazily loaded Specify Values dialog.
+pub(crate) fn template_values_dialog(
+	text: String,
+	on_apply: Callback<String>,
+	on_cancel: Callback<()>,
+) -> impl IntoView {
+	Suspend::new(async move { template_values_panel(text, (on_apply, on_cancel)).await })
+}
+
+/// Lazily loaded saved scripts.
+pub(crate) fn scripts_document(doc: u32) -> impl IntoView {
+	Suspend::new(async move { scripts_panel(doc).await })
+}
+
+/// A lazily loaded query history.
+pub(crate) fn history_document(doc: u32) -> impl IntoView {
+	Suspend::new(async move { history_panel(doc).await })
+}
+
+/// The command palette.
+#[lazy]
+fn palette_panel(open: RwSignal<bool>, actions: crate::command_palette::ShellActions) -> AnyView {
+	view! { <crate::command_palette::CommandPalette open=open actions=actions /> }.into_any()
+}
+
+/// A lazily loaded command palette.
+pub(crate) fn palette(open: RwSignal<bool>, actions: crate::command_palette::ShellActions) -> impl IntoView {
+	Suspend::new(async move { palette_panel(open, actions).await })
+}
+
+/// Object Explorer's context menu.
+#[lazy]
+fn explorer_menu_panel(request: crate::explorer_menu::MenuRequest) -> AnyView {
+	crate::explorer_menu::panel(request)
+}
+
+/// The lazily loaded context menu of Object Explorer.
+pub(crate) fn explorer_menu(request: crate::explorer_menu::MenuRequest) -> impl IntoView {
+	Suspend::new(async move { explorer_menu_panel(request).await })
+}
+
+/// The app's settings.
+#[lazy]
+fn settings_panel() -> AnyView {
+	view! { <crate::settings_page::SettingsPage /> }.into_any()
+}
+
+/// The lazily loaded settings page.
+pub(crate) fn settings_document() -> impl IntoView {
+	Suspend::new(async move { settings_panel().await })
+}
+
+/// A query window: not on the first screen.
+#[lazy]
+fn query_panel(doc: u32, connection: ssmw_protocol::ConnectionId, start: crate::query::Start) -> AnyView {
+	view! { <crate::query::QueryWindow doc=doc connection=connection start=start /> }.into_any()
+}
+
+/// A lazily loaded query window.
+pub(crate) fn query_document(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	start: crate::query::Start,
+) -> impl IntoView {
+	Suspend::new(async move { query_panel(doc, connection, start).await })
+}
+
+/// A menu of the menu bar, built when it opens.
+#[lazy]
+fn menubar_panel(
+	open: RwSignal<Option<crate::menubar::Opened>>,
+	actions: crate::command_palette::ShellActions,
+) -> AnyView {
+	crate::menubar::menu(open, actions)
+}
+
+/// The lazily loaded open menu of the menu bar.
+pub(crate) fn menubar_menu(
+	open: RwSignal<Option<crate::menubar::Opened>>,
+	actions: crate::command_palette::ShellActions,
+) -> impl IntoView {
+	Suspend::new(async move { menubar_panel(open, actions).await })
+}
+
+/// Execution plan view (query windows).
+#[lazy]
+fn plan_panel(plans: Signal<Vec<ssmw_domain::plan::Plan>>, on_script: Callback<String>) -> AnyView {
+	view! { <crate::plan_view::PlanView plans=plans on_script=on_script /> }.into_any()
+}
+
+/// Query Options (a query window's SET options).
+#[lazy]
+fn options_panel(
+	initial: crate::query_options::WindowOptions,
+	on_apply: Callback<crate::query_options::WindowOptions>,
+	on_script: Callback<ssmw_domain::query::QueryOptions>,
+	on_cancel: Callback<()>,
+	on_default: Option<Callback<crate::query_options::WindowOptions>>,
+) -> AnyView {
+	view! {
+		<crate::query_options::OptionsDialog
+			initial=initial
+			on_apply=on_apply
+			on_script=on_script
+			on_cancel=on_cancel
+			on_default=on_default
+		/>
+	}
+	.into_any()
+}
+
+/// A lazily loaded Query Options dialog.
+pub(crate) fn options_dialog(
+	initial: crate::query_options::WindowOptions,
+	on_apply: Callback<crate::query_options::WindowOptions>,
+	on_script: Callback<ssmw_domain::query::QueryOptions>,
+	on_cancel: Callback<()>,
+	on_default: Option<Callback<crate::query_options::WindowOptions>>,
+) -> impl IntoView {
+	Suspend::new(async move { options_panel(initial, on_apply, on_script, on_cancel, on_default).await })
+}
+
+/// A grid cell's full value (double-click), with the XML / JSON formatter.
+#[lazy]
+fn cell_viewer_panel(value: crate::cell_viewer::CellValue, on_close: Callback<()>) -> AnyView {
+	view! { <crate::cell_viewer::CellViewer value=value on_close=on_close /> }.into_any()
+}
+
+/// A lazily loaded cell viewer.
+pub(crate) fn cell_viewer(value: crate::cell_viewer::CellValue, on_close: Callback<()>) -> impl IntoView {
+	Suspend::new(async move { cell_viewer_panel(value, on_close).await })
+}
+
+/// A result set as an Excel workbook (`None` when too large for a zip); the writer loads on first use.
+#[lazy]
+fn xlsx_file(grids: RwSignal<Vec<crate::results::Grid>>, index: usize) -> Option<Vec<u8>> {
+	grids.with_untracked(|g| g.get(index).and_then(crate::xlsx::workbook))
+}
+
+pub(crate) async fn xlsx(grids: RwSignal<Vec<crate::results::Grid>>, index: usize) -> Option<Vec<u8>> {
+	xlsx_file(grids, index).await
+}
+
+/// A report's table as an Excel workbook (`None` when too large for a zip), through the same chunk.
+#[lazy]
+fn table_xlsx_file(grid: crate::results::Grid) -> Option<Vec<u8>> {
+	crate::xlsx::workbook(&grid)
+}
+
+pub(crate) async fn table_xlsx(grid: crate::results::Grid) -> Option<Vec<u8>> {
+	table_xlsx_file(grid).await
+}
+
+/// Client statistics: loaded when the tab is first shown.
+#[lazy]
+fn client_stats_panel(trials: RwSignal<Vec<crate::client_stats::Trial>>) -> AnyView {
+	view! { <crate::client_stats::ClientStats trials=trials /> }.into_any()
+}
+
+/// A lazily loaded Client statistics view.
+pub(crate) fn client_stats(trials: RwSignal<Vec<crate::client_stats::Trial>>) -> impl IntoView {
+	Suspend::new(async move { client_stats_panel(trials).await })
+}
+
+/// Spatial results: loaded when the tab is first shown.
+#[lazy]
+fn spatial_panel(grids: RwSignal<Vec<crate::results::Grid>>) -> AnyView {
+	view! { <crate::spatial_view::SpatialView grids=grids /> }.into_any()
+}
+
+/// A lazily loaded Spatial results view.
+pub(crate) fn spatial_view(grids: RwSignal<Vec<crate::results::Grid>>) -> impl IntoView {
+	Suspend::new(async move { spatial_panel(grids).await })
+}
+
+/// A lazily loaded execution plan view.
+pub(crate) fn plan_view(plans: Signal<Vec<ssmw_domain::plan::Plan>>, on_script: Callback<String>) -> impl IntoView {
+	Suspend::new(async move { plan_panel(plans, on_script).await })
+}
+
+/// The bar of a script that runs a step at a time (with the restore dialog that starts it).
+#[lazy]
+fn steps_panel(stepping: crate::steps::Stepping, ready: Signal<bool>, on_run: Callback<()>) -> AnyView {
+	view! { <crate::steps::StepsBar stepping=stepping ready=ready on_run=on_run /> }.into_any()
+}
+
+/// A lazily loaded step bar.
+pub(crate) fn steps_bar(stepping: crate::steps::Stepping, ready: Signal<bool>, on_run: Callback<()>) -> impl IntoView {
+	Suspend::new(async move { steps_panel(stepping, ready, on_run).await })
+}
+
+/// A lazily loaded backup / restore document.
+pub(crate) fn backup_document(doc: u32, kind: DocKind) -> impl IntoView {
+	Suspend::new(async move {
+		match kind {
+			DocKind::Restore { connection, database } => restore_panel(doc, connection, database).await,
+			kind => backup_panel(doc, kind).await,
+		}
+	})
+}
+
+/// A query result's changed cells as an Edit Top N Rows script (the script generator stays out of the first load).
+#[lazy]
+fn result_script(
+	database: Option<String>,
+	schema: String,
+	table: String,
+	info: ssmw_domain::edit::EditTable,
+	edits: Vec<ssmw_domain::edit::RowEdit>,
+) -> Result<String, String> {
+	ssmw_scripting::edit::edit_script(database.as_deref(), &schema, &table, &info, &edits).map_err(|e| e.to_string())
+}
+
+/// See [`result_script`].
+pub(crate) async fn result_edit_script(
+	database: Option<String>,
+	schema: String,
+	table: String,
+	info: ssmw_domain::edit::EditTable,
+	edits: Vec<ssmw_domain::edit::RowEdit>,
+) -> Result<String, String> {
+	result_script(database, schema, table, info, edits).await
+}
