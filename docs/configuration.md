@@ -1,0 +1,172 @@
+# Configuration
+
+Every setting is an environment variable (and a `ssmw serve --flag`). This page must match
+`apps/web/src/config.rs`.
+
+| Variable | Default (binary) | Default (Docker image) | Meaning |
+|---|---|---|---|
+| `SSMW_BIND` | `127.0.0.1:8080` | `0.0.0.0:8080` | Address to listen on |
+| `SSMW_DATA_DIR` | `./.data` | `/data` | SSMW's own data: SQLite store, vault key, temporary exports |
+| `SSMW_PUBLIC_URL` | – | – | Externally visible origin (`https://ssmw.example.com`), used for WebSocket/CSRF origin checks behind a proxy |
+| `SSMW_LOG` | `info` | `info` | Log filter (`tracing` env-filter syntax, e.g. `info,ssmw_adapter_mssql=debug`). The SQL Server driver's own lines stay out unless named (`info,mssql_tds=info`): it logs a line per row and the text of every statement, which can hold passwords |
+| `SSMW_LOG_FORMAT` | `pretty` | `json` | `pretty` or `json` |
+| `SSMW_HEALTHCHECK_URL` | `http://127.0.0.1:8080/healthz` | same | URL probed by `ssmw healthcheck` (container `HEALTHCHECK`) |
+| `SSMW_AUTH_MODE` | `none` | `none` | `none`: no sign-in (single user on a trusted machine; publish the port on `127.0.0.1` only). SSMW then answers only to `localhost` and IP addresses (or the `SSMW_PUBLIC_URL` host), so web pages can't reach it through DNS rebinding. `local`: SSMW accounts with sign-in — use it whenever others can reach SSMW. `proxy`: a reverse proxy in front signs people in and names them in a header (see [Behind a sign-in proxy](#behind-a-sign-in-proxy)). Servers saved while sign-in was off move to the first administrator |
+| `SSMW_ADMIN_USER` / `SSMW_ADMIN_PASSWORD` | – | – | Create this administrator on first start (password ≥ 10 characters). Without them the log prints a one-time `…/setup?token=…` link. With `SSMW_AUTH_MODE=proxy` the user name alone (the one the proxy sends for them) is required on the first start |
+| `SSMW_PROXY_USER_HEADER` | `Remote-User` | `Remote-User` | `SSMW_AUTH_MODE=proxy`: the request header that names the signed-in user (`X-Forwarded-User`, `X-Auth-Request-Email`, …) |
+| `SSMW_PROXY_NEW_USERS` | `off` | `off` | `SSMW_AUTH_MODE=proxy`: people the proxy lets in that SSMW doesn't know yet get an account with this role (`reader`, `operator`); with `off` an administrator adds them first |
+| `SSMW_READ_ONLY` | `false` | `false` | Everyone acts as a reader, whatever their role: connections ask for `ApplicationIntent=ReadOnly`, query windows run only statements SSMW's check finds read-only, nothing administrative runs, and SSMW's accounts don't change (the `ssmw admin` commands still work). The status bar says Read-only. Stored roles stay for when it is off again. It limits SSMW, not the saved logins: for a guarantee, use logins that can only read |
+| `SSMW_SECRET_KEY` | generated `<data dir>/secret.key` | same | Master key for saved credentials (base64 of 32 bytes). Keep it with your backups |
+| `SSMW_ALLOWED_TARGETS` | `*` | `*` | SQL Servers SSMW may connect to: `*`, host names, `*.suffix`, IPs, CIDRs (comma separated). Link-local / cloud metadata addresses are refused unless listed explicitly as IP/CIDR |
+| `SSMW_LOOPBACK_HOST` | unchanged | `host.docker.internal` | Where `localhost`/`127.0.0.1` connections go. In a container loopback would be the container itself, so SSMW sends them to your machine. `off` disables |
+| `SSMW_QUERY_HISTORY` | `on` | `on` | Keep each user's query history in SSMW's database (encrypted with the vault key). `off` keeps none and deletes what was stored |
+| `SSMW_MAX_ROWS` | `10000000` | `10000000` | Most rows a query window keeps per result set, whatever its Query Options ask for (it says when rows were left out). Lower it to protect SSMW's and the browser's memory |
+| `SSMW_QUERY_TIMEOUT` | `0` | `0` | Seconds a script in a query window may run before it is stopped as if the user cancelled it (attention, then `KILL` of that session); the window says why. `0`: no limit |
+| `SSMW_SESSION_GRACE` | `300` | `300` | Seconds a browser tab's SQL Server connections are kept after its connection to SSMW is lost (network, proxy restart, a sleeping laptop). A reconnect within that time finds its open transactions and temp tables as they were; after it they are closed and open transactions roll back. `0` closes them at once. Closing or reloading the page, or signing out, always closes them at once |
+| `SSMW_TRUSTED_PROXIES` | – | – | Comma-separated IPs/CIDRs of reverse proxies. With `SSMW_AUTH_MODE=proxy` (required there) only these may name the user. Client addresses in logs are the connecting peer's, so behind a proxy they show the proxy |
+| `SSMW_BACKUP_SHARES` | – | – | Folders both SQL Server and SSMW can reach, as `server_path=local_path` pairs separated by `;` (e.g. `/var/opt/mssql/backup=/backups`). Operators and admins can download backup files from them and upload `.bak`/`.trn`/`.dif`/`.bacpac` files into them. Mount the same storage into both containers; each folder must exist when SSMW starts |
+| `SSMW_MAX_UPLOAD_MB` | `20480` | `20480` | Largest backup file accepted by an upload, in MB |
+| `SSMW_SECURE_COOKIES` | on when `SSMW_PUBLIC_URL` is `https://…` | same | Force the session cookie's `Secure` flag on or off |
+| `SSMW_AUDIT` | `admin` | `admin` | What the audit trail in SSMW's database records (administrators read it in **Settings → Audit** and export it as CSV). `admin`: sign-ins (and refused ones: of nobody signed in, 60 a minute one by one, the rest counted), account changes, saved servers exported or imported, backup credentials and certificates set, sessions killed, backup files moved, jobs started, key rotations and the `ssmw admin` commands. `all`: that and every script run in a query window, with its text (encrypted with the vault key; scripts can hold passwords). `off`: nothing new (what is stored stays until it ages out). The same events also go to the log (unless `SSMW_LOG` turns `audit` off) |
+| `SSMW_AUDIT_KEEP_DAYS` | `90` | `90` | Days an audit entry is kept; older ones are deleted at start and daily. `0`: for good. Either way at most the newest million entries are kept |
+
+## Accounts and sessions
+
+- Sign-in is off by default. With `SSMW_AUTH_MODE=local` and no `SSMW_ADMIN_*`, the log shows a one-time setup link;
+  open it to create the first administrator. Behind a sign-in proxy (`proxy`) the sessions are the proxy's; the rest
+  of this list is about `local`.
+- Sessions last 7 days at most and end after 12 hours without activity. Cookies are `HttpOnly; SameSite=Strict`.
+- Five wrong passwords lock the user name and the client address for 30 seconds, doubling up to 15 minutes.
+- Files in the data directory are owner-only (`0700` directory, `0600` database and key).
+
+## Commands
+
+- `ssmw` / `ssmw serve` — run the server
+- `ssmw healthcheck` — exit 0 when the server answers `GET /healthz`
+- `ssmw admin reset-password <user> [--enable] [--password-stdin]` — a new password for someone who can't sign in
+  (for example the only administrator); `--enable` also re-enables a disabled account. Their sessions end.
+- `ssmw admin create-user <user> [--role reader|operator|admin] [--display-name <name>] [--password-stdin]`
+- `ssmw admin rotate-key [--new-key-stdin]` — seal every saved password, script and history entry with a new vault
+  key, all or nothing. SSMW must be stopped (one SSMW holds a data directory at a time, `ssmw.lock`). With the key
+  file, a new `secret.key` replaces it: back it up with the data. With `SSMW_SECRET_KEY`, make the new key first and
+  store it where `SSMW_SECRET_KEY` comes from, then pipe it in and start SSMW with it (see below).
+- `ssmw --version`
+
+The `admin` commands work on `SSMW_DATA_DIR` (or `--data-dir`), also while the server runs:
+`docker exec -it ssmw /ssmw admin reset-password admin`. Without `--password-stdin` they make up a random password and
+print it once on standard output; audit lines go to standard error and into the audit trail. A lockout from wrong passwords is kept by the
+running server and ends on its own (at most 15 minutes).
+
+`rotate-key` needs the server stopped, so it runs in a container of its own on the same data, with the same image
+tag as the server:
+
+```sh
+# docker run, key file in the data volume
+docker stop ssmw && docker run --rm -v ssmw-data:/data rawandfaraidun/ssmw admin rotate-key && docker start ssmw
+# docker compose (the service is `ssmw`)
+docker compose stop ssmw && docker compose run --rm ssmw admin rotate-key && docker compose start ssmw
+# SSMW_SECRET_KEY: keep the new key before using it — SSMW never shows it, and the old one stops working
+NEW_KEY=$(openssl rand -base64 32)   # store it in your secret store now
+docker stop ssmw
+printf %s "$NEW_KEY" | docker run --rm -i -e SSMW_SECRET_KEY -v ssmw-data:/data rawandfaraidun/ssmw \
+  admin rotate-key --new-key-stdin
+# then start SSMW with SSMW_SECRET_KEY set to the new key
+```
+
+At start SSMW checks that its key is the one the data was sealed with and refuses another (a wrong
+`SSMW_SECRET_KEY`, a key file from elsewhere) with a message instead of failing on each saved password later. If a
+rotation stops between sealing and replacing the key file, the next start finishes it. The lock is per machine: don't
+run two SSMWs on one data folder from different machines or VMs. A rotation doesn't change backups or copies of the
+data made before it: they still open with the old key.
+
+## Health endpoints
+
+- `GET /healthz` — the process is up.
+- `GET /readyz` — SSMW can serve requests: its own database answers (`503` otherwise).
+
+## Behind a reverse proxy
+
+Set `SSMW_PUBLIC_URL` to the address people open, and `SSMW_TRUSTED_PROXIES` to the proxy's address. The proxy must
+pass WebSocket upgrades for `/ws`. SSMW pings every socket each 20 seconds, so the usual 60-second idle timeout of
+proxies doesn't cut it. If a socket is cut anyway (the proxy restarts), the page reconnects and gets its SQL Server
+connections back within `SSMW_SESSION_GRACE`.
+
+## Behind a sign-in proxy
+
+With `SSMW_AUTH_MODE=proxy` a reverse proxy that signs people in (oauth2-proxy, Authelia, Authentik, Caddy
+`forward_auth`, …) decides who gets in, and SSMW believes the user name it sends in `SSMW_PROXY_USER_HEADER`. SSMW
+has no sign-in page then, and its accounts have no passwords; they still carry each person's role, servers and
+settings.
+
+- `SSMW_TRUSTED_PROXIES` must list the proxy's own address, and `SSMW_PUBLIC_URL` the address people open (SSMW
+  refuses to start without them). From any other address the header is dropped, so someone who reaches SSMW directly is
+  nobody. Anything that can connect from a trusted address can name anyone, administrators included:
+  - Give the proxy a fixed address on a network of its own (`ipv4_address` in compose) and trust exactly that one.
+    Never a subnet: in Docker it holds the gateway (`.1`, where published ports and the host come from) and the other
+    containers. Never `127.0.0.1` on a shared host.
+  - Publish no SSMW port; only the proxy reaches it.
+  - Send every route to SSMW through the proxy's sign-in step, with no bypass rules.
+  - Put a value in the header that people can't choose: a verified e-mail address or the identity provider's fixed
+    user id, not a display name or a self-chosen user name. Someone who could pick `SSMW_ADMIN_USER`'s name would be
+    the administrator.
+  - Switching from `local` to `proxy` keeps the accounts and finds them by name: the proxy's names must be the same
+    people's.
+- The proxy must set the header itself on every request, WebSocket upgrades to `/ws` included, and remove a header of
+  that name sent by the browser. A request that carries the header twice is refused.
+- User names are 1–64 characters of `a–z`, `0–9`, `.`, `_`, `-`, `+` and `@` (e-mail addresses fit), compared without
+  case. A name outside that set is refused.
+- The first start needs `SSMW_ADMIN_USER`: the name the proxy sends for the first administrator. Whoever the proxy
+  lets in first doesn't become the administrator.
+- By default (`SSMW_PROXY_NEW_USERS=off`) an administrator adds people in Settings → Users first (no password asked);
+  anyone else the proxy lets in sees a message instead of SSMW. With `reader` or `operator` everyone the proxy lets in
+  gets such an account at their first visit, and can connect to any server `SSMW_ALLOWED_TARGETS` allows: narrow both
+  (a group rule at the proxy, a target list here). Deleting such an account doesn't keep them out (they come back with
+  an empty one); disable it.
+- Cross-site downloads of backup files are refused (the proxy's cookie may be sent along where SSMW's own isn't).
+- Signing out happens at the proxy. An open window re-checks its account every 30 seconds (disabled, another role)
+  but doesn't see the proxy's sign-out until it loads again.
+
+```sh
+SSMW_AUTH_MODE=proxy SSMW_TRUSTED_PROXIES=172.30.0.10 SSMW_PUBLIC_URL=https://ssmw.example.com \
+  SSMW_PROXY_USER_HEADER=X-Forwarded-Email SSMW_ADMIN_USER=ana@example.com ssmw
+```
+
+## Backup shares
+
+SQL Server writes backups on its own machine, so the browser can only reach them through a folder SSMW can see too.
+With Docker, mount one volume into both containers. SQL Server's image runs as user and group 10001 and makes backups
+only that user and group can read, SSMW's runs as 65532, and a new volume belongs to root. So hand the folder to
+SQL Server once, and add its group to SSMW:
+
+```yaml
+services:
+  backups-init:
+    image: mcr.microsoft.com/mssql/server:2025-latest
+    user: root
+    entrypoint: ["sh", "-c", "chown 10001:10001 /backups && chmod 2770 /backups"]
+    volumes: [backups:/backups]
+  mssql:
+    depends_on: { backups-init: { condition: service_completed_successfully } }
+    volumes: [backups:/var/opt/mssql/backup]
+  ssmw:
+    depends_on: { backups-init: { condition: service_completed_successfully } }
+    group_add: ["10001"]
+    environment:
+      SSMW_BACKUP_SHARES: /var/opt/mssql/backup=/backups
+    volumes: [backups:/backups]
+volumes:
+  backups:
+```
+
+Without Docker the same holds: SSMW's account needs to read SQL Server's backup files, and to write to the folder for
+uploads. When it can't, SSMW says so at the download or upload.
+
+Only plain ASCII file names directly inside a share are served (no sub-folders, hidden files, symbolic or hard
+links, or special files). Uploads never replace an existing file. They go up in pieces of 32 MB, so a lost connection
+(or a restart of SSMW) only costs the current piece: the browser goes on by itself, and choosing the same file again
+within a day goes on too. Each user uploads one file at a time, two run in all, and a request idle for a minute is
+dropped. One user's unfinished uploads together take up no more than `SSMW_MAX_UPLOAD_MB` (the oldest go first), they
+are hidden files (`.….ssmw-upload`) deleted after a day, and 1 GB of disk is kept free. A reverse proxy in front of
+SSMW must allow request bodies of 32 MB (nginx: `client_max_body_size 32m`). Uploaded files are created readable by
+everyone on the machine (`0644` before the umask) so SQL Server's account can restore them. Every transfer and every
+refusal is logged (`backup file …` events, with the user and client address) even when `SSMW_LOG` is above `info`.
