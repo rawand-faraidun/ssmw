@@ -5020,6 +5020,8 @@ dependencies = [
  "open",
  "serde",
  "serde_json",
+ "ssmw-application",
+ "ssmw-domain",
  "ssmw-host",
  "tauri",
  "tauri-build",

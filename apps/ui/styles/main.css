@@ -6160,7 +6160,7 @@
 		min-width: 0;
 	}
 
-	.setting-control input[type="range"] {
+	.setting-control input:is([type="range"], .grow) {
 		flex: 1;
 		max-width: 4.6rem;
 	}
@@ -6174,6 +6174,17 @@
 	.stack {
 		display: grid;
 		gap: 0.1rem;
+	}
+
+	.setting-control > .stack {
+		flex: 1;
+	}
+
+	.folder-list {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+		overflow-wrap: anywhere;
 	}
 
 	.choices {

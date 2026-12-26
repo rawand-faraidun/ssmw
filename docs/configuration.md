@@ -3,6 +3,9 @@
 Every setting is an environment variable (and a `ssmw serve --flag`). This page must match
 `apps/web/src/config.rs`.
 
+The desktop app reads none of them. What applies to it is in its **Settings → Limits**
+(see [The desktop app](#the-desktop-app)).
+
 | Variable | Default (binary) | Default (Docker image) | Meaning |
 |---|---|---|---|
 | `SSMW_BIND` | `127.0.0.1:8080` | `0.0.0.0:8080` | Address to listen on |
@@ -29,6 +32,24 @@ Every setting is an environment variable (and a `ssmw serve --flag`). This page 
 | `SSMW_SECURE_COOKIES` | on when `SSMW_PUBLIC_URL` is `https://…` | same | Force the session cookie's `Secure` flag on or off |
 | `SSMW_AUDIT` | `admin` | `admin` | What the audit trail in SSMW's database records (administrators read it in **Settings → Audit** and export it as CSV). `admin`: sign-ins (and refused ones: of nobody signed in, 60 a minute one by one, the rest counted), account changes, saved servers exported or imported, backup credentials and certificates set, sessions killed, backup files moved, jobs started, key rotations and the `ssmw admin` commands. `all`: that and every script run in a query window, with its text (encrypted with the vault key; scripts can hold passwords). `off`: nothing new (what is stored stays until it ages out). The same events also go to the log (unless `SSMW_LOG` turns `audit` off) |
 | `SSMW_AUDIT_KEEP_DAYS` | `90` | `90` | Days an audit entry is kept; older ones are deleted at start and daily. `0`: for good. Either way at most the newest million entries are kept |
+
+## The desktop app
+
+**Settings → Limits**, kept in `settings.json` in the app's data folder and read when the app starts:
+
+| Setting | In `settings.json` | Same as |
+|---|---|---|
+| Read-only | `readOnly` | `SSMW_READ_ONLY` |
+| Time limit | `queryTimeout` | `SSMW_QUERY_TIMEOUT` |
+| Most rows kept | `maxRows` | `SSMW_MAX_ROWS` |
+| Allowed servers | `allowedTargets` | `SSMW_ALLOWED_TARGETS` |
+| Query history | `queryHistory` | `SSMW_QUERY_HISTORY` |
+| Audit, days kept | `audit`, `auditKeepDays` | `SSMW_AUDIT`, `SSMW_AUDIT_KEEP_DAYS` |
+| Backup folders | `shares`, a list of `{ "server": …, "local": … }` | `SSMW_BACKUP_SHARES`; a folder that isn't there is left out until the next start |
+
+A `settings.json` that can't be read keeps the app from starting, and it says why: it never falls back to less strict
+settings. The data folder also holds the app's log, `ssmw.log`: `~/Library/Application Support/SSMW` on macOS,
+`%LOCALAPPDATA%\SSMW` on Windows, `~/.local/share/ssmw` on Linux.
 
 ## Accounts and sessions
 

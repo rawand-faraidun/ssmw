@@ -17,6 +17,14 @@ extern "C" {
 	fn save(this: &App, name: &str, kind: &JsValue, blob: &web_sys::Blob) -> Promise;
 	#[wasm_bindgen(method)]
 	fn download(this: &App, url: &str, name: &str) -> Promise;
+	#[wasm_bindgen(method)]
+	fn options(this: &App) -> Promise;
+	#[wasm_bindgen(method, js_name = setOptions)]
+	fn set_options(this: &App, options: &JsValue) -> Promise;
+	#[wasm_bindgen(method, js_name = chooseFolder)]
+	fn choose_folder(this: &App) -> Promise;
+	#[wasm_bindgen(method)]
+	fn restart(this: &App) -> Promise;
 	#[wasm_bindgen(method, js_name = openLink)]
 	fn open_link(this: &App, url: &str);
 	#[wasm_bindgen(method)]
@@ -187,6 +195,38 @@ fn follow(url: &str, name: &str) {
 		a.set_href(url);
 		a.set_download(name);
 		a.click();
+	}
+}
+
+/// Whether SSMW's own limits are set here. In a browser they are the server's (docs/configuration.md).
+pub(crate) fn has_options() -> bool {
+	app().is_some()
+}
+
+/// `{ options, restart, dataFolder }` (`apps/desktop/src/options.rs`).
+pub(crate) async fn options() -> Result<JsValue, String> {
+	let app = app().ok_or_else(String::new)?;
+	JsFuture::from(app.options()).await.map_err(|e| reason(&e))
+}
+
+/// Keeps them for the next start. Returns whether they differ from what SSMW runs with now.
+pub(crate) async fn set_options(options: &JsValue) -> Result<bool, String> {
+	let app = app().ok_or_else(String::new)?;
+	let answer = JsFuture::from(app.set_options(options)).await;
+	answer.map(|changed| changed.is_truthy()).map_err(|e| reason(&e))
+}
+
+/// Asks for a folder on this computer; `None`: the user changed their mind.
+pub(crate) async fn choose_folder() -> Result<Option<String>, String> {
+	let app = app().ok_or_else(String::new)?;
+	let answer = JsFuture::from(app.choose_folder()).await;
+	answer.map(|folder| folder.as_string()).map_err(|e| reason(&e))
+}
+
+/// Ends SSMW and starts it again.
+pub(crate) fn restart() {
+	if let Some(app) = app() {
+		let _ = app.restart();
 	}
 }
 

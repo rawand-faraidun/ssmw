@@ -55,6 +55,18 @@ pub(crate) async fn open(window: &WebviewWindow, kinds: Vec<Kind>, many: bool) -
 	rx.await.unwrap_or_default().into_iter().filter_map(path).collect()
 }
 
+pub(crate) async fn folder(window: &WebviewWindow) -> Option<PathBuf> {
+	#[cfg(feature = "smoke")]
+	if let Some(answer) = crate::smoke::answer(window, "folder") {
+		return answer;
+	}
+	let (tx, rx) = oneshot::channel();
+	dialog(window, &[]).pick_folder(move |chosen| {
+		let _ = tx.send(chosen);
+	});
+	rx.await.ok().flatten().and_then(path)
+}
+
 /// The page hangs and the user wants to close.
 pub(crate) async fn close_anyway(app: &AppHandle) -> bool {
 	let (tx, rx) = oneshot::channel();

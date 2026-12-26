@@ -81,6 +81,7 @@
 		read: file => invoke('read_file', { file }),
 		changed: file => invoke('file_changed', { file }),
 		// Asks where, then writes what `url` answers with, however large. Not a download of the web view: on macOS those
+		// go out without the cookie.
 		download: async (url, name) => {
 			const chosen = await invoke('choose_file', { name, kind: null })
 			if (chosen) {
@@ -92,6 +93,10 @@
 			}
 			return chosen
 		},
+		options: () => invoke('app_options'),
+		setOptions: options => invoke('set_app_options', { options }),
+		chooseFolder: () => invoke('choose_folder'),
+		restart: () => invoke('restart_app'),
 		openLink: url => invoke('open_link', { url }),
 		system,
 		menu: menu => invoke('set_menu', { menu }),

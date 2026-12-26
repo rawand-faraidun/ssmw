@@ -6,7 +6,7 @@ use ssmw_domain::identity::{Permission, Role};
 use ssmw_domain::settings::{Accent, CodeColors, Look, MAX_ROWS_LIMIT, Theme};
 use ssmw_ui_kit::{Mark, icon, key_label, rtl, tr};
 
-use crate::platform::{every_key, menu_of_the_system};
+use crate::platform::{every_key, has_options, menu_of_the_system};
 use crate::settings::{ACCENTS, THEMES, use_settings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,16 +14,18 @@ enum Page {
 	Appearance,
 	Queries,
 	Keyboard,
+	Limits,
 	Account,
 	Users,
 	Audit,
 	About,
 }
 
-const PAGES: [(Page, &str, &str); 7] = [
+const PAGES: [(Page, &str, &str); 8] = [
 	(Page::Appearance, n!("Appearance"), "palette"),
 	(Page::Queries, n!("Queries"), "play"),
 	(Page::Keyboard, n!("Keyboard"), "keyboard"),
+	(Page::Limits, n!("Limits"), "sliders-horizontal"),
 	(Page::Account, n!("Account"), "user"),
 	(Page::Users, n!("Users"), "users"),
 	(Page::Audit, n!("Audit"), "shield-check"),
@@ -100,18 +102,14 @@ pub(crate) fn SettingsPage() -> impl IntoView {
 	// The audit trail: administrators, whatever the sign-in.
 	let auditor = me.as_ref().is_some_and(|m| m.user.role.allows(Permission::Administer));
 	let shown = move |p: Page| match p {
+		Page::Limits => has_options(),
 		Page::Account => me.is_some(),
 		Page::Users => admin,
 		Page::Audit => auditor,
 		_ => true,
 	};
 	view! {
-		<div
-			class="settings"
-			class:wide=move || matches!(page.get(), Page::Account | Page::Users | Page::Audit)
-			role="region"
-			aria-label=t!("Settings")
-		>
+		<div class="settings" class:wide=move || wide(page.get()) role="region" aria-label=t!("Settings")>
 			<header class="settings-head">
 				<h1>{t!("Settings")}</h1>
 				<p class="muted">{t!("Kept with your account.")}</p>
@@ -135,19 +133,25 @@ pub(crate) fn SettingsPage() -> impl IntoView {
 					Page::Appearance => view! { <Appearance /> }.into_any(),
 					Page::Queries => view! { <Queries /> }.into_any(),
 					Page::Keyboard => keyboard().into_any(),
+					Page::Limits => view! { <crate::features::settings::limits::LimitsPage /> }.into_any(),
 					Page::Account => view! { <crate::features::settings::accounts::AccountPage /> }.into_any(),
 					Page::Users => view! { <crate::features::settings::accounts::UsersPage /> }.into_any(),
 					Page::Audit => view! { <crate::features::settings::audit::AuditPage /> }.into_any(),
 					Page::About => about().into_any(),
 				}}
 			</div>
-			{move || (!matches!(page.get(), Page::Account | Page::Users | Page::Audit)).then(|| view! { <Preview /> })}
+			{move || (!wide(page.get())).then(|| view! { <Preview /> })}
 		</div>
 	}
 }
 
+/// Pages that have nothing to show in the preview.
+fn wide(page: Page) -> bool {
+	matches!(page, Page::Limits | Page::Account | Page::Users | Page::Audit)
+}
+
 /// One setting: its name (and what it is about) beside its control.
-fn row(name: &'static str, about: &'static str, control: impl IntoView + 'static) -> impl IntoView {
+pub(super) fn row(name: &'static str, about: &'static str, control: impl IntoView + 'static) -> impl IntoView {
 	view! {
 		<div class="setting" role="group" aria-label=name>
 			<div>

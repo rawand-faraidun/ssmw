@@ -1,5 +1,5 @@
-// Drives the real app from inside its page (`cargo xtask desktop smoke`), twice on one data folder: the second run finds
-// what the first one left. Every line it says goes to the terminal; the first failure ends the run.
+// Drives the real app from inside its page (`cargo xtask desktop smoke`), three times on one data folder: each run finds
+// what the one before left. Every line it says goes to the terminal; the first failure ends the run.
 ;(() => {
 	const ask = ask => window.__TAURI_INTERNALS__.invoke('smoke', { ask })
 	const say = text => ask({ do: 'say', text })
@@ -85,7 +85,7 @@
 		if (is !== should) throw new Error(`${what}: ${JSON.stringify(is)} instead of ${JSON.stringify(should)}`)
 	}
 
-	const steps = { FIRST: [], SECOND: [] }
+	const steps = { FIRST: [], SECOND: [], THIRD: [] }
 	const step = (run, name, act) => steps[run].push([name, act])
 	window.ssmwSmoke = {
 		ask,

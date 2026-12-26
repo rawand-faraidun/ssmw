@@ -8,6 +8,14 @@ use tauri::{AppHandle, Manager as _};
 /// A page that doesn't even say it got the question hangs; then the app asks by itself.
 const PATIENCE: Duration = Duration::from_secs(3);
 
+/// What comes after the last answer.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Then {
+	#[default]
+	End,
+	StartAgain,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Closing(Mutex<State>);
 
@@ -17,6 +25,7 @@ struct State {
 	/// The number of the question the page hasn't confirmed yet.
 	asked: Option<u32>,
 	last: u32,
+	then: Then,
 }
 
 impl Closing {
@@ -29,8 +38,9 @@ impl Closing {
 	}
 
 	/// Whether to close now; else the number of the question for the page.
-	fn ask(&self) -> Option<u32> {
+	fn ask(&self, then: Then) -> Option<u32> {
 		self.state(|s| {
+			s.then = then;
 			s.unsaved.then(|| {
 				s.last += 1;
 				s.asked = Some(s.last);
@@ -54,11 +64,18 @@ impl Closing {
 			close
 		})
 	}
+
+	pub(crate) fn finish(&self, app: &AppHandle) {
+		match self.state(|s| s.then) {
+			Then::End => app.exit(0),
+			Then::StartAgain => app.request_restart(),
+		}
+	}
 }
 
-/// The window's close button, Quit in the menu, Cmd+Q. Returns whether the app may close at once.
-pub(crate) fn request(app: &AppHandle) -> bool {
-	let Some(question) = app.state::<Closing>().ask() else {
+/// The window's close button, Quit in the menu, Cmd+Q, starting again. Returns whether the app may close at once.
+pub(crate) fn request(app: &AppHandle, then: Then) -> bool {
+	let Some(question) = app.state::<Closing>().ask(then) else {
 		return true;
 	};
 	if let Some(window) = app.get_webview_window(crate::window::MAIN) {
@@ -71,7 +88,7 @@ pub(crate) fn request(app: &AppHandle) -> bool {
 		tokio::time::sleep(PATIENCE).await;
 		if app.state::<Closing>().silent(question) && crate::dialogs::close_anyway(&app).await {
 			app.state::<Closing>().unsaved(false);
-			app.exit(0);
+			app.state::<Closing>().finish(&app);
 		}
 	});
 	false
@@ -79,21 +96,22 @@ pub(crate) fn request(app: &AppHandle) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use super::Closing;
+	use super::{Closing, Then};
 
 	#[test]
 	fn asks_only_when_something_would_be_lost() {
 		let closing = Closing::default();
-		assert_eq!(closing.ask(), None);
+		assert_eq!(closing.ask(Then::End), None);
 		closing.unsaved(true);
-		let first = closing.ask().expect("asks");
+		let first = closing.ask(Then::StartAgain).expect("asks");
 		assert!(closing.silent(first));
 		assert!(!closing.answered(None), "the page only said that it got the question");
 		assert!(!closing.silent(first));
 		assert!(!closing.answered(Some(false)), "the user stays");
-		let second = closing.ask().expect("asks again");
+		let second = closing.ask(Then::End).expect("asks again");
 		assert!(!closing.silent(first) && closing.silent(second));
 		assert!(closing.answered(Some(true)));
-		assert_eq!(closing.ask(), None, "closes without another question");
+		assert_eq!(closing.state(|s| s.then), Then::End, "the last wish counts");
+		assert_eq!(closing.ask(Then::End), None, "closes without another question");
 	}
 }

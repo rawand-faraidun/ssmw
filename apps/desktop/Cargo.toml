@@ -22,6 +22,8 @@ notify-rust = { workspace = true }
 open = { workspace = true }
 serde = { workspace = true, features = ["std"] }
 serde_json = { workspace = true }
+ssmw-application = { workspace = true }
+ssmw-domain = { workspace = true }
 ssmw-host = { workspace = true }
 tauri = { workspace = true }
 tauri-plugin-dialog = { workspace = true }

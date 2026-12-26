@@ -150,7 +150,7 @@ pub(crate) async fn unsaved(closing: State<'_, Closing>, something: bool) -> Ans
 #[tauri::command]
 pub(crate) async fn close_answer(app: AppHandle, closing: State<'_, Closing>, close: Option<bool>) -> Answer<()> {
 	if closing.answered(close) {
-		app.exit(0);
+		closing.finish(&app);
 	}
 	Ok(())
 }

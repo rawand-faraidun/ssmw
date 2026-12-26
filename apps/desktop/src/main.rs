@@ -13,6 +13,7 @@ mod kept;
 mod log_file;
 #[cfg(target_os = "macos")]
 mod menu;
+mod options;
 #[cfg(feature = "smoke")]
 mod smoke;
 #[cfg(feature = "smoke")]
@@ -29,50 +30,51 @@ use tauri::async_runtime::{block_on, spawn};
 use tauri::{App, AppHandle, Manager as _, RunEvent, WindowEvent};
 use tokio::net::TcpListener;
 
-use crate::closing::Closing;
+use crate::closing::{Closing, Then};
 use crate::files::Files;
 use crate::kept::Kept;
 use crate::log_file::LogFile;
+use crate::options::Options;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// What the command line says.
 #[derive(Debug, Default)]
-struct Options {
+struct Arguments {
 	/// Another data folder: a second, separate SSMW, with its key in a file. For trying things out.
 	data_dir: Option<PathBuf>,
 }
 
-impl Options {
+impl Arguments {
 	fn read(args: impl Iterator<Item = std::ffi::OsString>) -> Self {
-		let mut options = Self::default();
+		let mut read = Self::default();
 		let mut args = args.skip(1);
 		while let Some(arg) = args.next() {
 			if arg == "--data-dir" {
-				options.data_dir = args.next().map(PathBuf::from);
+				read.data_dir = args.next().map(PathBuf::from);
 			}
 		}
-		options
+		read
 	}
 }
 
 fn main() -> ExitCode {
-	let options = Options::read(std::env::args_os());
-	let Some(folder) = options.data_dir.clone().or_else(own_folder) else {
+	let arguments = Arguments::read(std::env::args_os());
+	let Some(folder) = arguments.data_dir.clone().or_else(own_folder) else {
 		eprintln!("SSMW: this user has no folder for programs' data");
 		return ExitCode::FAILURE;
 	};
 	init_tracing(&folder);
 
 	let mut builder = tauri::Builder::default();
-	if options.data_dir.is_none() {
+	if arguments.data_dir.is_none() {
 		// First of all plugins: a second start ends here, and shows the window that is open already.
 		builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
 			window::to_front(app);
 		}));
 	}
-	let separate = options.data_dir.is_some();
+	let separate = arguments.data_dir.is_some();
 	#[cfg(feature = "smoke")]
 	let builder = builder.manage(smoke::Smoke::read());
 	#[cfg(target_os = "macos")]
@@ -92,6 +94,10 @@ fn main() -> ExitCode {
 			commands::keep,
 			commands::notify,
 			commands::open_link,
+			options::app_options,
+			options::choose_folder,
+			options::restart_app,
+			options::set_app_options,
 			commands::piece_of_file,
 			commands::read_file,
 			#[cfg(target_os = "macos")]
@@ -106,7 +112,7 @@ fn main() -> ExitCode {
 		.manage(Folder(folder.clone()))
 		.on_window_event(|window, event| {
 			if let WindowEvent::CloseRequested { api, .. } = event
-				&& !closing::request(window.app_handle())
+				&& !closing::request(window.app_handle(), Then::End)
 			{
 				api.prevent_close();
 			}
@@ -185,11 +191,13 @@ fn open(app: &App, folder: &Path, separate: bool) -> Result<(), Box<dyn std::err
 	} else {
 		vault_key::find(folder)?
 	};
-	let config = HostConfig {
+	let options = Options::load(folder)?;
+	let config = options.apply(HostConfig {
 		vault_key,
 		sign_in: SignIn::OwnWindows,
 		..HostConfig::new(folder.to_owned())
-	};
+	})?;
+	app.manage(options::Chosen::new(folder, options));
 	let running = block_on(async {
 		let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
 		ssmw_host::start(listener, config).await

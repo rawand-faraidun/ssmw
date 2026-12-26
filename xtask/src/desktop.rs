@@ -62,7 +62,7 @@ fn smoke(root: &Path) -> Result<()> {
 		.run()?;
 	let app = root.join(format!("target/debug/ssmw-desktop{}", std::env::consts::EXE_SUFFIX));
 	let folder = std::env::temp_dir().join(format!("ssmw-smoke-{}", std::process::id()));
-	let result = ["FIRST", "SECOND"].iter().try_for_each(|run| {
+	let result = ["FIRST", "SECOND", "THIRD"].iter().try_for_each(|run| {
 		println!("{run}");
 		let mut started = Cmd::new(&app.to_string_lossy())
 			.arg("--data-dir")

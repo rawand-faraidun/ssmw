@@ -234,7 +234,7 @@ pub(crate) async fn set_menu(app: AppHandle, menu: Bar) -> Result<(), String> {
 
 pub(crate) fn chosen(app: &AppHandle, id: &str) {
 	if id == QUIT {
-		if crate::closing::request(app) {
+		if crate::closing::request(app, crate::closing::Then::End) {
 			app.exit(0);
 		}
 	} else if let Ok(number) = id.parse::<u32>() {

@@ -70,7 +70,7 @@ Xcode's command line tools, Windows the Visual Studio build tools.
 |---|---|
 | `cargo xtask desktop dev` | Starts the app from this source (`-- --data-dir <folder>`: with its own data) |
 | `cargo xtask desktop check` | Clippy and its tests; `cargo xtask check` runs it where the libraries are |
-| `cargo xtask desktop smoke` | Starts the real app twice on an empty data folder and lets `apps/desktop/tests/*.js` drive it from inside the page: keys, files, a server, closing. With `SSMW_TEST_SQL_SERVER` and `MSSQL_SA_PASSWORD` also on that server |
+| `cargo xtask desktop smoke` | Starts the real app three times on an empty data folder and lets `apps/desktop/tests/*.js` drive it from inside the page: keys, files, a server, closing. With `SSMW_TEST_SQL_SERVER` and `MSSQL_SA_PASSWORD` also on that server |
 | `cargo xtask desktop build` | The app and its installers in `target/release/bundle`: `.dmg`, Windows installer, `.deb` and AppImage |
 
 The screens are built first when their source changed; that needs trunk and wasm-opt (`cargo xtask doctor`). Without them

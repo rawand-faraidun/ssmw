@@ -1,6 +1,6 @@
 // The page itself, and what it leaves for the next start.
 ;(() => {
-	const { ask, equal, gone, look, mac, menu, press, see, sleep, step, until } = window.ssmwSmoke
+	const { all, ask, click, equal, field, fill, gone, look, mac, menu, press, see, sleep, step, text, until } = window.ssmwSmoke
 
 	step('FIRST', 'the page is ready and nothing went wrong on the way', async () => {
 		await until('the status bar', () => document.querySelector('.statusbar')?.innerText.includes('Ready'))
@@ -96,7 +96,54 @@
 	})
 
 	step('SECOND', 'what the page kept is there again', async () => {
-		await until('the status bar', () => document.querySelector('.statusbar'))
+		await status()
 		equal(document.documentElement.dataset.theme, 'dark', 'the theme')
+	})
+
+	const AGAIN = 'Changes here take effect when SSMW starts again.'
+	const limits = async () => {
+		await menu('Tools', 'Settings')
+		await click('Limits')
+		await field('Time limit')
+	}
+	const value = async name => (await field(name)).value
+	const readOnly = () => all('.setting [role=switch]')[0]
+	step('SECOND', 'limits are kept for the next start, and wrong ones are refused', async () => {
+		equal(await look('settings.json'), null, 'nothing kept yet')
+		await limits()
+		equal(document.body.innerText.includes(AGAIN), false, 'nothing changed yet')
+		await fill('Time limit', '90')
+		await text(AGAIN)
+		await fill('Allowed servers', '10.0.0.0/99')
+		await until('the old value again', async () => (await value('Allowed servers')) === '*')
+		await fill('Allowed servers', 'localhost, *.example.com')
+		await fill('The folder as SQL Server names it', '/var/opt/mssql/backup')
+		await ask({ do: 'answer', name: '.' })
+		await click('Choose the same folder here…')
+		await see('button', 'Remove /var/opt/mssql/backup')
+		const other = { ...(await window.ssmwApp.options()).options }
+		other.shares = [{ server: '/backup', local: '/' }]
+		equal(await window.ssmwApp.setOptions(other).catch(e => e), 'this folder was not chosen', 'another folder')
+		readOnly().click()
+		await until('read-only', async () => JSON.parse(await look('settings.json')).readOnly)
+		const kept = JSON.parse(await look('settings.json'))
+		equal(kept.queryTimeout, 90, 'the time limit')
+		equal(kept.allowedTargets, 'localhost, *.example.com', 'the servers')
+		equal(kept.shares.length, 1, 'the folders')
+		await press(mac() ? 'Cmd+W' : 'Ctrl+F4')
+		await until('no Settings', () => !document.querySelector('.settings'))
+	})
+
+	step('THIRD', 'SSMW runs with the limits', async () => {
+		await until('Read-only', async () => (await status()).innerText.includes('Read-only'))
+		await limits()
+		equal(document.body.innerText.includes(AGAIN), false, 'something to start again for')
+		equal(await value('Time limit'), '90', 'the time limit')
+		equal(readOnly().checked, true, 'read-only')
+		await see('button', 'Remove /var/opt/mssql/backup')
+	})
+	step('THIRD', 'closing', async () => {
+		await ask({ do: 'close' })
+		await sleep(10_000)
 	})
 })()
