@@ -6,7 +6,9 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 /// Strict CSP: only same-origin scripts (plus the hashed inline boot script), WebAssembly compilation allowed,
 /// no inline style (`CodeMirror` runs in a shadow root so it uses constructable stylesheets, which CSP does not block).
-pub(crate) fn csp(script_hashes: &str) -> String {
+/// `in_app`: the page may also call the app around it, which answers at Tauri's `ipc:` address (Windows: as a host name).
+pub(crate) fn csp(script_hashes: &str, in_app: bool) -> String {
+	let app = if in_app { " ipc: http://ipc.localhost" } else { "" };
 	let extra = if script_hashes.is_empty() {
 		String::new()
 	} else {
@@ -14,7 +16,7 @@ pub(crate) fn csp(script_hashes: &str) -> String {
 	};
 	format!(
 		"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'{extra}; style-src 'self'; img-src 'self' data:; \
-		 font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
+		 font-src 'self'; connect-src 'self'{app}; object-src 'none'; base-uri 'none'; form-action 'self'; \
 		 frame-ancestors 'none'"
 	)
 }

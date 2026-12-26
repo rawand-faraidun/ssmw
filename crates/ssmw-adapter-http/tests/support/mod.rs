@@ -133,6 +133,7 @@ async fn app_with(
 			keepalive,
 			session_grace: std::time::Duration::from_secs(300),
 			stop: ssmw_adapter_http::Stop::default(),
+			door: None,
 		},
 		Services {
 			auth,

@@ -15,7 +15,7 @@ use std::time::Duration;
 pub use crate::key::KEY_FILE;
 pub use axum::http::HeaderName;
 use ssmw_adapter_crypto::{Argon2Hasher, KeySource, OsIds, PassphraseBundle, SystemClock, Vault};
-use ssmw_adapter_http::{HttpConfig, Services, Stop, router};
+use ssmw_adapter_http::{Door, HttpConfig, Services, Stop, router};
 use ssmw_adapter_mssql::{MssqlBrowser, MssqlFactory, in_container};
 use ssmw_adapter_sqlite::SqliteStore;
 use ssmw_application::agent::Agent;
@@ -27,7 +27,7 @@ use ssmw_application::catalog::Catalog;
 use ssmw_application::connections::Connections;
 use ssmw_application::diagnostics::Diagnostics;
 use ssmw_application::explorer::Explorer;
-use ssmw_application::ports::{QueryHistory, SecretVault, SqlSessionFactory};
+use ssmw_application::ports::{IdGenerator as _, QueryHistory, SecretVault, SqlSessionFactory};
 use ssmw_application::queries::{HistoryOff, QueryDeps, QueryLimits, QueryService};
 use ssmw_application::scripts::Scripts;
 use ssmw_application::server_admin::ServerAdmin;
@@ -69,6 +69,11 @@ pub enum VaultKey {
 	},
 }
 
+/// A new key as text, for [`VaultKey::Given`].
+pub fn new_vault_key() -> Result<Zeroizing<String>, String> {
+	Vault::new_key_text().map_err(|e| e.to_string())
+}
+
 impl std::fmt::Debug for VaultKey {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
@@ -100,12 +105,15 @@ pub enum SignIn {
 		/// The role of accounts made for people SSMW doesn't know yet; none: they are refused.
 		new_users: Option<Role>,
 	},
+	/// Whoever is signed in to the computer, through the windows of the app that starts SSMW: nothing else is answered
+	/// ([`Running::window_address`]).
+	OwnWindows,
 }
 
 impl SignIn {
 	const fn mode(&self) -> AuthMode {
 		match self {
-			Self::Off => AuthMode::None,
+			Self::Off | Self::OwnWindows => AuthMode::None,
 			Self::Accounts { .. } => AuthMode::Local,
 			Self::Proxy { .. } => AuthMode::Proxy,
 		}
@@ -187,6 +195,7 @@ pub struct Running {
 	addr: SocketAddr,
 	bootstrap: Bootstrap,
 	stop: StopHandle,
+	door: Option<Arc<Door>>,
 	served: JoinHandle<Result<(), String>>,
 	/// The data folder is this SSMW's until it has stopped.
 	_hold: key::Hold,
@@ -206,6 +215,11 @@ impl StopHandle {
 impl Running {
 	pub const fn addr(&self) -> SocketAddr {
 		self.addr
+	}
+
+	/// The address for one new window with [`SignIn::OwnWindows`]. It lets one window in, once: never log or keep it.
+	pub fn window_address(&self) -> Option<String> {
+		self.door.as_ref().map(|door| door.ticket())
 	}
 
 	/// What the start did about accounts.
@@ -244,6 +258,7 @@ pub async fn start(listener: TcpListener, config: HostConfig) -> Result<Running,
 
 	let stop = Stop::default();
 	tokio::spawn(purge_sessions(Arc::clone(&services.auth), stop.clone()));
+	let door = matches!(config.sign_in, SignIn::OwnWindows).then(|| Arc::new(Door::new(addr, random_text)));
 	let (trusted_proxies, proxy_user_header) = match config.sign_in {
 		SignIn::Proxy { header, trusted, .. } => (trusted, Some(header)),
 		_ => (Vec::new(), None),
@@ -264,6 +279,7 @@ pub async fn start(listener: TcpListener, config: HostConfig) -> Result<Running,
 			keepalive: ssmw_adapter_http::Keepalive::default(),
 			session_grace: config.session_grace,
 			stop: stop.clone(),
+			door: door.clone(),
 		},
 		services,
 	);
@@ -278,9 +294,15 @@ pub async fn start(listener: TcpListener, config: HostConfig) -> Result<Running,
 		addr,
 		bootstrap,
 		stop: StopHandle(stop),
+		door,
 		served,
 		_hold: hold,
 	})
+}
+
+/// 256 random bits as text.
+fn random_text() -> String {
+	format!("{:032x}{:032x}", OsIds.new_id().as_u128(), OsIds.new_id().as_u128())
 }
 
 /// Makes the data folder, for this user of the computer only.

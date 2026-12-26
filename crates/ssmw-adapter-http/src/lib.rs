@@ -8,6 +8,7 @@ pub mod assets;
 mod audit;
 mod auth;
 mod dispatch;
+mod door;
 mod headers;
 mod parking;
 mod share_fs;
@@ -38,6 +39,7 @@ use ssmw_application::uploads::Uploads;
 use ssmw_protocol::ServerInfo;
 
 pub use assets::{Asset, Stored};
+pub use door::Door;
 pub use stop::Stop;
 pub use ws::Keepalive;
 
@@ -67,6 +69,8 @@ pub struct HttpConfig {
 	pub session_grace: std::time::Duration,
 	/// Ends the sockets, and says when they are gone.
 	pub stop: Stop,
+	/// Only windows let in by this door get an answer (the desktop app).
+	pub door: Option<Arc<Door>>,
 }
 
 /// The use cases the transport exposes.
@@ -116,7 +120,8 @@ pub struct AppState {
 
 /// Builds the complete router.
 pub fn router(config: HttpConfig, services: Services) -> Router {
-	let csp = headers::csp(config.csp_script_hashes);
+	let csp = headers::csp(config.csp_script_hashes, config.door.is_some());
+	let door = config.door.clone();
 	let Services {
 		auth,
 		catalog,
@@ -185,6 +190,11 @@ pub fn router(config: HttpConfig, services: Services) -> Router {
 	if !folders.is_empty() {
 		tokio::spawn(sweep_uploads(Arc::downgrade(&state), folders));
 	}
+	// The door is the first thing a request meets.
+	let router = match door {
+		Some(door) => router.layer(axum::middleware::from_fn_with_state(door, door::guard)),
+		None => router,
+	};
 	headers::apply(router, &csp)
 }
 
