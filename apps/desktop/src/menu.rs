@@ -1,4 +1,4 @@
-//! The menu bar of macOS. The page knows what is in the menus and sends the lists (`apps/ui/src/system_menu.rs`);
+//! The menu bar of macOS. The page knows what is in the menus and sends the lists (`system_menu.rs` in `apps/ui`);
 //! what macOS does itself, like Copy and Hide, is added here.
 
 use std::sync::{Mutex, PoisonError};

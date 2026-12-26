@@ -13,9 +13,9 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
 use crate::connection::{Api, LinkState};
+use crate::features::query::options::WindowOptions;
 use crate::layout::Layout;
 use crate::platform::{forget, keep, recall};
-use crate::query_options::WindowOptions;
 
 const THEME_KEY: &str = "ssmw.theme";
 /// `accent,code colors,code size,row height,explorer on the right,scale`.

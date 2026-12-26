@@ -4,17 +4,17 @@
 
 use leptos::prelude::*;
 
-use crate::backup::BackupDialog;
-use crate::backup_history::BackupHistoryView;
 use crate::documents::DocKind;
-use crate::file_picker::PickMode;
-use crate::multi_backup::MultiBackupDialog;
-use crate::restore::RestoreDialog;
+use crate::features::backup::dialog::BackupDialog;
+use crate::features::backup::file_picker::PickMode;
+use crate::features::backup::history::BackupHistoryView;
+use crate::features::backup::restore::RestoreDialog;
+use crate::features::backup::several::MultiBackupDialog;
 
 /// Find Object.
 #[lazy]
 fn find_panel(connection: ssmw_protocol::ConnectionId) -> AnyView {
-	view! { <crate::find_object::FindObject connection=connection /> }.into_any()
+	view! { <crate::features::explorer::find_object::FindObject connection=connection /> }.into_any()
 }
 
 /// A lazily loaded Find Object page.
@@ -27,28 +27,28 @@ pub(crate) fn find_document(connection: ssmw_protocol::ConnectionId) -> impl Int
 fn server_editor_card(
 	server: Option<ssmw_domain::connection::ServerRegistration>,
 	groups: Vec<ssmw_domain::connection::ServerGroup>,
-	place: crate::home::EditorPlace,
+	place: crate::features::servers::EditorPlace,
 ) -> AnyView {
-	view! { <crate::home::ServerEditor existing=server groups=groups place=place /> }.into_any()
+	view! { <crate::features::servers::ServerEditor existing=server groups=groups place=place /> }.into_any()
 }
 
 /// A lazily loaded server editor.
 pub(crate) fn server_editor(
 	server: Option<ssmw_domain::connection::ServerRegistration>,
 	groups: Vec<ssmw_domain::connection::ServerGroup>,
-	place: crate::home::EditorPlace,
+	place: crate::features::servers::EditorPlace,
 ) -> impl IntoView {
 	Suspend::new(async move { server_editor_card(server, groups, place).await })
 }
 
 /// The servers page's dialogs: export / import, and a password that isn't saved.
 #[lazy]
-fn home_dialog_panel(ask: crate::home::HomeDialog) -> AnyView {
-	crate::home::dialog(ask)
+fn home_dialog_panel(ask: crate::features::servers::HomeDialog) -> AnyView {
+	crate::features::servers::dialog(ask)
 }
 
 /// A lazily loaded dialog of the servers page.
-pub(crate) fn home_dialog(ask: crate::home::HomeDialog) -> impl IntoView {
+pub(crate) fn home_dialog(ask: crate::features::servers::HomeDialog) -> impl IntoView {
 	Suspend::new(async move { home_dialog_panel(ask).await })
 }
 
@@ -56,15 +56,15 @@ pub(crate) fn home_dialog(ask: crate::home::HomeDialog) -> impl IntoView {
 #[lazy]
 fn add_login_form(
 	server: ssmw_domain::connection::ServerRegistration,
-	on_done: Callback<Option<crate::home::add_login::Added>>,
+	on_done: Callback<Option<crate::features::servers::add_login::Added>>,
 ) -> AnyView {
-	view! { <crate::home::add_login::AddLogin server=server on_done=on_done /> }.into_any()
+	view! { <crate::features::servers::add_login::AddLogin server=server on_done=on_done /> }.into_any()
 }
 
 /// A lazily loaded form for another login.
 pub(crate) fn add_login(
 	server: ssmw_domain::connection::ServerRegistration,
-	on_done: Callback<Option<crate::home::add_login::Added>>,
+	on_done: Callback<Option<crate::features::servers::add_login::Added>>,
 ) -> impl IntoView {
 	Suspend::new(async move { add_login_form(server, on_done).await })
 }
@@ -93,7 +93,7 @@ fn backup_panel(doc: u32, kind: DocKind) -> AnyView {
 /// Activity Monitor.
 #[lazy]
 fn activity_panel(doc: u32, connection: ssmw_protocol::ConnectionId) -> AnyView {
-	view! { <crate::activity::ActivityMonitor doc=doc connection=connection /> }.into_any()
+	view! { <crate::features::monitoring::activity::ActivityMonitor doc=doc connection=connection /> }.into_any()
 }
 
 /// A lazily loaded Activity Monitor.
@@ -104,7 +104,7 @@ pub(crate) fn activity_document(doc: u32, connection: ssmw_protocol::ConnectionI
 /// Job Activity Monitor.
 #[lazy]
 fn jobs_panel(doc: u32, connection: ssmw_protocol::ConnectionId) -> AnyView {
-	view! { <crate::jobs::JobActivityMonitor doc=doc connection=connection /> }.into_any()
+	view! { <crate::features::admin::jobs::JobActivityMonitor doc=doc connection=connection /> }.into_any()
 }
 
 /// A lazily loaded Job Activity Monitor.
@@ -115,7 +115,8 @@ pub(crate) fn jobs_document(doc: u32, connection: ssmw_protocol::ConnectionId) -
 /// Query Store.
 #[lazy]
 fn query_store_panel(connection: ssmw_protocol::ConnectionId, database: String) -> AnyView {
-	view! { <crate::query_store::QueryStoreView connection=connection database=database /> }.into_any()
+	view! { <crate::features::monitoring::query_store::QueryStoreView connection=connection database=database /> }
+		.into_any()
 }
 
 /// A lazily loaded Query Store view.
@@ -126,7 +127,7 @@ pub(crate) fn query_store_document(connection: ssmw_protocol::ConnectionId, data
 /// Database reports.
 #[lazy]
 fn reports_panel(connection: ssmw_protocol::ConnectionId, database: String) -> AnyView {
-	view! { <crate::reports::ReportsView connection=connection database=database /> }.into_any()
+	view! { <crate::features::monitoring::reports::ReportsView connection=connection database=database /> }.into_any()
 }
 
 /// Lazily loaded database reports.
@@ -137,7 +138,7 @@ pub(crate) fn reports_document(connection: ssmw_protocol::ConnectionId, database
 /// A server's reports.
 #[lazy]
 fn server_reports_panel(connection: ssmw_protocol::ConnectionId) -> AnyView {
-	view! { <crate::server_reports::ServerReportsView connection=connection /> }.into_any()
+	view! { <crate::features::monitoring::server_reports::ServerReportsView connection=connection /> }.into_any()
 }
 
 /// Lazily loaded server reports.
@@ -149,8 +150,15 @@ pub(crate) fn server_reports_document(connection: ssmw_protocol::ConnectionId) -
 #[lazy]
 fn edit_rows_panel(connection: ssmw_protocol::ConnectionId, names: (String, String, String)) -> AnyView {
 	let (database, schema, table) = names;
-	view! { <crate::edit_rows::EditRowsView connection=connection database=database schema=schema table=table /> }
-		.into_any()
+	view! {
+		<crate::features::query::edit_rows::EditRowsView
+			connection=connection
+			database=database
+			schema=schema
+			table=table
+		/>
+	}
+	.into_any()
 }
 
 /// A lazily loaded row editor.
@@ -166,7 +174,8 @@ pub(crate) fn edit_rows_document(
 /// Log File Viewer.
 #[lazy]
 fn log_panel(connection: ssmw_protocol::ConnectionId, log: (ssmw_domain::logs::LogKind, i32)) -> AnyView {
-	view! { <crate::log_viewer::LogViewer connection=connection kind=log.0 archive=log.1 /> }.into_any()
+	view! { <crate::features::monitoring::log_viewer::LogViewer connection=connection kind=log.0 archive=log.1 /> }
+		.into_any()
 }
 
 /// A lazily loaded Log File Viewer.
@@ -181,7 +190,7 @@ pub(crate) fn log_document(
 /// Server Configuration.
 #[lazy]
 fn server_config_panel(connection: ssmw_protocol::ConnectionId) -> AnyView {
-	view! { <crate::server_config::ServerConfig connection=connection /> }.into_any()
+	view! { <crate::features::admin::server_config::ServerConfig connection=connection /> }.into_any()
 }
 
 /// A lazily loaded Server Configuration.
@@ -192,7 +201,7 @@ pub(crate) fn server_config_document(connection: ssmw_protocol::ConnectionId) ->
 /// New Database.
 #[lazy]
 fn new_database_panel(connection: ssmw_protocol::ConnectionId) -> AnyView {
-	view! { <crate::new_database::NewDatabaseView connection=connection /> }.into_any()
+	view! { <crate::features::admin::new_database::NewDatabaseView connection=connection /> }.into_any()
 }
 
 /// A lazily loaded New Database dialog.
@@ -203,7 +212,7 @@ pub(crate) fn new_database_document(connection: ssmw_protocol::ConnectionId) -> 
 /// New Login / Login Properties.
 #[lazy]
 fn login_panel(doc: u32, connection: ssmw_protocol::ConnectionId, name: Option<String>) -> AnyView {
-	view! { <crate::login_page::LoginView doc=doc connection=connection name=name /> }.into_any()
+	view! { <crate::features::admin::login::LoginView doc=doc connection=connection name=name /> }.into_any()
 }
 
 /// A lazily loaded Login dialog.
@@ -214,7 +223,8 @@ pub(crate) fn login_document(doc: u32, connection: ssmw_protocol::ConnectionId, 
 /// New User / User Properties.
 #[lazy]
 fn user_panel(doc: u32, connection: ssmw_protocol::ConnectionId, database: String, name: Option<String>) -> AnyView {
-	view! { <crate::user_page::UserView doc=doc connection=connection database=database name=name /> }.into_any()
+	view! { <crate::features::admin::user::UserView doc=doc connection=connection database=database name=name /> }
+		.into_any()
 }
 
 /// A lazily loaded User page.
@@ -235,7 +245,8 @@ fn role_panel(
 	database: Option<String>,
 	name: Option<String>,
 ) -> AnyView {
-	view! { <crate::role_page::RoleView doc=doc connection=connection database=database name=name /> }.into_any()
+	view! { <crate::features::admin::role::RoleView doc=doc connection=connection database=database name=name /> }
+		.into_any()
 }
 
 /// A lazily loaded Role page.
@@ -251,8 +262,15 @@ pub(crate) fn role_document(
 /// Securables of a database user or role.
 #[lazy]
 fn securables_panel(doc: u32, connection: ssmw_protocol::ConnectionId, database: String, grantee: String) -> AnyView {
-	view! { <crate::securables_page::SecurablesView doc=doc connection=connection database=database grantee=grantee /> }
-		.into_any()
+	view! {
+		<crate::features::admin::securables::SecurablesView
+			doc=doc
+			connection=connection
+			database=database
+			grantee=grantee
+		/>
+	}
+	.into_any()
 }
 
 /// A lazily loaded Securables page.
@@ -273,8 +291,10 @@ fn credential_panel(
 	database: Option<String>,
 	name: Option<String>,
 ) -> AnyView {
-	view! { <crate::credential_page::CredentialView doc=doc connection=connection database=database name=name /> }
-		.into_any()
+	view! {
+		<crate::features::admin::credential::CredentialView doc=doc connection=connection database=database name=name />
+	}
+	.into_any()
 }
 
 /// A lazily loaded Credential page.
@@ -294,7 +314,7 @@ fn database_task_panel(
 	database: String,
 	kind: ssmw_domain::database::TaskKind,
 ) -> AnyView {
-	view! { <crate::database_task::DatabaseTaskView connection=connection database=database kind=kind /> }.into_any()
+	view! { <crate::features::admin::database_task::DatabaseTaskView connection=connection database=database kind=kind /> }.into_any()
 }
 
 /// A lazily loaded database task page.
@@ -309,7 +329,7 @@ pub(crate) fn database_task_document(
 /// Attach Database.
 #[lazy]
 fn attach_panel(connection: ssmw_protocol::ConnectionId) -> AnyView {
-	view! { <crate::database_task::AttachView connection=connection /> }.into_any()
+	view! { <crate::features::admin::database_task::AttachView connection=connection /> }.into_any()
 }
 
 /// A lazily loaded Attach Database page.
@@ -335,17 +355,18 @@ fn agent_panel(doc: u32, connection: ssmw_protocol::ConnectionId, page: AgentPag
 	use ssmw_domain::objects::ObjectKind as K;
 	match page {
 		AgentPage::Job { job_id, name } => {
-			view! { <crate::job_page::JobView doc=doc connection=connection job_id=job_id name=name /> }.into_any()
+			view! { <crate::features::admin::job::JobView doc=doc connection=connection job_id=job_id name=name /> }
+				.into_any()
 		}
 		AgentPage::Object { kind: K::Alert, name } => {
-			view! { <crate::alert_page::AlertView doc=doc connection=connection name=name /> }.into_any()
+			view! { <crate::features::admin::alert::AlertView doc=doc connection=connection name=name /> }.into_any()
 		}
 		AgentPage::Object {
 			kind: K::Operator,
 			name,
-		} => view! { <crate::operator_page::OperatorView doc=doc connection=connection name=name /> }.into_any(),
+		} => view! { <crate::features::admin::operator::OperatorView doc=doc connection=connection name=name /> }.into_any(),
 		AgentPage::Object { name, .. } => {
-			view! { <crate::proxy_page::ProxyView doc=doc connection=connection name=name /> }.into_any()
+			view! { <crate::features::admin::proxy::ProxyView doc=doc connection=connection name=name /> }.into_any()
 		}
 	}
 }
@@ -383,10 +404,11 @@ pub(crate) enum XePage {
 fn xe_panel(doc: u32, connection: ssmw_protocol::ConnectionId, page: XePage) -> AnyView {
 	match page {
 		XePage::Session(name) => {
-			view! { <crate::xe_page::XeSessionView doc=doc connection=connection name=name /> }.into_any()
+			view! { <crate::features::monitoring::xe_session::XeSessionView doc=doc connection=connection name=name /> }
+				.into_any()
 		}
 		XePage::Data(name) => {
-			view! { <crate::xe_data_page::XeDataView doc=doc connection=connection name=name /> }.into_any()
+			view! { <crate::features::monitoring::xe_data::XeDataView doc=doc connection=connection name=name /> }.into_any()
 		}
 	}
 }
@@ -406,8 +428,10 @@ pub(crate) enum AdminPage {
 #[lazy]
 fn admin_panel(doc: u32, connection: ssmw_protocol::ConnectionId, page: AdminPage) -> AnyView {
 	match page {
-		AdminPage::Mail => view! { <crate::mail_page::MailView doc=doc connection=connection /> }.into_any(),
-		AdminPage::Governor => view! { <crate::governor_page::GovernorView doc=doc connection=connection /> }.into_any(),
+		AdminPage::Mail => view! { <crate::features::admin::mail::MailView doc=doc connection=connection /> }.into_any(),
+		AdminPage::Governor => {
+			view! { <crate::features::admin::governor::GovernorView doc=doc connection=connection /> }.into_any()
+		}
 	}
 }
 
@@ -419,7 +443,7 @@ pub(crate) fn admin_document(doc: u32, connection: ssmw_protocol::ConnectionId, 
 /// New Linked Server / Linked Server Properties.
 #[lazy]
 fn linked_panel(doc: u32, connection: ssmw_protocol::ConnectionId, name: Option<String>) -> AnyView {
-	view! { <crate::linked_page::LinkedServerView doc=doc connection=connection name=name /> }.into_any()
+	view! { <crate::features::admin::linked::LinkedServerView doc=doc connection=connection name=name /> }.into_any()
 }
 
 /// A lazily loaded Linked Server page.
@@ -434,7 +458,7 @@ pub(crate) fn linked_document(
 /// Server Properties.
 #[lazy]
 fn server_panel(connection: ssmw_protocol::ConnectionId) -> AnyView {
-	view! { <crate::server_page::ServerPropertiesView connection=connection /> }.into_any()
+	view! { <crate::features::admin::server::ServerPropertiesView connection=connection /> }.into_any()
 }
 
 /// A lazily loaded Server Properties page.
@@ -451,7 +475,7 @@ fn file_picker_panel(
 	on_cancel: Callback<()>,
 ) -> AnyView {
 	view! {
-		<crate::file_picker::FilePickerDialog
+		<crate::features::backup::file_picker::FilePickerDialog
 			connection=connection
 			start=start
 			mode=mode
@@ -477,7 +501,7 @@ pub(crate) fn FilePicker(
 /// Data Masking.
 #[lazy]
 fn masking_panel(connection: ssmw_protocol::ConnectionId, database: String) -> AnyView {
-	view! { <crate::masking_page::MaskingView connection=connection database=database /> }.into_any()
+	view! { <crate::features::admin::masking::MaskingView connection=connection database=database /> }.into_any()
 }
 
 /// A lazily loaded Data Masking page.
@@ -488,7 +512,7 @@ pub(crate) fn masking_document(connection: ssmw_protocol::ConnectionId, database
 /// Row-Level Security.
 #[lazy]
 fn policy_panel(connection: ssmw_protocol::ConnectionId, database: String) -> AnyView {
-	view! { <crate::policy_page::PolicyView connection=connection database=database /> }.into_any()
+	view! { <crate::features::admin::policy::PolicyView connection=connection database=database /> }.into_any()
 }
 
 /// A lazily loaded Row-Level Security page.
@@ -499,7 +523,7 @@ pub(crate) fn policy_document(connection: ssmw_protocol::ConnectionId, database:
 /// Database Properties.
 #[lazy]
 fn database_panel(connection: ssmw_protocol::ConnectionId, database: String) -> AnyView {
-	view! { <crate::database_page::DatabaseView connection=connection database=database /> }.into_any()
+	view! { <crate::features::admin::database::DatabaseView connection=connection database=database /> }.into_any()
 }
 
 /// A lazily loaded Database Properties page.
@@ -510,7 +534,7 @@ pub(crate) fn database_document(connection: ssmw_protocol::ConnectionId, databas
 /// Database Encryption.
 #[lazy]
 fn encryption_panel(connection: ssmw_protocol::ConnectionId, database: String) -> AnyView {
-	view! { <crate::encryption_page::EncryptionView connection=connection database=database /> }.into_any()
+	view! { <crate::features::admin::encryption::EncryptionView connection=connection database=database /> }.into_any()
 }
 
 /// A lazily loaded Database Encryption page.
@@ -526,7 +550,8 @@ fn key_panel(
 	kind: ssmw_domain::keys::KeyKind,
 	name: String,
 ) -> AnyView {
-	view! { <crate::key_page::KeyView connection=connection database=database kind=kind name=name /> }.into_any()
+	view! { <crate::features::admin::key::KeyView connection=connection database=database kind=kind name=name /> }
+		.into_any()
 }
 
 /// A lazily loaded Key Properties page.
@@ -542,7 +567,8 @@ pub(crate) fn key_document(
 /// New Schema / Schema Properties.
 #[lazy]
 fn schema_panel(doc: u32, connection: ssmw_protocol::ConnectionId, database: String, name: Option<String>) -> AnyView {
-	view! { <crate::schema_page::SchemaView doc=doc connection=connection database=database name=name /> }.into_any()
+	view! { <crate::features::admin::schema::SchemaView doc=doc connection=connection database=database name=name /> }
+		.into_any()
 }
 
 /// A lazily loaded Schema page.
@@ -558,7 +584,7 @@ pub(crate) fn schema_document(
 /// Object Explorer Details (F7).
 #[lazy]
 fn details_panel(connection: ssmw_protocol::ConnectionId, node: ssmw_domain::objects::ObjectNode) -> AnyView {
-	view! { <crate::details::DetailsView connection=connection node=node /> }.into_any()
+	view! { <crate::features::explorer::details::DetailsView connection=connection node=node /> }.into_any()
 }
 
 /// A lazily loaded Object Explorer Details view.
@@ -572,13 +598,13 @@ pub(crate) fn details_document(
 /// Query history.
 #[lazy]
 fn history_panel(doc: u32) -> AnyView {
-	view! { <crate::history::HistoryView doc=doc /> }.into_any()
+	view! { <crate::features::query::history::HistoryView doc=doc /> }.into_any()
 }
 
 /// Saved scripts.
 #[lazy]
 fn scripts_panel(doc: u32) -> AnyView {
-	view! { <crate::scripts::ScriptsView doc=doc /> }.into_any()
+	view! { <crate::features::query::scripts::ScriptsView doc=doc /> }.into_any()
 }
 
 /// Save to Scripts… (query windows).
@@ -592,7 +618,8 @@ fn save_script_panel(
 	),
 ) -> AnyView {
 	let (open, text, on_saved) = wiring;
-	view! { <crate::scripts::SaveScriptDialog doc=doc open=open text=text on_saved=on_saved /> }.into_any()
+	view! { <crate::features::query::scripts::SaveScriptDialog doc=doc open=open text=text on_saved=on_saved /> }
+		.into_any()
 }
 
 /// A lazily loaded Save to Scripts… dialog.
@@ -608,7 +635,7 @@ pub(crate) fn save_script_dialog(
 /// Template Browser.
 #[lazy]
 fn templates_panel(doc: u32) -> AnyView {
-	view! { <crate::templates::TemplatesView doc=doc /> }.into_any()
+	view! { <crate::features::query::templates::TemplatesView doc=doc /> }.into_any()
 }
 
 /// A lazily loaded Template Browser.
@@ -620,7 +647,8 @@ pub(crate) fn templates_document(doc: u32) -> impl IntoView {
 #[lazy]
 fn template_values_panel(text: String, wiring: (Callback<String>, Callback<()>)) -> AnyView {
 	let (on_apply, on_cancel) = wiring;
-	view! { <crate::templates::TemplateValuesDialog text=text on_apply=on_apply on_cancel=on_cancel /> }.into_any()
+	view! { <crate::features::query::templates::TemplateValuesDialog text=text on_apply=on_apply on_cancel=on_cancel /> }
+		.into_any()
 }
 
 /// A lazily loaded Specify Values dialog.
@@ -644,30 +672,33 @@ pub(crate) fn history_document(doc: u32) -> impl IntoView {
 
 /// The command palette.
 #[lazy]
-fn palette_panel(open: RwSignal<bool>, actions: crate::command_palette::ShellActions) -> AnyView {
-	view! { <crate::command_palette::CommandPalette open=open actions=actions /> }.into_any()
+fn palette_panel(open: RwSignal<bool>, actions: crate::features::shell::command_palette::ShellActions) -> AnyView {
+	view! { <crate::features::shell::command_palette::CommandPalette open=open actions=actions /> }.into_any()
 }
 
 /// A lazily loaded command palette.
-pub(crate) fn palette(open: RwSignal<bool>, actions: crate::command_palette::ShellActions) -> impl IntoView {
+pub(crate) fn palette(
+	open: RwSignal<bool>,
+	actions: crate::features::shell::command_palette::ShellActions,
+) -> impl IntoView {
 	Suspend::new(async move { palette_panel(open, actions).await })
 }
 
 /// Object Explorer's context menu.
 #[lazy]
-fn explorer_menu_panel(request: crate::explorer_menu::MenuRequest) -> AnyView {
-	crate::explorer_menu::panel(request)
+fn explorer_menu_panel(request: crate::features::explorer::menu::MenuRequest) -> AnyView {
+	crate::features::explorer::menu::panel(request)
 }
 
 /// The lazily loaded context menu of Object Explorer.
-pub(crate) fn explorer_menu(request: crate::explorer_menu::MenuRequest) -> impl IntoView {
+pub(crate) fn explorer_menu(request: crate::features::explorer::menu::MenuRequest) -> impl IntoView {
 	Suspend::new(async move { explorer_menu_panel(request).await })
 }
 
 /// The app's settings.
 #[lazy]
 fn settings_panel() -> AnyView {
-	view! { <crate::settings_page::SettingsPage /> }.into_any()
+	view! { <crate::features::settings::page::SettingsPage /> }.into_any()
 }
 
 /// The lazily loaded settings page.
@@ -677,15 +708,19 @@ pub(crate) fn settings_document() -> impl IntoView {
 
 /// A query window: not on the first screen.
 #[lazy]
-fn query_panel(doc: u32, connection: ssmw_protocol::ConnectionId, start: crate::query::Start) -> AnyView {
-	view! { <crate::query::QueryWindow doc=doc connection=connection start=start /> }.into_any()
+fn query_panel(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	start: crate::features::query::window::Start,
+) -> AnyView {
+	view! { <crate::features::query::window::QueryWindow doc=doc connection=connection start=start /> }.into_any()
 }
 
 /// A lazily loaded query window.
 pub(crate) fn query_document(
 	doc: u32,
 	connection: ssmw_protocol::ConnectionId,
-	start: crate::query::Start,
+	start: crate::features::query::window::Start,
 ) -> impl IntoView {
 	Suspend::new(async move { query_panel(doc, connection, start).await })
 }
@@ -693,48 +728,48 @@ pub(crate) fn query_document(
 /// A menu of the menu bar, built when it opens.
 #[lazy]
 fn menubar_panel(
-	open: RwSignal<Option<crate::menubar::Opened>>,
-	actions: crate::command_palette::ShellActions,
+	open: RwSignal<Option<crate::features::shell::menubar::Opened>>,
+	actions: crate::features::shell::command_palette::ShellActions,
 ) -> AnyView {
-	crate::menubar::menu(open, actions)
+	crate::features::shell::menubar::menu(open, actions)
 }
 
 /// The lazily loaded open menu of the menu bar.
 pub(crate) fn menubar_menu(
-	open: RwSignal<Option<crate::menubar::Opened>>,
-	actions: crate::command_palette::ShellActions,
+	open: RwSignal<Option<crate::features::shell::menubar::Opened>>,
+	actions: crate::features::shell::command_palette::ShellActions,
 ) -> impl IntoView {
 	Suspend::new(async move { menubar_panel(open, actions).await })
 }
 
 /// The menu bar where the system shows it.
 #[lazy]
-fn system_menu_lists(actions: crate::command_palette::ShellActions) -> AnyView {
-	view! { <crate::system_menu::SystemMenu actions=actions /> }.into_any()
+fn system_menu_lists(actions: crate::features::shell::command_palette::ShellActions) -> AnyView {
+	view! { <crate::features::shell::system_menu::SystemMenu actions=actions /> }.into_any()
 }
 
 /// The lazily loaded lists of the system's menu bar.
-pub(crate) fn system_menu(actions: crate::command_palette::ShellActions) -> impl IntoView {
+pub(crate) fn system_menu(actions: crate::features::shell::command_palette::ShellActions) -> impl IntoView {
 	Suspend::new(async move { system_menu_lists(actions).await })
 }
 
 /// Execution plan view (query windows).
 #[lazy]
 fn plan_panel(plans: Signal<Vec<ssmw_domain::plan::Plan>>, on_script: Callback<String>) -> AnyView {
-	view! { <crate::plan_view::PlanView plans=plans on_script=on_script /> }.into_any()
+	view! { <crate::features::query::plan::PlanView plans=plans on_script=on_script /> }.into_any()
 }
 
 /// Query Options (a query window's SET options).
 #[lazy]
 fn options_panel(
-	initial: crate::query_options::WindowOptions,
-	on_apply: Callback<crate::query_options::WindowOptions>,
+	initial: crate::features::query::options::WindowOptions,
+	on_apply: Callback<crate::features::query::options::WindowOptions>,
 	on_script: Callback<ssmw_domain::query::QueryOptions>,
 	on_cancel: Callback<()>,
-	on_default: Option<Callback<crate::query_options::WindowOptions>>,
+	on_default: Option<Callback<crate::features::query::options::WindowOptions>>,
 ) -> AnyView {
 	view! {
-		<crate::query_options::OptionsDialog
+		<crate::features::query::options::OptionsDialog
 			initial=initial
 			on_apply=on_apply
 			on_script=on_script
@@ -747,65 +782,68 @@ fn options_panel(
 
 /// A lazily loaded Query Options dialog.
 pub(crate) fn options_dialog(
-	initial: crate::query_options::WindowOptions,
-	on_apply: Callback<crate::query_options::WindowOptions>,
+	initial: crate::features::query::options::WindowOptions,
+	on_apply: Callback<crate::features::query::options::WindowOptions>,
 	on_script: Callback<ssmw_domain::query::QueryOptions>,
 	on_cancel: Callback<()>,
-	on_default: Option<Callback<crate::query_options::WindowOptions>>,
+	on_default: Option<Callback<crate::features::query::options::WindowOptions>>,
 ) -> impl IntoView {
 	Suspend::new(async move { options_panel(initial, on_apply, on_script, on_cancel, on_default).await })
 }
 
 /// A grid cell's full value (double-click), with the XML / JSON formatter.
 #[lazy]
-fn cell_viewer_panel(value: crate::cell_viewer::CellValue, on_close: Callback<()>) -> AnyView {
-	view! { <crate::cell_viewer::CellViewer value=value on_close=on_close /> }.into_any()
+fn cell_viewer_panel(value: crate::features::query::cell_viewer::CellValue, on_close: Callback<()>) -> AnyView {
+	view! { <crate::features::query::cell_viewer::CellViewer value=value on_close=on_close /> }.into_any()
 }
 
 /// A lazily loaded cell viewer.
-pub(crate) fn cell_viewer(value: crate::cell_viewer::CellValue, on_close: Callback<()>) -> impl IntoView {
+pub(crate) fn cell_viewer(
+	value: crate::features::query::cell_viewer::CellValue,
+	on_close: Callback<()>,
+) -> impl IntoView {
 	Suspend::new(async move { cell_viewer_panel(value, on_close).await })
 }
 
 /// A result set as an Excel workbook (`None` when too large for a zip); the writer loads on first use.
 #[lazy]
-fn xlsx_file(grids: RwSignal<Vec<crate::results::Grid>>, index: usize) -> Option<Vec<u8>> {
-	grids.with_untracked(|g| g.get(index).and_then(crate::xlsx::workbook))
+fn xlsx_file(grids: RwSignal<Vec<crate::features::query::results::Grid>>, index: usize) -> Option<Vec<u8>> {
+	grids.with_untracked(|g| g.get(index).and_then(crate::features::query::xlsx::workbook))
 }
 
-pub(crate) async fn xlsx(grids: RwSignal<Vec<crate::results::Grid>>, index: usize) -> Option<Vec<u8>> {
+pub(crate) async fn xlsx(grids: RwSignal<Vec<crate::features::query::results::Grid>>, index: usize) -> Option<Vec<u8>> {
 	xlsx_file(grids, index).await
 }
 
 /// A report's table as an Excel workbook (`None` when too large for a zip), through the same chunk.
 #[lazy]
-fn table_xlsx_file(grid: crate::results::Grid) -> Option<Vec<u8>> {
-	crate::xlsx::workbook(&grid)
+fn table_xlsx_file(grid: crate::features::query::results::Grid) -> Option<Vec<u8>> {
+	crate::features::query::xlsx::workbook(&grid)
 }
 
-pub(crate) async fn table_xlsx(grid: crate::results::Grid) -> Option<Vec<u8>> {
+pub(crate) async fn table_xlsx(grid: crate::features::query::results::Grid) -> Option<Vec<u8>> {
 	table_xlsx_file(grid).await
 }
 
 /// Client statistics: loaded when the tab is first shown.
 #[lazy]
-fn client_stats_panel(trials: RwSignal<Vec<crate::client_stats::Trial>>) -> AnyView {
-	view! { <crate::client_stats::ClientStats trials=trials /> }.into_any()
+fn client_stats_panel(trials: RwSignal<Vec<crate::features::query::client_stats::Trial>>) -> AnyView {
+	view! { <crate::features::query::client_stats::ClientStats trials=trials /> }.into_any()
 }
 
 /// A lazily loaded Client statistics view.
-pub(crate) fn client_stats(trials: RwSignal<Vec<crate::client_stats::Trial>>) -> impl IntoView {
+pub(crate) fn client_stats(trials: RwSignal<Vec<crate::features::query::client_stats::Trial>>) -> impl IntoView {
 	Suspend::new(async move { client_stats_panel(trials).await })
 }
 
 /// Spatial results: loaded when the tab is first shown.
 #[lazy]
-fn spatial_panel(grids: RwSignal<Vec<crate::results::Grid>>) -> AnyView {
-	view! { <crate::spatial_view::SpatialView grids=grids /> }.into_any()
+fn spatial_panel(grids: RwSignal<Vec<crate::features::query::results::Grid>>) -> AnyView {
+	view! { <crate::features::query::spatial_view::SpatialView grids=grids /> }.into_any()
 }
 
 /// A lazily loaded Spatial results view.
-pub(crate) fn spatial_view(grids: RwSignal<Vec<crate::results::Grid>>) -> impl IntoView {
+pub(crate) fn spatial_view(grids: RwSignal<Vec<crate::features::query::results::Grid>>) -> impl IntoView {
 	Suspend::new(async move { spatial_panel(grids).await })
 }
 
@@ -816,12 +854,20 @@ pub(crate) fn plan_view(plans: Signal<Vec<ssmw_domain::plan::Plan>>, on_script: 
 
 /// The bar of a script that runs a step at a time (with the restore dialog that starts it).
 #[lazy]
-fn steps_panel(stepping: crate::steps::Stepping, ready: Signal<bool>, on_run: Callback<()>) -> AnyView {
-	view! { <crate::steps::StepsBar stepping=stepping ready=ready on_run=on_run /> }.into_any()
+fn steps_panel(
+	stepping: crate::features::query::steps::Stepping,
+	ready: Signal<bool>,
+	on_run: Callback<()>,
+) -> AnyView {
+	view! { <crate::features::query::steps::StepsBar stepping=stepping ready=ready on_run=on_run /> }.into_any()
 }
 
 /// A lazily loaded step bar.
-pub(crate) fn steps_bar(stepping: crate::steps::Stepping, ready: Signal<bool>, on_run: Callback<()>) -> impl IntoView {
+pub(crate) fn steps_bar(
+	stepping: crate::features::query::steps::Stepping,
+	ready: Signal<bool>,
+	on_run: Callback<()>,
+) -> impl IntoView {
 	Suspend::new(async move { steps_panel(stepping, ready, on_run).await })
 }
 

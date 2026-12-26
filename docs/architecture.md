@@ -37,7 +37,7 @@ browser reuses them (protocol types, T-SQL lexer/completion, plan parser).
 | `ssmw-host` | Starts SSMW for either product: `start(listener, HostConfig)` opens the data folder, wires the use cases and serves the embedded screens (`build.rs`) until its handle stops it. Reads no options and no environment. |
 | `apps/web` | The web product, program `ssmw`: options and environment, `ssmw admin`, health check, signals. |
 | `apps/desktop` | The desktop app (Tauri 2, [ADR-0011](adr/0011-desktop-app.md)): the same host inside a native window. |
-| `apps/ui` | The screens both products show: Leptos CSR app + CodeMirror 6 island (`js/editor`). |
+| `apps/ui` | The screens both products show: Leptos CSR app, one folder for each area in `src/features` (`servers`, `explorer`, `query`, `backup`, `monitoring`, `admin`, `settings`, `shell`), what they share beside it, and the CodeMirror 6 island (`js/editor`). |
 | `xtask` | Developer tasks and CI gates. |
 
 ## Bounded contexts
@@ -120,7 +120,7 @@ system's web view (WKWebView, WebView2, WebKitGTK) through Tauri 2 ([ADR-0011](a
   `~/.local/share/ssmw`. The key for saved passwords is in the system's keychain. `--data-dir <folder>` starts a
   separate SSMW with its key in a file.
 - The screens don't know which product shows them. What differs goes through `apps/ui/src/platform.rs` (and
-  `shortcuts.rs`: a browser keeps Ctrl+N and a few others of SSMS's keys, the app doesn't).
+  `features/shell/shortcuts.rs`: a browser keeps Ctrl+N and a few others of SSMS's keys, the app doesn't).
 
 ## Web UI
 

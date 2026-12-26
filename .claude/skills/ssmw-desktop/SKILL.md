@@ -29,7 +29,7 @@ What is written here was tried on macOS (WKWebView) and Linux (WebKitGTK), excep
 
 ## Differences between the products
 
-All of them are in `apps/ui/src/platform.rs` and `shortcuts.rs`. A screen never asks which product it runs in: it calls
+All of them are in `apps/ui/src/platform.rs` and `features/shell/shortcuts.rs`. A screen never asks which product it runs in: it calls
 `platform::save(…)`, `platform::open_link(…)`, `platform::notify(…)`. If a screen needs something new, extend the
 module for both products in the same change. Texts must be true in both: don't write "in this browser".
 

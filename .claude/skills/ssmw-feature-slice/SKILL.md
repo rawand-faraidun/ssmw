@@ -14,7 +14,7 @@ Work inside-out; each step compiles and has tests before the next.
 5. **Use case** (`ssmw-application`) — struct with injected ports, one public `execute`/`run` method, authorization check first (role + read-only mode). Tests with fakes.
 6. **Adapter** — implement any new port method; conformance test against real SQL Server (`crates/ssmw-adapter-mssql/tests`).
 7. **Transport** (`ssmw-adapter-http`) — route the `Call` in the RPC dispatcher; long work runs in a task that pushes progress and respects cancellation.
-8. **UI** (`apps/ui/src/features/<feature>/`) — `mod.rs` (public view), `state.rs` (signals/stores), `api.rs` (typed RPC calls), components. Reuse `ssmw-ui-kit`. Keyboard shortcut + command palette entry. Every dialog that changes the server has **Script** and **Run**.
+8. **UI** (`apps/ui/src/features/<area>/`) — one file per screen, loaded through a `#[lazy]` function in `apps/ui/src/lazy.rs` unless it is on the first screen; a document tab gets a `DocKind`. Reuse `ssmw-ui-kit`. Keyboard shortcut + command palette entry. Every dialog that changes the server has **Script** and **Run**.
 9. **E2E** — the area's Playwright file, in Chromium and WebKit.
 10. **Desktop** — try it in the desktop app: dialogs, shortcuts, files, notifications. What differs goes through `platform` (`ssmw-desktop`).
 11. **Docs** — user-facing docs page or section; ADR if a decision was made; tick progress (`ssmw-progress`).

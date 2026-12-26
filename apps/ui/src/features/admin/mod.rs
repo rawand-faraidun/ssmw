@@ -1,0 +1,29 @@
+//! Databases, logins and permissions, SQL Server Agent, the server's own settings.
+
+pub(crate) mod alert;
+pub(crate) mod credential;
+pub(crate) mod database;
+pub(crate) mod database_files;
+pub(crate) mod database_task;
+pub(crate) mod encryption;
+pub(crate) mod governor;
+pub(crate) mod job;
+pub(crate) mod job_edit;
+pub(crate) mod jobs;
+pub(crate) mod key;
+pub(crate) mod linked;
+pub(crate) mod login;
+pub(crate) mod login_mapping;
+pub(crate) mod mail;
+pub(crate) mod masking;
+pub(crate) mod new_database;
+pub(crate) mod operator;
+pub(crate) mod policy;
+pub(crate) mod proxy;
+pub(crate) mod role;
+pub(crate) mod role_checks;
+pub(crate) mod schema;
+pub(crate) mod securables;
+pub(crate) mod server;
+pub(crate) mod server_config;
+pub(crate) mod user;

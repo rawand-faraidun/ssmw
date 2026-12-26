@@ -871,7 +871,7 @@ impl Documents {
 		database: String,
 		kind: ssmw_domain::database::TaskKind,
 	) {
-		let title = crate::database_task::task_title(kind, &database);
+		let title = crate::features::admin::database_task::task_title(kind, &database);
 		let kind = DocKind::DatabaseTask {
 			connection,
 			database,
@@ -895,7 +895,7 @@ impl Documents {
 
 	/// Opens New Job (both `None`), or (focuses) a job's properties.
 	pub(crate) fn open_job(self, connection: ConnectionId, job_id: Option<String>, name: Option<String>) {
-		let title = crate::job_page::job_title(name.as_deref());
+		let title = crate::features::admin::job::job_title(name.as_deref());
 		let new = job_id.is_none() && name.is_none();
 		let kind = DocKind::Job {
 			connection,
@@ -942,7 +942,7 @@ impl Documents {
 
 	/// Opens New Linked Server (`name: None`), or (focuses) a linked server's properties.
 	pub(crate) fn open_linked_server(self, connection: ConnectionId, name: Option<String>) {
-		let title = crate::linked_page::linked_title(name.as_deref());
+		let title = crate::features::admin::linked::linked_title(name.as_deref());
 		let kind = DocKind::LinkedServer { connection, name };
 		let found = match &kind {
 			DocKind::LinkedServer { name: Some(_), .. } => self
@@ -971,7 +971,7 @@ impl Documents {
 			{
 				*shown_id = Some(job_id.to_owned());
 				*shown = Some(name.to_owned());
-				doc.title = crate::job_page::job_title(Some(name));
+				doc.title = crate::features::admin::job::job_title(Some(name));
 			}
 		});
 	}
@@ -979,9 +979,9 @@ impl Documents {
 	/// The page's title for an Agent operator, alert or proxy.
 	fn agent_title(kind: ObjectKind, name: Option<&str>) -> String {
 		match kind {
-			ObjectKind::Alert => crate::alert_page::alert_title(name),
-			ObjectKind::Operator => crate::operator_page::operator_title(name),
-			_ => crate::proxy_page::proxy_title(name),
+			ObjectKind::Alert => crate::features::admin::alert::alert_title(name),
+			ObjectKind::Operator => crate::features::admin::operator::operator_title(name),
+			_ => crate::features::admin::proxy::proxy_title(name),
 		}
 	}
 
@@ -1018,7 +1018,7 @@ impl Documents {
 
 	/// Opens New Session (`name: None`), or (focuses) an Extended Events session's properties.
 	pub(crate) fn open_xe_session(self, connection: ConnectionId, name: Option<String>) {
-		let title = crate::xe_page::xe_title(name.as_deref());
+		let title = crate::features::monitoring::xe_session::xe_title(name.as_deref());
 		let kind = DocKind::XeSession { connection, name };
 		self.open_or_focus(connection, title, kind);
 	}
@@ -1073,7 +1073,7 @@ impl Documents {
 				&& shown.as_deref() != Some(name)
 			{
 				*shown = Some(name.to_owned());
-				doc.title = crate::xe_page::xe_title(Some(name));
+				doc.title = crate::features::monitoring::xe_session::xe_title(Some(name));
 			}
 		});
 	}
@@ -1085,7 +1085,7 @@ impl Documents {
 				&& let DocKind::LinkedServer { name: shown, .. } = &mut doc.kind
 			{
 				*shown = Some(name.to_owned());
-				doc.title = crate::linked_page::linked_title(Some(name));
+				doc.title = crate::features::admin::linked::linked_title(Some(name));
 			}
 		});
 	}
@@ -1101,19 +1101,19 @@ impl Documents {
 			self.active.set(id);
 			return;
 		}
-		self.push(crate::server_page::server_title(server), kind);
+		self.push(crate::features::admin::server::server_title(server), kind);
 	}
 
 	/// Opens (or focuses) a database's Data Masking (`policies: false`) or Row-Level Security page.
 	pub(crate) fn open_data_security(self, connection: ConnectionId, database: String, policies: bool) {
 		let (title, kind) = if policies {
 			(
-				crate::policy_page::policy_title(&database),
+				crate::features::admin::policy::policy_title(&database),
 				DocKind::Policies { connection, database },
 			)
 		} else {
 			(
-				crate::masking_page::masking_title(&database),
+				crate::features::admin::masking::masking_title(&database),
 				DocKind::Masking { connection, database },
 			)
 		};
@@ -1130,7 +1130,7 @@ impl Documents {
 
 	/// Opens (or focuses) a database's Properties page.
 	pub(crate) fn open_database_properties(self, connection: ConnectionId, database: String) {
-		let title = crate::database_page::database_title(&database);
+		let title = crate::features::admin::database::database_title(&database);
 		let kind = DocKind::DatabaseProperties { connection, database };
 		let found = self
 			.docs
@@ -1145,7 +1145,7 @@ impl Documents {
 
 	/// Opens (or focuses) a database's Database Encryption page.
 	pub(crate) fn open_encryption(self, connection: ConnectionId, database: String) {
-		let title = crate::encryption_page::encryption_title(&database);
+		let title = crate::features::admin::encryption::encryption_title(&database);
 		let kind = DocKind::Encryption { connection, database };
 		let found = self
 			.docs
@@ -1166,7 +1166,7 @@ impl Documents {
 		kind: ssmw_domain::keys::KeyKind,
 		name: String,
 	) {
-		let title = crate::key_page::key_title(kind, &database, &name);
+		let title = crate::features::admin::key::key_title(kind, &database, &name);
 		let kind = DocKind::Key {
 			connection,
 			database,
