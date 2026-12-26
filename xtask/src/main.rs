@@ -3,6 +3,7 @@
 #![allow(clippy::print_stdout, reason = "command line tool")]
 
 mod arch;
+mod desktop;
 mod icons;
 mod locales;
 mod npm;
@@ -34,6 +35,9 @@ cargo xtask <command>
   stamp             rename dist's pkg to pkg-<hash> and point index.html at it (trunk's post-build hook)
   dist              ui + release server binary (UI embedded)
   dev               run the server and `trunk serve` with live reload
+  desktop dev       run the desktop app from this source (extra arguments go to the app)
+  desktop check     clippy and tests of the desktop app, on the system this runs on
+  desktop build     build the desktop app and its installers for this system (extra arguments go to `cargo tauri build`)
   docker            build the local Docker image ssmw:dev
   seed-db           create the SSMW test fixtures in the dev SQL Server
 ";
@@ -75,6 +79,7 @@ fn main() -> Result<()> {
 		),
 		Some("dist") => dist(),
 		Some("dev") => dev(),
+		Some("desktop") => desktop::run(&root, &args[1..]),
 		Some("docker") => Cmd::new("docker")
 			.args([
 				"buildx",
@@ -174,6 +179,8 @@ fn check(root: &Path, fast: bool) -> Result<()> {
 			.args([
 				"clippy",
 				"--workspace",
+				"--exclude",
+				desktop::CRATE,
 				"--all-targets",
 				"--locked",
 				"--",
@@ -183,6 +190,11 @@ fn check(root: &Path, fast: bool) -> Result<()> {
 			.run(),
 	);
 	gate("tests", tests());
+	if desktop::can_build() {
+		gate("desktop", desktop::check());
+	} else {
+		println!("- desktop skipped (libwebkit2gtk-4.1-dev is missing)");
+	}
 	gate(
 		"machete",
 		Cmd::new("cargo-machete").args(["--skip-target-dir", "."]).run(),
@@ -219,14 +231,17 @@ fn check(root: &Path, fast: bool) -> Result<()> {
 fn tests() -> Result<()> {
 	if have("cargo-nextest") {
 		Cmd::new("cargo")
-			.args(["nextest", "run", "--workspace", "--locked", "--no-tests=pass"])
+			.args(["nextest", "run", "--workspace", "--exclude", desktop::CRATE])
+			.args(["--locked", "--no-tests=pass"])
 			.run()?;
 		// nextest doesn't run doctests.
 		Cmd::new("cargo")
-			.args(["test", "--workspace", "--locked", "--doc"])
+			.args(["test", "--workspace", "--exclude", desktop::CRATE, "--locked", "--doc"])
 			.run()
 	} else {
-		Cmd::new("cargo").args(["test", "--workspace", "--locked"]).run()
+		Cmd::new("cargo")
+			.args(["test", "--workspace", "--exclude", desktop::CRATE, "--locked"])
+			.run()
 	}
 }
 
