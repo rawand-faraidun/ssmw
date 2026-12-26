@@ -24,7 +24,8 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
 		Some("check") => check(),
 		Some("build") => build(root, rest),
 		Some("smoke") => smoke(root),
-		_ => bail!("usage: cargo xtask desktop dev | check | smoke | build | screens"),
+		Some("e2e") => e2e(root, rest),
+		_ => bail!("usage: cargo xtask desktop dev | check | smoke | e2e | build | screens"),
 	}
 }
 
@@ -56,29 +57,98 @@ pub(crate) fn check() -> Result<()> {
 /// Starts the real app on an empty data folder and lets `apps/desktop/tests/*.js` drive it, twice: the second start
 /// finds what the first one left. With `SSMW_TEST_SQL_SERVER` and `MSSQL_SA_PASSWORD` it also works on that server.
 fn smoke(root: &Path) -> Result<()> {
-	screens(root)?;
-	Cmd::new("cargo")
-		.args(["build", "-p", CRATE, "--features", "smoke", "--locked"])
-		.run()?;
-	let app = root.join(format!("target/debug/ssmw-desktop{}", std::env::consts::EXE_SUFFIX));
+	let app = for_scripts(root)?;
 	let folder = std::env::temp_dir().join(format!("ssmw-smoke-{}", std::process::id()));
 	let result = ["FIRST", "SECOND", "THIRD"].iter().try_for_each(|run| {
 		println!("{run}");
-		let mut started = Cmd::new(&app.to_string_lossy())
-			.arg("--data-dir")
-			.arg(&folder)
-			.env("SSMW_SMOKE", root.join("apps/desktop/tests"))
-			.env("SSMW_SMOKE_RUN", run);
-		for (from, to) in [("SSMW_TEST_SQL_SERVER", "SERVER"), ("MSSQL_SA_PASSWORD", "PASSWORD")] {
-			if let Ok(value) = std::env::var(from) {
-				started = started.env(&format!("SSMW_SMOKE_{to}"), value);
-			}
-		}
-		started.run_within(SMOKE_TIME)
+		driven(&app, &folder, &root.join("apps/desktop/tests"))
+			.env("SSMW_SMOKE_RUN", run)
+			.run_within(SMOKE_TIME)
 	});
 	std::fs::remove_dir_all(&folder).with_context(|| format!("removing {}", folder.display()))?;
 	result
 }
+
+/// The app with the feature that lets a script drive it.
+fn for_scripts(root: &Path) -> Result<PathBuf> {
+	screens(root)?;
+	Cmd::new("cargo")
+		.args(["build", "-p", CRATE, "--features", "smoke", "--locked"])
+		.run()?;
+	Ok(root.join(format!("target/debug/ssmw-desktop{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// It, with data in `folder`, driven by the scripts in `scripts`, with the SQL Server they may use.
+fn driven(app: &Path, folder: &Path, scripts: &Path) -> Cmd {
+	let mut started = Cmd::new(&app.to_string_lossy())
+		.arg("--data-dir")
+		.arg(folder)
+		.env("SSMW_SMOKE", scripts);
+	for (from, to) in [("SSMW_TEST_SQL_SERVER", "SERVER"), ("MSSQL_SA_PASSWORD", "PASSWORD")] {
+		if let Ok(value) = std::env::var(from) {
+			started = started.env(&format!("SSMW_SMOKE_{to}"), value);
+		}
+	}
+	started
+}
+
+/// The browser tests (`tests/e2e/specs`) in the real app, each file in an app of its own. `rest`: names of files, and
+/// `-g <pattern>` for the titles. `SSMW_TEST_SHARE=<folder on the SQL Server>=<the same folder here>` lets them move
+/// backup files too.
+fn e2e(root: &Path, rest: &[String]) -> Result<()> {
+	let mut names = Vec::new();
+	let mut only = String::new();
+	let mut rest = rest.iter();
+	while let Some(arg) = rest.next() {
+		if arg == "-g" {
+			only.clone_from(rest.next().context("-g: which titles?")?);
+		} else {
+			names.push(arg.trim_end_matches(".spec"));
+		}
+	}
+	let mut specs: Vec<PathBuf> = std::fs::read_dir(root.join("tests/e2e/specs"))?
+		.filter_map(|e| e.ok().map(|e| e.path()))
+		.filter(|p| p.to_string_lossy().ends_with(".spec.ts"))
+		.filter(|p| {
+			names.is_empty()
+				|| names
+					.iter()
+					.any(|n| p.file_name().is_some_and(|f| f == format!("{n}.spec.ts").as_str()))
+		})
+		.collect();
+	specs.sort();
+	anyhow::ensure!(!specs.is_empty(), "no such file in tests/e2e/specs");
+	let app = for_scripts(root)?;
+	let base = std::env::temp_dir().join(format!("ssmw-e2e-{}", std::process::id()));
+	let mut failed = Vec::new();
+	for spec in &specs {
+		let name = spec.file_name().unwrap_or_default().to_string_lossy().into_owned();
+		println!("{name}");
+		let (data, scripts) = (base.join("data"), base.join("scripts"));
+		std::fs::create_dir_all(&data)?;
+		std::fs::create_dir_all(&scripts)?;
+		crate::npm::tests_for_app(root, spec, &scripts.join("tests.js"))?;
+		let mut run = driven(&app, &data, &scripts).env("SSMW_SMOKE_ONLY", &only);
+		if let Some((server, local)) = std::env::var("SSMW_TEST_SHARE")
+			.ok()
+			.as_deref()
+			.and_then(|s| s.split_once('='))
+		{
+			let shares = serde_json::json!({ "shares": [{ "server": server, "local": local }] });
+			std::fs::write(data.join("settings.json"), shares.to_string())?;
+			run = run.env("SSMW_SMOKE_SHARE", "1");
+		}
+		if let Err(error) = run.run_within(E2E_TIME) {
+			println!("{error}");
+			failed.push(name);
+		}
+		std::fs::remove_dir_all(&base).with_context(|| format!("removing {}", base.display()))?;
+	}
+	anyhow::ensure!(failed.is_empty(), "failed: {}", failed.join(", "));
+	Ok(())
+}
+
+const E2E_TIME: Duration = Duration::from_mins(10);
 
 const SMOKE_TIME: Duration = Duration::from_mins(5);
 

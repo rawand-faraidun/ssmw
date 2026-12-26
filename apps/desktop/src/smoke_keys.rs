@@ -24,19 +24,45 @@ mod macos {
 	fn key(name: &str) -> Option<(u16, &'static str)> {
 		Some(match name {
 			"A" => (0, "a"),
+			"C" => (8, "c"),
+			"D" => (2, "d"),
+			"E" => (14, "e"),
+			"F" => (3, "f"),
 			"K" => (40, "k"),
+			"L" => (37, "l"),
 			"M" => (46, "m"),
 			"N" => (45, "n"),
 			"P" => (35, "p"),
+			"R" => (15, "r"),
+			"S" => (1, "s"),
 			"T" => (17, "t"),
+			"U" => (32, "u"),
+			"V" => (9, "v"),
 			"W" => (13, "w"),
 			"Z" => (6, "z"),
 			"1" => (18, "1"),
 			"2" => (19, "2"),
+			"0" => (29, "0"),
+			"-" => (27, "-"),
 			"," => (43, ","),
+			"Space" => (49, " "),
+			"Enter" => (36, "\r"),
+			"Escape" => (53, "\u{1b}"),
+			"Backspace" => (51, "\u{7f}"),
+			"ArrowUp" => (126, "\u{F700}"),
+			"ArrowDown" => (125, "\u{F701}"),
+			"ArrowLeft" => (123, "\u{F702}"),
+			"ArrowRight" => (124, "\u{F703}"),
+			"Home" => (115, "\u{F729}"),
+			"End" => (119, "\u{F72B}"),
 			"Tab" => (48, "\t"),
 			"F1" => (122, "\u{F704}"),
+			"F2" => (120, "\u{F705}"),
+			"F4" => (118, "\u{F707}"),
 			"F5" => (96, "\u{F708}"),
+			"F7" => (98, "\u{F70A}"),
+			"F8" => (100, "\u{F70B}"),
+			"F10" => (109, "\u{F70D}"),
 			_ => return None,
 		})
 	}
@@ -87,10 +113,13 @@ pub(crate) async fn press(_window: &WebviewWindow, keys: &str) -> Result<(), Str
 		.replace("Shift", "shift")
 		.replace("Alt", "alt");
 	let (before, key) = keys.rsplit_once('+').map_or(("", keys.as_str()), |(b, k)| (b, k));
-	let key = if key.len() == 1 {
-		key.to_lowercase()
-	} else {
-		key.to_owned()
+	let key = match key {
+		"Enter" => "Return".to_owned(),
+		"Backspace" => "BackSpace".to_owned(),
+		"Space" => "space".to_owned(),
+		"-" => "minus".to_owned(),
+		key if key.len() == 1 => key.to_lowercase(),
+		key => key.trim_start_matches("Arrow").to_owned(),
 	};
 	let keys = if before.is_empty() {
 		key
@@ -132,8 +161,10 @@ pub(crate) async fn press(window: &WebviewWindow, keys: &str) -> Result<(), Stri
 			"Cmd" | "Ctrl" => "^".to_owned(),
 			"Shift" => "+".to_owned(),
 			"Alt" => "%".to_owned(),
+			"Space" => " ".to_owned(),
+			"Escape" => "{ESC}".to_owned(),
 			key if key.len() == 1 => key.to_lowercase(),
-			key => format!("{{{}}}", key.to_uppercase()),
+			key => format!("{{{}}}", key.trim_start_matches("Arrow").to_uppercase()),
 		})
 		.collect();
 	let script =

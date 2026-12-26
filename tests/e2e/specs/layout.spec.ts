@@ -1,7 +1,18 @@
 import { expect, test } from '@playwright/test'
-import { connectServer, deleteServer, disconnect, expectServer, goToServers, menu, serverCard, signIn } from './helpers'
+import {
+	connectServer,
+	deleteServer,
+	disconnect,
+	expectServer,
+	goToServers,
+	inApp,
+	menu,
+	serverCard,
+	signIn
+} from './helpers'
 
 test('panes hide, show and resize, and the layout is remembered', async ({ page }) => {
+	test.skip(inApp, 'loads the page again, or changes what a browser does')
 	await signIn(page)
 	const name = `Layout ${Date.now()}`
 	await connectServer(page, name)
@@ -71,21 +82,8 @@ test('panes hide, show and resize, and the layout is remembered', async ({ page 
 	await expect(serverCard(page, name)).toHaveCount(0)
 })
 
-test('the new server form stands beside the list and Escape closes it', async ({ page }) => {
-	await signIn(page)
-	await page.getByRole('button', { name: 'New server', exact: true }).click()
-	const form = page.getByRole('form', { name: 'New server' })
-	await form.getByRole('button', { name: 'More options' }).click()
-	await form.getByLabel('Instance').fill('SQLEXPRESS')
-	await expect(form.getByLabel('Port')).toBeDisabled()
-	// Something was typed: it asks first.
-	await form.getByLabel('Instance').press('Escape')
-	await page.getByRole('alertdialog').getByRole('button', { name: 'Leave' }).click()
-	await expect(form).toHaveCount(0)
-	await expect(page.getByRole('heading', { name: 'Connect to Server' })).toBeVisible()
-})
-
 test('the theme is kept with the user, not just in this browser', async ({ page }) => {
+	test.skip(inApp, 'loads the page again, or changes what a browser does')
 	await signIn(page)
 	const html = page.locator('html')
 	const choose = async (name: string) => {
@@ -110,57 +108,8 @@ test('the theme is kept with the user, not just in this browser', async ({ page 
 	await page.waitForTimeout(1_500)
 })
 
-test('a template opens in a query window and Ctrl+Shift+M fills in its parameters', async ({ page }) => {
-	await signIn(page)
-	await connectServer(page, `Browse ${Date.now()}`)
-	await menu(page, 'Tools', 'Template Browser')
-	const browser = page.getByRole('region', { name: 'Template Browser' })
-	await browser.getByLabel('Filter templates').fill('table create')
-	const row = browser.locator('tr', { hasText: 'Create Table' }).first()
-	await row.getByRole('button', { name: 'Open' }).click()
-	const window = page.locator('.query-window').last()
-	await expect(window.locator('.cm-content')).toContainText('<table_name, sysname, Orders>', { timeout: 20_000 })
-	await window.locator('.cm-content').click()
-	await page.keyboard.press('Control+Shift+KeyM')
-	const dialog = page.getByRole('dialog', { name: 'Specify Values for Template Parameters' })
-	await expect(dialog.getByLabel('Value of schema_name')).toHaveValue('dbo')
-	await dialog.getByLabel('Value of table_name').fill('Invoices')
-	await dialog.getByRole('button', { name: 'OK' }).click()
-	await expect(dialog).toHaveCount(0)
-	await expect(window.locator('.cm-content')).toContainText('CREATE TABLE [dbo].[Invoices] (')
-	await expect(window.locator('.cm-content')).toContainText('[PK_Invoices]')
-	await expect(window.locator('.cm-content')).not.toContainText('<table_name')
-	// Snippets come with the completion list where a statement can start; Tab moves between their fields. Again if the
-	// database's objects arrived meanwhile (the list reopens).
-	const suggestions = window.locator('.cm-tooltip-autocomplete')
-	await expect(async () => {
-		await page.keyboard.press('ControlOrMeta+a')
-		await page.keyboard.press('Backspace')
-		await page.keyboard.type('createta')
-		await expect(suggestions.locator('[aria-selected="true"]')).toContainText('createtable', { timeout: 3_000 })
-		await page.keyboard.press('Enter')
-		await expect(window.locator('.cm-content')).toContainText('CREATE TABLE schema.table (', { timeout: 1_000 })
-	}).toPass({ timeout: 20_000 })
-	await page.keyboard.type('sales')
-	await expect(window.locator('.cm-content')).toContainText('CREATE TABLE sales.table (')
-	// SQLCMD mode shades its directive lines and marks variables.
-	await page.keyboard.press('Escape')
-	await page.keyboard.press('ControlOrMeta+a')
-	await page.keyboard.type(':setvar Who world')
-	await page.keyboard.press('Escape')
-	await page.keyboard.press('Enter')
-	await page.keyboard.type("SELECT N'$(Who)';")
-	await page.keyboard.press('Escape')
-	await expect(window.locator('.cm-sqlcmd-directive')).toHaveCount(0)
-	await menu(page, 'Query', 'SQLCMD mode')
-	await expect(window.locator('.cm-sqlcmd-directive')).toHaveCount(1)
-	await expect(window.locator('.cm-sqlcmd-variable')).toHaveText('$(Who)')
-	// On, it is a chip in the toolbar that turns it off.
-	await window.getByRole('button', { name: 'SQLCMD mode' }).click()
-	await expect(window.locator('.cm-sqlcmd-variable')).toHaveCount(0)
-})
-
 test('a long run that finishes while the page is in the background notifies', async ({ page }) => {
+	test.skip(inApp, 'loads the page again, or changes what a browser does')
 	// A stand-in for the browser's notifications and visibility (headless has neither).
 	await page.addInitScript(() => {
 		const seen: string[][] = []
@@ -197,6 +146,7 @@ test('a long run that finishes while the page is in the background notifies', as
 })
 
 test('the menu bar works with the keyboard, and zooming changes the size of everything', async ({ page }) => {
+	test.skip(inApp, 'loads the page again, or changes what a browser does')
 	await signIn(page)
 	const rootSize = () => page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize))
 	expect(await rootSize()).toBeCloseTo(81, 1)
@@ -231,6 +181,7 @@ test('the menu bar works with the keyboard, and zooming changes the size of ever
 })
 
 test('another language: from the browser, chosen in the menu, and remembered', async ({ page, browser }) => {
+	test.skip(inApp, 'loads the page again, or changes what a browser does')
 	// Nobody chose one: the browser's language, from the sign-in page on.
 	const kurdish = await browser.newContext({ locale: 'ckb-IQ' })
 	const first = await kurdish.newPage()

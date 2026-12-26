@@ -13,6 +13,8 @@ pub(crate) struct Smoke {
 	script: String,
 	/// What the file dialogs answer, in order; `None`: cancelled.
 	answers: Mutex<Vec<Option<PathBuf>>>,
+	/// The file name each answered dialog suggested, in order.
+	asked: Mutex<Vec<String>>,
 }
 
 impl Smoke {
@@ -29,6 +31,7 @@ impl Smoke {
 		Self {
 			script: texts.collect::<Vec<_>>().join("\n"),
 			answers: Mutex::default(),
+			asked: Mutex::default(),
 		}
 	}
 
@@ -46,6 +49,11 @@ pub(crate) fn answer(window: &WebviewWindow, name: &str) -> Option<Option<PathBu
 		return None;
 	}
 	println!("DIALOG {name}");
+	smoke
+		.asked
+		.lock()
+		.unwrap_or_else(PoisonError::into_inner)
+		.push(name.to_owned());
 	Some(answers.remove(0))
 }
 
@@ -58,13 +66,22 @@ pub(crate) enum Ask {
 	End {
 		ok: bool,
 	},
-	/// What the next file dialog answers: a file name in the data folder, or null for cancelled.
+	/// What the next file dialog answers: a file name in the data folder, or null for cancelled. Gives that dialog's
+	/// number.
 	Answer {
 		name: Option<String>,
 	},
 	/// A file in the data folder, as text; null when it isn't there.
 	Look {
 		name: String,
+	},
+	/// The same in hexadecimal digits, for files that aren't text.
+	Bytes {
+		name: String,
+	},
+	/// The file name this dialog suggested.
+	Asked {
+		dialog: usize,
 	},
 	/// Writes one, as another program would.
 	Write {
@@ -114,6 +131,15 @@ fn bar(_app: &AppHandle) -> Result<Option<String>, String> {
 	Ok(None)
 }
 
+fn hex(bytes: &[u8]) -> String {
+	use std::fmt::Write as _;
+	let mut text = String::with_capacity(bytes.len() * 2);
+	for byte in bytes {
+		let _ = write!(text, "{byte:02x}");
+	}
+	text
+}
+
 #[tauri::command]
 pub(crate) async fn smoke(
 	app: AppHandle,
@@ -125,11 +151,20 @@ pub(crate) async fn smoke(
 	match ask {
 		Ask::Say { text } => println!("{text}"),
 		Ask::End { ok } => app.exit(i32::from(!ok)),
-		Ask::Answer { name } => smoke
-			.answers
-			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
-			.push(name.map(|n| folder.join(n))),
+		Ask::Answer { name } => {
+			let mut answers = smoke.answers.lock().unwrap_or_else(PoisonError::into_inner);
+			let asked = smoke.asked.lock().unwrap_or_else(PoisonError::into_inner);
+			answers.push(name.map(|n| folder.join(n)));
+			return Ok(Some((asked.len() + answers.len() - 1).to_string()));
+		}
+		Ask::Bytes { name } => {
+			let bytes = std::fs::read(folder.join(name)).ok();
+			return Ok(bytes.map(|b| hex(&b)));
+		}
+		Ask::Asked { dialog } => {
+			let asked = smoke.asked.lock().unwrap_or_else(PoisonError::into_inner);
+			return Ok(asked.get(dialog).cloned());
+		}
 		Ask::Look { name } => return Ok(std::fs::read_to_string(folder.join(name)).ok()),
 		Ask::Write { name, text } => std::fs::write(folder.join(name), text).map_err(|e| e.to_string())?,
 		Ask::Close => window.close().map_err(|e| e.to_string())?,

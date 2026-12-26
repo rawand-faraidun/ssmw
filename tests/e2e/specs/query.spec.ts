@@ -1,0 +1,297 @@
+import { readFileSync } from 'node:fs'
+import { expect, test } from '@playwright/test'
+import { closeTab, inApp, menu, newQuery, queryWindow, serverTest, write } from './helpers'
+
+serverTest('a query window follows the database, and offers other connections', async ({ page, tree }) => {
+	const window = await newQuery(page, tree)
+	await expect(window.getByLabel('Database')).toHaveValue('SsmwFixtures')
+	// Change Connection (Ctrl+Alt+C) offers the other open servers: none yet.
+	await page.keyboard.press('Control+Alt+KeyC')
+	const repoint = page.getByRole('dialog', { name: 'Change connection' })
+	await expect(repoint).toContainText('No other server is connected')
+	await page.keyboard.press('Escape')
+	await expect(repoint).toHaveCount(0)
+	// The database dropdown switches with USE, like SSMS.
+	await window.getByLabel('Database').focus()
+	await expect(window.getByLabel('Database').locator('option[value="master"]')).toHaveCount(1)
+	await window.getByLabel('Database').selectOption('master')
+	await expect(window.getByLabel('Database')).toHaveValue('master')
+	await window.getByLabel('Database').selectOption('SsmwFixtures')
+	await expect(window.getByLabel('Database')).toHaveValue('SsmwFixtures')
+})
+
+serverTest('a script runs: grid, NULL, messages, CSV', async ({ page, tree }) => {
+	const window = await newQuery(page, tree)
+	await write(page, window, "SELECT 42 AS answer, NULL AS nothing;\nPRINT 'hello';")
+	await window.getByRole('button', { name: /Execute/ }).click()
+	await expect(window.locator('.vgrid')).toContainText('answer')
+	await expect(window.locator('.vgrid-cell.num')).toHaveText('42')
+	await expect(window.locator('.vgrid-cell.null')).toHaveText('NULL')
+	const saved = page.waitForEvent('download')
+	await window.getByRole('button', { name: 'Save as' }).click()
+	await page.getByRole('menuitem', { name: /CSV/ }).first().click()
+	const csv = await saved
+	expect(csv.suggestedFilename()).toBe('results-1.csv')
+	expect(readFileSync(await csv.path(), 'utf8')).toBe('answer,nothing\r\n42,NULL\r\n')
+	await expect(window.getByRole('status')).toContainText('Query executed successfully')
+	await window.getByRole('tab', { name: 'Messages' }).click()
+	await expect(window.getByRole('tabpanel', { name: 'Messages' })).toContainText('hello')
+})
+
+serverTest('a .sql file is opened and saved again', async ({ page, tree }) => {
+	const window = await newQuery(page, tree)
+	await window.locator('input[type=file]').setInputFiles({
+		name: 'hello.sql',
+		mimeType: 'text/plain',
+		buffer: Buffer.from("SELECT 'from file' AS src;")
+	})
+	await expect(page.getByRole('tab', { name: /^hello\.sql/ })).toBeVisible()
+	await expect(window.locator('.cm-content')).toContainText('from file')
+	const savedSql = page.waitForEvent('download')
+	await menu(page, 'File', 'Save as file')
+	expect((await savedSql).suggestedFilename()).toBe('hello.sql')
+})
+
+serverTest('an xml cell opens indented', async ({ page, tree }) => {
+	const window = await newQuery(page, tree)
+	await write(page, window, "SELECT CAST(N'<a><b>1</b></a>' AS xml) AS doc;")
+	await window.getByRole('button', { name: /Execute/ }).click()
+	await expect(window.getByRole('status')).toContainText('Query executed successfully')
+	await window.getByRole('gridcell', { name: '<a><b>1</b></a>' }).dblclick()
+	const cell = page.getByRole('dialog', { name: 'Cell value' })
+	await expect(cell.locator('pre')).toHaveText('<a>\n  <b>1</b>\n</a>')
+	await cell.getByRole('button', { name: 'Formatted' }).click()
+	await expect(cell.locator('pre')).toHaveText('<a><b>1</b></a>')
+	await cell.getByRole('button', { name: 'Close' }).click()
+	await expect(cell).toBeHidden()
+})
+
+serverTest('spatial values are drawn', async ({ page, name, tree }) => {
+	const window = await newQuery(page, tree)
+	await write(
+		page,
+		window,
+		"SELECT name, shape FROM (VALUES (N'square', geometry::STGeomFromText('POLYGON((0 0, 4 0, 4 4, 0 4, 0 0), (1 1, 2 1, 2 2, 1 1))', 0)), (N'line', geometry::STGeomFromText('LINESTRING(5 5, 6 6, 7 5)', 0)), (N'dot', geometry::Point(8, 8, 0))) AS t(name, shape); SELECT geography::Point(47.65, -122.35, 4326) AS place;"
+	)
+	await window.getByRole('button', { name: /Execute/ }).click()
+	await expect(window.getByRole('status')).toContainText('Query executed successfully')
+	await window.getByRole('tab', { name: 'Spatial results' }).click()
+	const spatial = window.getByRole('tabpanel', { name: 'Spatial results' })
+	await expect(spatial.locator('.spatial-shape')).toHaveCount(3)
+	await expect(spatial).not.toContainText("couldn't be read")
+	await spatial.getByLabel('Column').selectOption('Result 2 · place')
+	await expect(spatial.locator('.spatial-shape circle')).toHaveCount(1)
+	await window.getByRole('tab', { name: 'Results', exact: true }).click()
+})
+
+serverTest('an error leads to its line; results as text, to a file and in the clipboard', async ({ page, tree }) => {
+	const window = await newQuery(page, tree)
+	await write(page, window, 'SELECT 1 AS one;\nSELECT 1/0 AS boom;')
+	await window.getByRole('button', { name: /Execute/ }).click()
+	await expect(window.getByRole('status')).toContainText('Query completed with errors')
+	await expect(window.locator('.message-error')).toContainText('Msg 8134, Level 16, State 1, Line 2')
+	await window.getByRole('button', { name: 'Go to line 2' }).click()
+	await expect(window.locator('.cm-activeLine')).toContainText('1/0')
+	// SSMS keys: Ctrl+Alt+T / Ctrl+D results to text / grid, Ctrl+R hides and shows the results, Ctrl+F5 parses.
+	await page.keyboard.press('Control+Alt+KeyT')
+	await window.getByRole('tab', { name: 'Results' }).click()
+	await expect(window.locator('.results-text')).toContainText('(1 row affected)')
+	await page.keyboard.press('Control+d')
+	await expect(window.getByRole('button', { name: 'Results to text' })).toHaveCount(0)
+	// Right-click a selection: copy it as an IN list (what the copy event writes is kept by the page: the test site
+	// isn't a secure context, so the clipboard API can't read it back).
+	await page.evaluate(() => {
+		globalThis.addEventListener('copy', e => {
+			;(globalThis as unknown as { copied?: string }).copied = e.clipboardData?.getData('text/plain')
+		})
+	})
+	await window.getByRole('gridcell', { name: '1', exact: true }).first().click()
+	await window.getByRole('gridcell', { name: '1', exact: true }).first().click({ button: 'right' })
+	await page.getByRole('menuitem', { name: 'Copy as IN list' }).click()
+	expect(await page.evaluate(() => (globalThis as unknown as { copied?: string }).copied)).toBe('IN (1)')
+	// Ctrl+Shift+F: results to file, a .csv download when the run ends.
+	await page.keyboard.press('Control+Shift+KeyF')
+	await expect(window.getByRole('button', { name: 'Results to file' })).toHaveAttribute('aria-pressed', 'true')
+	const report = page.waitForEvent('download')
+	await window.getByRole('button', { name: /Execute/ }).click()
+	expect((await report).suggestedFilename()).toMatch(/\.csv$/)
+	await expect(window.getByRole('tabpanel', { name: 'Messages' })).toContainText(/result sets? saved to ./)
+})
+
+serverTest('results become an Excel workbook', async ({ page, tree }) => {
+	const window = await newQuery(page, tree)
+	await write(page, window, "SELECT 1 AS id, N'a<b' AS note, CAST(12.5 AS decimal(9,2)) AS price;")
+	await window.getByRole('button', { name: /Execute/ }).click()
+	await expect(window.getByRole('status')).toContainText('Query executed successfully')
+	const workbook = page.waitForEvent('download')
+	await window.getByRole('button', { name: 'Save as' }).first().click()
+	await page.getByRole('menuitem', { name: 'Excel workbook' }).click()
+	const xlsx = await workbook
+	expect(xlsx.suggestedFilename()).toBe('results-1.xlsx')
+})
+
+serverTest('client statistics, hidden results and parsing', async ({ page, tree }) => {
+	const window = await newQuery(page, tree)
+	await write(page, window, 'SELECT 1 AS one;\nSELECT 1/0 AS boom;')
+	// Shift+Alt+S: client statistics, one trial per run.
+	await page.keyboard.press('Shift+Alt+KeyS')
+	await window.getByRole('button', { name: /Execute/ }).click()
+	await expect(window.getByRole('status')).toContainText('Query completed with errors')
+	await window.getByRole('button', { name: /Execute/ }).click()
+	const stats = window.getByRole('tabpanel', { name: 'Client statistics' })
+	// A run that ends with an error brings Messages to the front.
+	await expect(async () => {
+		await window.getByRole('tab', { name: 'Client statistics' }).click()
+		await expect(stats.getByRole('columnheader', { name: /^Trial 2/ })).toBeVisible({ timeout: 500 })
+	}).toPass({ timeout: 10_000 })
+	await expect(stats.getByRole('row', { name: /Result sets/ })).toContainText('2')
+	await page.keyboard.press('Shift+Alt+KeyS')
+	await page.keyboard.press('Control+r')
+	await expect(window.locator('.query-output')).toBeHidden()
+	await page.keyboard.press('Control+r')
+	await expect(window.locator('.query-output')).toBeVisible()
+	await page.keyboard.press('Control+F5')
+	await expect(window.getByRole('status')).toContainText('Parse completed successfully')
+})
+
+serverTest('bookmarks, a split editor and sp_help', async ({ page, name, tree }) => {
+	const window = await newQuery(page, tree)
+	await write(page, window, 'SELECT 1 AS one;\nSELECT 1/0 AS boom;')
+	await page.keyboard.press('Escape')
+	// Bookmarks: Ctrl+K Ctrl+K marks the line, F2 jumps back to it, Ctrl+K Ctrl+L clears them.
+	await window.locator('.cm-content').click()
+	await page.keyboard.press('ControlOrMeta+Home')
+	await page.keyboard.press('ControlOrMeta+k')
+	await page.keyboard.press('ControlOrMeta+k')
+	await expect(window.locator('.cm-bookmark')).toHaveCount(1)
+	await page.keyboard.press('ControlOrMeta+End')
+	await page.keyboard.press('F2')
+	await expect(window.locator('.cm-activeLine')).toContainText('SELECT 1 AS one')
+	await page.keyboard.press('ControlOrMeta+k')
+	await page.keyboard.press('ControlOrMeta+l')
+	await expect(window.locator('.cm-bookmark')).toHaveCount(0)
+	await expect(window.getByRole('status')).not.toContainText('Executing')
+	// Split: two panes on the same text; what is typed in one shows in the other.
+	await menu(page, 'View', 'Split editor')
+	await expect(window.locator('.cm-editor')).toHaveCount(2)
+	await window.locator('.cm-content').first().click()
+	await page.keyboard.press('ControlOrMeta+End')
+	await page.keyboard.type('\n-- split')
+	await expect(window.locator('.cm-content').nth(1)).toContainText('-- split')
+	await window.getByRole('button', { name: 'Split', exact: true }).click()
+	await expect(window.locator('.cm-editor')).toHaveCount(1)
+	// Alt+F1: sp_help on the selected name.
+	await write(page, window, 'sales.Customer')
+	await page.keyboard.press('ControlOrMeta+a')
+	await page.keyboard.press('Alt+F1')
+	await expect(window.getByRole('status')).toContainText('Query executed successfully')
+	await expect(window.locator('.vgrid').first()).toContainText('Customer')
+})
+
+serverTest('many rows stay fast and sort', async ({ page, tree }) => {
+	const window = await newQuery(page, tree)
+	await window.locator('.cm-content').click()
+	// Delete first: typing over a selection makes Chrome try an inline-styled span (CSP blocks it; harmless).
+	await write(
+		page,
+		window,
+		'SELECT TOP (50000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n FROM sys.all_objects a CROSS JOIN sys.all_objects b;'
+	)
+	await window.getByRole('button', { name: /Execute/ }).click()
+	await expect(window.getByRole('status')).toContainText('Query executed successfully', { timeout: 30_000 })
+	await expect(window.locator('.vgrid')).toHaveAttribute('aria-rowcount', '50001')
+	expect(await window.locator('.vgrid-row').count()).toBeLessThan(200)
+	await window.getByRole('button', { name: 'Sort by n' }).click()
+	await window.getByRole('button', { name: 'Sort by n' }).click()
+	await expect(window.locator('.vgrid-row').first().locator('.vgrid-cell')).toHaveText('50000')
+})
+
+serverTest('closing a window with an open transaction asks first', async ({ page, tree }) => {
+	const window = await newQuery(page, tree)
+	await write(page, window, 'BEGIN TRAN;')
+	await window.getByRole('button', { name: /Execute/ }).click()
+	await expect(window.getByRole('status')).toContainText('1 open transaction')
+	const closeTab = page.locator('.tab.is-active .tab-close')
+	// The question is part of the page: the safe button has focus, Escape cancels and gives focus back.
+	const ask = page.getByRole('alertdialog')
+	await closeTab.click()
+	await expect(ask).toContainText('1 open transaction')
+	await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused()
+	await page.keyboard.press('Tab')
+	await expect(ask.getByRole('button', { name: 'Close window' })).toBeFocused()
+	await page.keyboard.press('Tab')
+	await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused()
+	await page.keyboard.press('Escape')
+	await expect(ask).toBeHidden()
+	await expect(closeTab).toBeFocused()
+	await expect(window).toBeVisible()
+	await closeTab.click()
+	await ask.getByRole('button', { name: 'Close window' }).click()
+	await expect(page.locator('.query-window')).toHaveCount(1)
+})
+
+serverTest('the history keeps what ran, and Scripts keep what is saved', async ({ page, name, tree }) => {
+	const window = await newQuery(page, tree)
+	await write(page, window, 'SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n;')
+	await window.getByRole('button', { name: /Execute/ }).click()
+	await expect(window.getByRole('status')).toContainText('Query executed successfully')
+	// Every run lands in the query history and can be reopened.
+	await page.getByRole('button', { name: 'History', exact: true }).click()
+	const history = page.getByRole('region', { name: 'Query History' })
+	await history.getByLabel('Search query history').fill('ROW_NUMBER')
+	await expect(history.locator('.history-entry').first()).toContainText('ROW_NUMBER')
+	await expect(history.locator('.history-entry').first()).not.toContainText('||')
+	await history.getByRole('button', { name: 'Open in New Query' }).first().click()
+	const reopened = queryWindow(page).locator('.cm-content')
+	await expect(reopened).toContainText('ROW_NUMBER')
+
+	// Save to Scripts keeps the script on SSMW; Scripts lists it, moves it into a folder, opens and deletes it.
+	const scriptName = `e2e-${Date.now()}`
+	await menu(page, 'File', 'Save to Scripts…')
+	const saveDialog = page.getByRole('dialog', { name: 'Save to Scripts' })
+	await saveDialog.getByLabel('Folder / name').fill(scriptName)
+	await saveDialog.getByRole('button', { name: 'Save' }).click()
+	await expect(saveDialog).toHaveCount(0)
+	await expect(page.getByRole('tab', { name: new RegExp(`^${scriptName}\\.sql`), selected: true })).toBeVisible()
+	await page.getByRole('button', { name: 'Scripts', exact: true }).click()
+	const scriptsPage = page.getByRole('region', { name: 'Scripts' })
+	const scriptRow = scriptsPage.getByRole('row', { name: new RegExp(scriptName) })
+	await scriptRow.getByRole('button', { name: 'Rename…' }).click()
+	const renameDialog = page.getByRole('dialog', { name: 'Rename script' })
+	await renameDialog.getByLabel('Folder / name').fill(`E2E/${scriptName}`)
+	await renameDialog.getByRole('button', { name: 'Rename' }).click()
+	await expect(scriptsPage.getByRole('row', { name: new RegExp(`^E2E ${scriptName}`) })).toBeVisible()
+	await scriptRow.getByRole('button', { name: 'Open' }).click()
+	await expect(page.getByRole('tab', { name: new RegExp(`^${scriptName}\\.sql`), selected: true })).toBeVisible()
+	await expect(reopened).toContainText('ROW_NUMBER')
+	await closeTab(page)
+	await page.getByRole('button', { name: 'Scripts', exact: true }).click()
+	await scriptRow.getByRole('button', { name: 'Delete' }).click()
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete script' }).click()
+	await expect(scriptRow).toHaveCount(0)
+	await closeTab(page)
+	await expect(reopened).toContainText('ROW_NUMBER')
+})
+
+serverTest('scripts that were not saved are offered after a reload', async ({ page, tree }) => {
+	test.skip(inApp, 'loads the page again, or changes what a browser does')
+	const window = await newQuery(page, tree)
+	await write(page, window, "SELECT 'keep me';")
+	await page.waitForTimeout(1500)
+	// Leaving with a server open asks first (it would drop the connections).
+	page.once('dialog', d => d.accept())
+	await page.reload()
+	const recover = page.getByRole('region', { name: 'Unsaved scripts' })
+	await expect(recover).toContainText('SQLQuery', { timeout: 15_000 })
+	// Newest first: the script typed last.
+	await expect(recover.getByRole('button', { name: /^SQLQuery/ }).first()).toBeDisabled()
+	const recovered = page.waitForEvent('download')
+	await recover
+		.getByRole('button', { name: /^Save .* as a file$/ })
+		.first()
+		.click()
+	expect(readFileSync(await (await recovered).path(), 'utf8')).toBe("SELECT 'keep me';")
+	const discard = recover.getByRole('button', { name: /^Discard / })
+	while ((await discard.count()) > 0) await discard.first().click()
+	await expect(recover).toBeHidden()
+})

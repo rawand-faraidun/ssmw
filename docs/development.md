@@ -71,6 +71,7 @@ Xcode's command line tools, Windows the Visual Studio build tools.
 | `cargo xtask desktop dev` | Starts the app from this source (`-- --data-dir <folder>`: with its own data) |
 | `cargo xtask desktop check` | Clippy and its tests; `cargo xtask check` runs it where the libraries are |
 | `cargo xtask desktop smoke` | Starts the real app three times on an empty data folder and lets `apps/desktop/tests/*.js` drive it from inside the page: keys, files, a server, closing. With `SSMW_TEST_SQL_SERVER` and `MSSQL_SA_PASSWORD` also on that server |
+| `cargo xtask desktop e2e` | Runs the browser tests (`tests/e2e/specs`) inside the real app: `apps/desktop/tests/e2e/playwright.js` stands in for Playwright there. `cargo xtask desktop e2e query -g history` runs one file, or titles that match. It needs the SQL Server of `smoke`; `SSMW_TEST_SHARE=/var/opt/mssql/backup=<the same folder here>` also moves backup files |
 | `cargo xtask desktop build` | The app and its installers in `target/release/bundle`: `.dmg`, Windows installer, `.deb` and AppImage |
 
 The screens are built first when their source changed; that needs trunk and wasm-opt (`cargo xtask doctor`). Without them

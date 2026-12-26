@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 
 // Environment: an SSMW started with SSMW_ADMIN_USER/SSMW_ADMIN_PASSWORD and a reachable SQL Server with the
 // fixtures from tests/fixtures/sql.
@@ -12,8 +12,17 @@ const admin = {
 	password: process.env.SSMW_E2E_PASSWORD ?? 'ssmw-dev-password'
 }
 
+/** The desktop app runs these tests too (`cargo xtask desktop e2e`): there, nobody signs in. */
+export const inApp = process.env.SSMW_E2E_APP === '1'
+/** SSMW reaches the SQL Server's backup folder. The browser tests' SSMW always does (compose, `e2e.yml`). */
+export const withShare = !inApp || process.env.SSMW_E2E_SHARE === '1'
+
 export async function signIn(page: Page) {
 	await page.goto('/')
+	if (inApp) {
+		await expect(page.locator('.statusbar')).toContainText('Ready', { timeout: 15_000 })
+		return
+	}
 	await page.getByLabel('User name').fill(admin.user)
 	await page.getByLabel('Password').fill(admin.password)
 	await page.getByRole('button', { name: 'Sign in' }).click()
@@ -56,8 +65,83 @@ export async function connectServer(page: Page, name: string) {
 	await expectServer(page, name)
 }
 
+/** A test with a server of its own open. At its end nothing may have gone wrong in the page. */
+export function serverTest(
+	title: string,
+	body: (on: { page: Page; name: string; tree: Locator }) => Promise<void>,
+	timeout = 120_000
+) {
+	test(title, async ({ page, browserName }) => {
+		test.setTimeout(timeout)
+		const errors: string[] = []
+		page.on('pageerror', e => errors.push(e.message))
+		page.on('console', m => {
+			// Playwright adds a style element of its own for every WebKit screenshot, and the CSP refuses it.
+			if (browserName === 'webkit' && m.text().startsWith('Refused to apply a stylesheet')) return
+			// Browsers warn that COOP is ignored on plain-HTTP origins; it applies once served over HTTPS.
+			if (m.text().includes('Cross-Origin-Opener-Policy')) return
+			// Tests cut connections on purpose.
+			if (m.text().includes('ERR_CONNECTION_RESET')) return
+			if (m.type() === 'error') errors.push(m.text())
+		})
+		const name = `E2E ${Date.now()}`
+		await signIn(page)
+		await connectServer(page, name)
+		await body({ page, name, tree: page.getByRole('tree', { name: 'Object Explorer' }) })
+		expect(errors).toEqual([])
+	})
+}
+
+/** Opens `Databases` and the fixtures' database below it. */
+export async function openDatabase(tree: Locator) {
+	await tree
+		.getByRole('button', { name: /^Databases$/ })
+		.first()
+		.click()
+	await tree.getByRole('button', { name: /SsmwFixtures/ }).click()
+	await expect(tree.getByRole('button', { name: /Programmability$/ }).first()).toBeVisible({ timeout: 20_000 })
+}
+
+export async function openTables(tree: Locator) {
+	await openDatabase(tree)
+	await tree
+		.getByRole('button', { name: /Tables$/ })
+		.first()
+		.click()
+}
+
+/** The query window in front. */
+export function queryWindow(page: Page): Locator {
+	return page.locator('.tab-panel:not([hidden]) .query-window')
+}
+
+/** A new query window in the fixtures' database. */
+export async function newQuery(page: Page, tree: Locator): Promise<Locator> {
+	await openDatabase(tree)
+	await page.getByRole('button', { name: 'New Query' }).click()
+	const window = queryWindow(page)
+	await expect(window.getByRole('status')).toContainText('Ready', { timeout: 20_000 })
+	await expect(window.getByLabel('Database')).toHaveValue('SsmwFixtures')
+	return window
+}
+
+/** Replaces what the editor holds. Deletes first: typing over a selection makes Chrome try an inline-styled span. */
+export async function write(page: Page, window: Locator, script: string) {
+	await window.locator('.cm-content').first().click()
+	await page.keyboard.press('ControlOrMeta+a')
+	await page.keyboard.press('Backspace')
+	await page.keyboard.type(script)
+}
+
+/** Closes the tab in front. */
+export async function closeTab(page: Page) {
+	await page.locator('.tab.is-active .tab-close').click()
+}
+
 /** Picks an item of a menu in the menu bar; `path` leads through submenus. */
 export async function menu(page: Page, top: string, ...path: string[]) {
+	const app = page as unknown as { menu?: (top: string, path: string[]) => Promise<boolean> }
+	if (await app.menu?.(top, path)) return
 	await page.locator('.menubar').getByRole('menuitem', { name: top, exact: true }).click()
 	const lists = page.getByRole('menu')
 	for (const name of path)

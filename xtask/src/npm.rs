@@ -101,6 +101,26 @@ pub(crate) fn editor(root: &Path) -> Result<()> {
 		.run()
 }
 
+/// Puts one file of browser tests and everything it imports into one script for the desktop app's page
+/// (`apps/desktop/tests/e2e/playwright.js` stands in for Playwright there).
+pub(crate) fn tests_for_app(root: &Path, spec: &Path, script: &Path) -> Result<()> {
+	const START: &str = "addEventListener('load',async()=>{const get=name=>window.__TAURI_INTERNALS__.invoke('smoke',{ask:{do:'setting',name}});\
+		globalThis.process={env:{SSMW_E2E_APP:'1',SSMW_E2E_SQL_SERVER:await get('SERVER'),\
+		MSSQL_SA_PASSWORD:await get('PASSWORD'),SSMW_E2E_SHARE:await get('SHARE')}};";
+	let esbuild = format!("@esbuild/{}-{}", os(), cpu());
+	let modules = install(root, |name, package| !package.dev || name == esbuild)?;
+	let driver = root.join("apps/desktop/tests/e2e/playwright.js");
+	Cmd::new(&program(&modules, &format!("{esbuild}/bin/esbuild"))?)
+		.arg(spec)
+		.args(["--bundle", "--format=iife", "--target=es2022", "--footer:js=})"])
+		.arg(format!("--banner:js={START}"))
+		.arg(format!("--alias:@playwright/test={}", driver.display()))
+		.arg(format!("--alias:node:fs={}", driver.display()))
+		.arg(format!("--outfile={}", script.display()))
+		.quiet()
+		.run()
+}
+
 /// Checks the island's types.
 pub(crate) fn typecheck(root: &Path) -> Result<()> {
 	let typescript = format!("@typescript/typescript-{}-{}", os(), cpu());

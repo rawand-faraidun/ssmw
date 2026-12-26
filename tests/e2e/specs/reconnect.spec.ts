@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
-import { connectServer, deleteServer, disconnect, expectServer, signIn } from './helpers'
+import { connectServer, deleteServer, disconnect, expectServer, inApp, signIn } from './helpers'
 
 test('a lost connection to SSMW keeps the server tab, its window and the open transaction', async ({ page }) => {
+	test.skip(inApp, 'loads the page again, or changes what a browser does')
 	const errors: string[] = []
 	page.on('pageerror', e => errors.push(e.message))
 	// The page's socket goes through the test, which can cut it the way a network does: no goodbye, both ends just

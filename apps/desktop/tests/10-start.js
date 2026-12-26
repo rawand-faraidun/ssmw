@@ -1,6 +1,7 @@
 // The page itself, and what it leaves for the next start.
 ;(() => {
-	const { all, ask, click, equal, field, fill, gone, look, mac, menu, press, see, sleep, step, text, until } = window.ssmwSmoke
+	const { all, ask, click, equal, field, fill, gone, look, mac, menu, press, see, sleep, step, text, until } =
+		window.ssmwSmoke
 
 	step('FIRST', 'the page is ready and nothing went wrong on the way', async () => {
 		await until('the status bar', () => document.querySelector('.statusbar')?.innerText.includes('Ready'))

@@ -10,6 +10,8 @@ export default defineConfig({
 	reporter: [['list'], ['html', { open: 'never' }]],
 	use: {
 		baseURL: process.env.BASE_URL ?? 'http://localhost:8080',
+		// A thing that isn't there fails the test soon, and says which.
+		actionTimeout: 20_000,
 		trace: 'retain-on-failure',
 		screenshot: 'only-on-failure'
 	},
