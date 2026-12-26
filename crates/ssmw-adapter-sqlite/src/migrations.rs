@@ -149,6 +149,8 @@ const MIGRATIONS: &[&str] = &[
 	) STRICT;
 	CREATE INDEX ix_audit_log_at ON audit_log (at);
 	",
+	// 9: saved servers in an order chosen by hand; NULL: by last use
+	"ALTER TABLE server_registrations ADD COLUMN place INTEGER;",
 ];
 
 pub(crate) fn apply(conn: &mut Connection) -> Result<()> {

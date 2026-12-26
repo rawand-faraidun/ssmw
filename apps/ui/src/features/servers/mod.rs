@@ -6,6 +6,7 @@ pub(crate) mod add_login;
 mod card;
 mod drafts;
 mod editor;
+mod folder;
 mod panel;
 mod prompt;
 pub(crate) mod summary;
@@ -35,6 +36,8 @@ use crate::workspace::{OpenServer, environment_class, use_open_servers};
 pub(crate) enum HomeDialog {
 	/// Export or import, and what to tell when it is done.
 	Transfer(TransferMode, Callback<Option<String>>),
+	/// A folder to make or change, all of them, and whether something was saved.
+	Folder(ServerGroup, Vec<ServerGroup>, Callback<bool>),
 	/// A password that isn't saved: submit, cancel.
 	Password(Box<ConnectRequest>, Callback<ConnectRequest>, Callback<()>),
 }
@@ -42,6 +45,9 @@ pub(crate) enum HomeDialog {
 pub(crate) fn dialog(ask: HomeDialog) -> AnyView {
 	match ask {
 		HomeDialog::Transfer(mode, done) => view! { <TransferDialog mode=mode on_done=done /> }.into_any(),
+		HomeDialog::Folder(folder, all, done) => {
+			view! { <folder::FolderDialog folder=folder all=all on_done=done /> }.into_any()
+		}
 		HomeDialog::Password(request, submit, cancel) => {
 			view! { <PasswordPrompt request=*request on_submit=submit on_cancel=cancel /> }.into_any()
 		}
@@ -88,6 +94,10 @@ struct CardActions {
 	/// The database the panel opens (a click on one in a card chooses it).
 	database: RwSignal<Option<String>>,
 	dragging: RwSignal<Option<RegistrationId>>,
+	/// The card a dragged one is over, and whether it would go after it.
+	over: RwSignal<Option<(RegistrationId, bool)>>,
+	/// Puts a server beside another: which, beside which, after it.
+	place: Callback<(RegistrationId, RegistrationId, bool)>,
 	/// The open context menu: the server and where.
 	menu: RwSignal<Option<(ServerRegistration, (f64, f64))>>,
 	/// A login the panel just added: chosen when the panel is drawn again with it.
@@ -99,6 +109,7 @@ struct CardActions {
 enum Modal {
 	None,
 	Transfer(TransferMode),
+	Folder(ServerGroup),
 	Password(Box<ConnectRequest>),
 }
 
@@ -117,6 +128,7 @@ pub(crate) fn Home() -> impl IntoView {
 	let servers = RwSignal::new(Vec::<ServerRegistration>::new());
 	let loaded = RwSignal::new(false);
 	let groups = RwSignal::new(Vec::<ServerGroup>::new());
+	let by_hand = RwSignal::new(false);
 	let search = RwSignal::new(String::new());
 	let only = RwSignal::new(None::<EnvironmentKind>);
 	let notice = RwSignal::new(None::<String>);
@@ -152,7 +164,12 @@ pub(crate) fn Home() -> impl IntoView {
 	let reload = move || {
 		spawn_local(async move {
 			match link.call(CatalogCall::Home).await {
-				Ok(Reply::Home { servers: s, groups: g }) => {
+				Ok(Reply::Home {
+					servers: s,
+					groups: g,
+					by_hand: chosen,
+				}) => {
+					by_hand.set(chosen);
 					for server in &s {
 						recall(server.id);
 					}
@@ -342,6 +359,38 @@ pub(crate) fn Home() -> impl IntoView {
 			move_server(server, group);
 		}
 	};
+	// One call after another, then what the server has.
+	let send = move |calls: Vec<CatalogCall>| {
+		spawn_local(async move {
+			for call in calls {
+				if let Err(e) = link.call(call).await {
+					notice.set(Some(e.message));
+					break;
+				}
+			}
+			reload();
+		});
+	};
+	// A card dropped on another goes beside it, into its folder too. Favorites have their own place.
+	let place = Callback::new(move |(moved, beside, after): (RegistrationId, RegistrationId, bool)| {
+		dragging.set(None);
+		let mut all = servers.get_untracked();
+		let Some((order, group)) = placed(&all, moved, beside, after) else {
+			return;
+		};
+		let mut calls = Vec::new();
+		if let Some(server) = all.iter_mut().find(|s| s.id == moved && s.group != group) {
+			server.group = group;
+			calls.push(CatalogCall::SaveServer {
+				server: server.clone(),
+				secrets: Vec::new(),
+			});
+		}
+		all.sort_by_key(|s| order.iter().position(|id| *id == s.id));
+		servers.set(all);
+		calls.push(CatalogCall::OrderServers { servers: order });
+		send(calls);
+	});
 	let actions = CardActions {
 		connect,
 		edit,
@@ -351,27 +400,60 @@ pub(crate) fn Home() -> impl IntoView {
 		selected,
 		database,
 		dragging,
+		over: RwSignal::new(None),
+		place,
 		menu: RwSignal::new(None),
 		added_login: RwSignal::new(None),
 	};
 
-	let new_folder = move |_| {
-		let Ok(Some(text)) = window().prompt_with_message(t!("Folder name")) else {
-			return;
-		};
-		let Ok(name) = Name::new(&text) else { return };
-		let group = ServerGroup {
-			id: GroupId(Id::from_u128(0)),
-			name,
-			parent: None,
-			sort_order: 0,
-		};
-		spawn_local(async move {
-			if let Err(e) = link.call(CatalogCall::SaveGroup { group }).await {
-				notice.set(Some(e.message));
-			}
-			reload();
+	// The open menu of a folder, and where.
+	let folder_menu = RwSignal::new(None::<(ServerGroup, (f64, f64))>);
+	let folder_items = move |folder: &ServerGroup| {
+		let it = folder.clone();
+		let id = folder.id;
+		// The folders beside it, in their order.
+		let beside: Vec<GroupId> = groups.with_untracked(|all| {
+			let near = |id: GroupId| all.iter().any(|g| g.id == id && g.parent == folder.parent);
+			folder_paths(all)
+				.into_iter()
+				.map(|(id, _)| id)
+				.filter(|id| near(*id))
+				.collect()
 		});
+		let at = beside.iter().position(|g| *g == id).unwrap_or_default();
+		let step = move |to: Option<usize>| {
+			let mut order = beside.clone();
+			if let Some(to) = to.filter(|to| *to < order.len()) {
+				order.swap(at, to);
+				send(vec![CatalogCall::OrderGroups { groups: order }]);
+			}
+		};
+		let (up, down) = (step.clone(), step);
+		let last = groups.with_untracked(|all| all.iter().filter(|g| g.parent == folder.parent).count()) <= at + 1;
+		let edited = it.clone();
+		vec![
+			MenuItem::new("pencil", t!("Edit…"), move || {
+				modal.set(Modal::Folder(edited.clone()));
+			}),
+			MenuItem::new("folder-plus", t!("New folder inside…"), move || {
+				modal.set(Modal::Folder(new_folder(Some(id))));
+			}),
+			MenuItem::Rule,
+			MenuItem::new("arrow-up", t!("Move up"), move || up(at.checked_sub(1))).enabled(at > 0),
+			MenuItem::new("arrow-down", t!("Move down"), move || down(Some(at + 1))).enabled(!last),
+			MenuItem::Rule,
+			MenuItem::new("trash-2", t!("Delete…"), move || {
+				let question = t!(
+					"Delete the folder “{0}”? What is in it stays and moves one level up.",
+					0 = it.name
+				);
+				confirm.ask(
+					ssmw_ui_kit::Question::new(&question, t!("Delete folder")).danger(),
+					move || send(vec![CatalogCall::DeleteGroup { id }]),
+				);
+			})
+			.danger(),
+		]
 	};
 
 	let sections = move || {
@@ -470,6 +552,29 @@ pub(crate) fn Home() -> impl IntoView {
 						>
 							{icon(if section.group.is_some() { "folder" } else if droppable { "server" } else { "star" })}
 							<span class="grow">{section.title}</span>
+							{section
+								.group
+								.map(|id| {
+									let open_menu = move |at: (f64, f64)| {
+										folder_menu
+											.set(groups.with_untracked(|all| all.iter().find(|g| g.id == id).cloned()).map(|g| (g, at)));
+									};
+									view! {
+										<button
+											class="ghost icon-only"
+											aria-haspopup="menu"
+											title=t!("Actions on this folder")
+											aria-label=t!("Actions on this folder")
+											on:click=move |ev| {
+												let el: web_sys::HtmlElement = event_target(&ev);
+												let at = el.get_bounding_client_rect();
+												open_menu((at.left(), at.bottom()));
+											}
+										>
+											{icon("chevron-down")}
+										</button>
+									}
+								})}
 							{(section.group.is_some() && count > 1)
 								.then(|| {
 									view! {
@@ -524,6 +629,15 @@ pub(crate) fn Home() -> impl IntoView {
 			});
 			crate::lazy::home_dialog(HomeDialog::Transfer(mode, done)).into_any()
 		}
+		Modal::Folder(folder) => {
+			let done = Callback::new(move |saved: bool| {
+				modal.set(Modal::None);
+				if saved {
+					reload();
+				}
+			});
+			crate::lazy::home_dialog(HomeDialog::Folder(folder, groups.get_untracked(), done)).into_any()
+		}
 		Modal::Password(request) => {
 			let submit = Callback::new(move |request: ConnectRequest| {
 				modal.set(Modal::None);
@@ -557,7 +671,7 @@ pub(crate) fn Home() -> impl IntoView {
 			<section class="home-main" aria-label=t!("Servers") node_ref=main>
 				<header class="home-bar">
 					<h1>{t!("Connect to Server")}</h1>
-					<button class="flat" on:click=new_folder>
+					<button class="flat" on:click=move |_| modal.set(Modal::Folder(new_folder(None)))>
 						{icon("folder-plus")}
 						{t!("New folder")}
 					</button>
@@ -673,7 +787,17 @@ pub(crate) fn Home() -> impl IntoView {
 				.menu
 				.get()
 				.map(|(server, at)| {
-					let items = card_menu(&server, actions, &groups.get_untracked(), move_server);
+					let neighbours = servers.with_untracked(|all| neighbours(all, &server));
+					let order = by_hand.get_untracked();
+					let forget = move || send(
+						vec![
+							CatalogCall::OrderServers {
+								servers: Vec::new(),
+							},
+						],
+					);
+					let mut items = card_menu(&server, actions, &groups.get_untracked(), move_server);
+					items.insert(items.len() - 2, order_menu(&server, actions, neighbours, order, forget));
 					view! {
 						<Menu
 							items=items
@@ -684,8 +808,93 @@ pub(crate) fn Home() -> impl IntoView {
 					}
 				})
 		}}
+		{move || {
+			folder_menu
+				.get()
+				.map(|(folder, at)| {
+					view! {
+						<Menu
+							items=folder_items(&folder)
+							at=at
+							label=t!("Actions on {0}", 0 = folder.name)
+							on_close=Callback::new(move |()| folder_menu.set(None))
+						/>
+					}
+				})
+		}}
 		{modal_view}
 	}
+}
+
+/// A folder that isn't there yet.
+fn new_folder(parent: Option<GroupId>) -> ServerGroup {
+	ServerGroup {
+		id: GroupId(Id::from_u128(0)),
+		name: Name::new("-").expect("a name"),
+		parent,
+		sort_order: i32::MAX,
+	}
+}
+
+/// Whether two cards are drawn under one heading: favorites, a folder, or neither.
+fn together(a: &ServerRegistration, b: &ServerRegistration) -> bool {
+	a.favorite == b.favorite && (a.favorite || a.group == b.group)
+}
+
+/// The order after `moved` went beside another, and the folder it is in then. `None`: it can't go there.
+fn placed(
+	all: &[ServerRegistration],
+	moved: RegistrationId,
+	beside: RegistrationId,
+	after: bool,
+) -> Option<(Vec<RegistrationId>, Option<GroupId>)> {
+	let find = |id: RegistrationId| all.iter().find(|s| s.id == id);
+	let (server, other) = (find(moved)?, find(beside)?);
+	if moved == beside || server.favorite != other.favorite {
+		return None;
+	}
+	let mut order: Vec<RegistrationId> = all.iter().map(|s| s.id).filter(|id| *id != moved).collect();
+	let at = order.iter().position(|id| *id == beside)? + usize::from(after);
+	order.insert(at, moved);
+	Some((order, if server.favorite { server.group } else { other.group }))
+}
+
+/// The cards before and after one, under the same heading.
+fn neighbours(
+	all: &[ServerRegistration],
+	server: &ServerRegistration,
+) -> (Option<RegistrationId>, Option<RegistrationId>) {
+	let near: Vec<RegistrationId> = all.iter().filter(|s| together(s, server)).map(|s| s.id).collect();
+	let Some(at) = near.iter().position(|id| *id == server.id) else {
+		return (None, None);
+	};
+	(at.checked_sub(1).map(|i| near[i]), near.get(at + 1).copied())
+}
+
+/// Moving a card without a mouse, and going back to the order of last use.
+fn order_menu(
+	server: &ServerRegistration,
+	actions: CardActions,
+	(before, after): (Option<RegistrationId>, Option<RegistrationId>),
+	by_hand: bool,
+	forget: impl Fn() + Send + Sync + 'static,
+) -> MenuItem {
+	let id = server.id;
+	let go = move |beside: Option<RegistrationId>, after: bool| {
+		if let Some(beside) = beside {
+			actions.place.run((id, beside, after));
+		}
+	};
+	MenuItem::sub(
+		"list-ordered",
+		t!("Order"),
+		vec![
+			MenuItem::new("arrow-up", t!("Move up"), move || go(before, false)).enabled(before.is_some()),
+			MenuItem::new("arrow-down", t!("Move down"), move || go(after, true)).enabled(after.is_some()),
+			MenuItem::Rule,
+			MenuItem::new("", t!("By last use"), forget).checked(!by_hand),
+		],
+	)
 }
 
 /// A card's context menu.
@@ -849,6 +1058,43 @@ mod tests {
 		assert_eq!(paths, ["Dev", "Prod", "Prod › EU", "Prod › EU › Paris"]);
 	}
 
+	fn saved(n: u128) -> ServerRegistration {
+		ServerRegistration {
+			id: RegistrationId(Id::from_u128(n)),
+			name: Name::new("Shop").expect("name"),
+			address: ssmw_domain::ServerAddress::parse("db,1433").expect("address"),
+			group: None,
+			environment: ssmw_domain::connection::EnvironmentTag::default(),
+			favorite: false,
+			options: ssmw_domain::connection::ConnectionOptions::default(),
+			logins: Vec::new(),
+			default_login: None,
+			notes: String::new(),
+		}
+	}
+
+	#[test]
+	fn a_card_goes_beside_another_and_into_its_folder() {
+		let server = |n: u128, favorite: bool, group: Option<u128>| ServerRegistration {
+			favorite,
+			group: group.map(|g| GroupId(Id::from_u128(g))),
+			..saved(n)
+		};
+		let id = |n: u128| RegistrationId(Id::from_u128(n));
+		let all = [
+			server(1, false, None),
+			server(2, true, None),
+			server(3, false, Some(7)),
+			server(4, false, Some(7)),
+		];
+		let (order, group) = placed(&all, id(1), id(3), true).expect("placed");
+		assert_eq!(order, [id(2), id(3), id(1), id(4)]);
+		assert_eq!(group, Some(GroupId(Id::from_u128(7))));
+		assert_eq!(placed(&all, id(1), id(2), false), None, "favorites are apart");
+		assert_eq!(neighbours(&all, &all[2]), (None, Some(id(4))));
+		assert_eq!(neighbours(&all, &all[0]), (None, None));
+	}
+
 	#[test]
 	fn a_duplicate_is_new_with_its_default_login_first() {
 		let login = |n: u128, label: &str| LoginProfile {
@@ -860,16 +1106,10 @@ mod tests {
 			default_database: None,
 		};
 		let server = ServerRegistration {
-			id: RegistrationId(Id::from_u128(9)),
-			name: Name::new("Shop").expect("name"),
-			address: ssmw_domain::ServerAddress::parse("db,1433").expect("address"),
-			group: None,
-			environment: ssmw_domain::connection::EnvironmentTag::default(),
 			favorite: true,
-			options: ssmw_domain::connection::ConnectionOptions::default(),
 			logins: vec![login(1, "sa"), login(2, "reader")],
 			default_login: Some(LoginProfileId(Id::from_u128(2))),
-			notes: String::new(),
+			..saved(9)
 		};
 		let copy = duplicate_of(&server);
 		assert_eq!(copy.name.as_str(), "Shop (copy)");

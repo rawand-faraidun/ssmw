@@ -5223,6 +5223,31 @@
 		outline-offset: 0.04rem;
 	}
 
+	/* Where a dragged card would go. */
+	.server-card.drop-before,
+	.server-card.drop-after {
+		position: relative;
+		overflow: visible;
+	}
+
+	.server-card.drop-before::before,
+	.server-card.drop-after::after {
+		position: absolute;
+		inset-block: 0;
+		inline-size: 3px;
+		border-radius: 2px;
+		background: var(--focus);
+		content: "";
+	}
+
+	.server-card.drop-before::before {
+		inset-inline-start: -0.08rem;
+	}
+
+	.server-card.drop-after::after {
+		inset-inline-end: -0.08rem;
+	}
+
 	/* Servers as cards, as many in a row as fit. */
 	.server-grid {
 		display: grid;

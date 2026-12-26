@@ -17,6 +17,8 @@ pub const NEW: Id = Id::from_u128(0);
 pub struct Home {
 	pub servers: Vec<ServerRegistration>,
 	pub groups: Vec<ServerGroup>,
+	/// The servers are in an order chosen by hand, not by last use.
+	pub by_hand: bool,
 }
 
 pub struct Catalog {
@@ -60,6 +62,7 @@ impl Catalog {
 		Ok(Home {
 			servers: self.store.list_registrations(user.id).await?,
 			groups: self.store.list_groups(user.id).await?,
+			by_hand: self.store.ordered_by_hand(user.id).await?,
 		})
 	}
 
@@ -114,6 +117,15 @@ impl Catalog {
 		} else {
 			Err(Error::NotFound)
 		}
+	}
+
+	/// Keeps an order chosen by hand; an empty one goes back to the last use.
+	pub async fn order_servers(&self, user: &User, ids: &[RegistrationId]) -> Result<()> {
+		self.store.order_registrations(user.id, ids).await
+	}
+
+	pub async fn order_groups(&self, user: &User, ids: &[GroupId]) -> Result<()> {
+		self.store.order_groups(user.id, ids).await
 	}
 
 	pub async fn save_group(&self, user: &User, mut group: ServerGroup) -> Result<ServerGroup> {

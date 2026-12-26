@@ -152,6 +152,7 @@ async fn catalog_call(state: &AppState, scope: &CallScope<'_>, call: CatalogCall
 			Reply::Home {
 				servers: home.servers,
 				groups: home.groups,
+				by_hand: home.by_hand,
 			}
 		}
 		CatalogCall::SaveServer { server, secrets } => {
@@ -160,6 +161,14 @@ async fn catalog_call(state: &AppState, scope: &CallScope<'_>, call: CatalogCall
 		}
 		CatalogCall::DeleteServer { id } => {
 			state.catalog.delete_server(user, id).await?;
+			Reply::Done
+		}
+		CatalogCall::OrderServers { servers } => {
+			state.catalog.order_servers(user, &servers).await?;
+			Reply::Done
+		}
+		CatalogCall::OrderGroups { groups } => {
+			state.catalog.order_groups(user, &groups).await?;
 			Reply::Done
 		}
 		CatalogCall::SaveGroup { group } => Reply::GroupSaved(state.catalog.save_group(user, group).await?),

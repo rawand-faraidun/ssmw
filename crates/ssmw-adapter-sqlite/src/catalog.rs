@@ -124,7 +124,7 @@ impl ConnectionCatalog for SqliteStore {
 				let mut stmt = c
 					.prepare(&format!(
 						"SELECT {REGISTRATION_COLUMNS} FROM server_registrations WHERE owner_id = ?1
-					 ORDER BY last_used_at IS NULL, last_used_at DESC, name COLLATE NOCASE"
+					 ORDER BY place IS NULL, place, last_used_at IS NULL, last_used_at DESC, name COLLATE NOCASE"
 					))
 					.map_err(storage)?;
 				let rows = stmt
@@ -277,6 +277,42 @@ impl ConnectionCatalog for SqliteStore {
 			.await
 	}
 
+	async fn ordered_by_hand(&self, owner: UserId) -> Result<bool> {
+		self
+			.run(move |c| {
+				c.query_row(
+					"SELECT EXISTS (SELECT 1 FROM server_registrations WHERE owner_id = ?1 AND place IS NOT NULL)",
+					[owner.to_string()],
+					|r| r.get(0),
+				)
+				.map_err(storage)
+			})
+			.await
+	}
+
+	async fn order_registrations(&self, owner: UserId, ids: &[RegistrationId]) -> Result<()> {
+		let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+		self
+			.run(move |c| {
+				let tx = c.transaction().map_err(storage)?;
+				let owner = owner.to_string();
+				tx.execute(
+					"UPDATE server_registrations SET place = NULL WHERE owner_id = ?1",
+					[&owner],
+				)
+				.map_err(storage)?;
+				for (place, id) in (0_i64..).zip(&ids) {
+					tx.execute(
+						"UPDATE server_registrations SET place = ?3 WHERE id = ?1 AND owner_id = ?2",
+						params![id, owner, place],
+					)
+					.map_err(storage)?;
+				}
+				tx.commit().map_err(storage)
+			})
+			.await
+	}
+
 	async fn list_groups(&self, owner: UserId) -> Result<Vec<ServerGroup>> {
 		let rows = self
 			.run(move |c| {
@@ -339,6 +375,23 @@ impl ConnectionCatalog for SqliteStore {
 				)
 				.map_err(storage)?;
 				Ok(())
+			})
+			.await
+	}
+
+	async fn order_groups(&self, owner: UserId, ids: &[GroupId]) -> Result<()> {
+		let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+		self
+			.run(move |c| {
+				let tx = c.transaction().map_err(storage)?;
+				for (place, id) in (0_i64..).zip(&ids) {
+					tx.execute(
+						"UPDATE server_groups SET sort_order = ?3 WHERE id = ?1 AND owner_id = ?2",
+						params![id, owner.to_string(), place],
+					)
+					.map_err(storage)?;
+				}
+				tx.commit().map_err(storage)
 			})
 			.await
 	}
@@ -575,6 +628,43 @@ mod tests {
 			.map(|r| r.name.to_string())
 			.collect();
 		assert_eq!(names, ["Bravo", "alpha", "Charlie"]);
+	}
+
+	#[tokio::test]
+	async fn an_order_by_hand_comes_first_and_can_be_dropped() {
+		let (store, alice, bob) = store_with_users().await;
+		let id = |n: u128| RegistrationId(Id::from_u128(n));
+		for n in 1..=3 {
+			let server = registration(n, &format!("Server {n}"), vec![]);
+			store
+				.save_registration(alice, &server, Timestamp(0))
+				.await
+				.expect("save");
+		}
+		let order = async || -> Vec<RegistrationId> {
+			let all = store.list_registrations(alice).await.expect("list");
+			all.into_iter().map(|r| r.id).collect()
+		};
+		assert!(!store.ordered_by_hand(alice).await.expect("order"));
+		store.order_registrations(alice, &[id(3), id(1)]).await.expect("order");
+		assert!(store.ordered_by_hand(alice).await.expect("order"));
+		assert_eq!(order().await, [id(3), id(1), id(2)], "the one not named comes last");
+		// Using or changing a server doesn't move it.
+		store
+			.touch_registration(alice, id(2), Timestamp(9))
+			.await
+			.expect("touch");
+		let changed = registration(1, "Renamed", vec![]);
+		store
+			.save_registration(alice, &changed, Timestamp(9))
+			.await
+			.expect("save");
+		assert_eq!(order().await, [id(3), id(1), id(2)]);
+		// Someone else's order touches only their own servers.
+		store.order_registrations(bob, &[id(1)]).await.expect("order");
+		assert_eq!(order().await, [id(3), id(1), id(2)]);
+		store.order_registrations(alice, &[]).await.expect("order");
+		assert_eq!(order().await, [id(2), id(1), id(3)]);
 	}
 
 	#[tokio::test]

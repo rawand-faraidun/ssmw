@@ -3,6 +3,7 @@
 use leptos::prelude::*;
 use ssmw_domain::connection::{Reachability, ServerRegistration};
 use ssmw_ui_kit::icon;
+use wasm_bindgen::JsCast as _;
 
 use super::summary::{Summary, backup_text};
 use super::{CardActions, ConnectRequest};
@@ -135,7 +136,35 @@ pub(super) fn ServerCard(
 			class:is-down=is_down
 			draggable="true"
 			on:dragstart=move |_| actions.dragging.set(Some(id))
-			on:dragend=move |_| actions.dragging.set(None)
+			on:dragend=move |_| {
+				actions.dragging.set(None);
+				actions.over.set(None);
+			}
+			class:drop-before=move || actions.over.get() == Some((id, false))
+			class:drop-after=move || actions.over.get() == Some((id, true))
+			on:dragover=move |ev| {
+				if actions.dragging.get_untracked().is_some_and(|d| d != id) {
+					ev.prevent_default();
+					let after = ev
+						.current_target()
+						.and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+						.is_some_and(|card| {
+							let at = card.get_bounding_client_rect();
+							(f64::from(ev.client_x()) > at.left() + at.width() / 2.0) != ssmw_ui_kit::rtl()
+						});
+					if actions.over.get_untracked() != Some((id, after)) {
+						actions.over.set(Some((id, after)));
+					}
+				}
+			}
+			on:drop=move |ev| {
+				ev.prevent_default();
+				let over = actions.over.get_untracked();
+				actions.over.set(None);
+				if let (Some(moved), Some((beside, after))) = (actions.dragging.get_untracked(), over) {
+					actions.place.run((moved, beside, after));
+				}
+			}
 			on:click=move |_| choose(None)
 			on:dblclick=move |_| actions.connect.run(ConnectRequest::quick(it.get_value()))
 			on:contextmenu=move |ev| {

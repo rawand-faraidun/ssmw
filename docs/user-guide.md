@@ -62,8 +62,12 @@ server's version, its largest databases by name (sizes are in the server and dat
     certificate host name, timeout, application name, read-only intent, multi-subnet failover.
   - **Test** connects once and shows the version and login.
 - A card's menu (⋯ or right-click) has **Connect as**, **Duplicate…** (passwords aren't copied), **Favorite**,
-  **Move to** a folder, and **Delete…**. You can also drag a card onto a folder's heading. **Connect all** on a
-  heading opens every server in it.
+  **Move to** a folder, **Order**, and **Delete…**. You can also drag a card onto a folder's heading. **Connect all**
+  on a heading opens every server in it.
+- The cards stand by last use until you put them in an order of your own: drag one beside another (into another folder
+  too), or **Order › Move up / Move down** in its menu. **Order › By last use** goes back.
+- **New folder** makes a folder, also inside another one. The arrow beside a folder's name has **Edit…** (its name and
+  the folder it is in), **New folder inside…**, **Move up / down** and **Delete…**; what a deleted folder held stays.
 - **Search** and the environment buttons above the cards narrow them.
 - **Export…** downloads `ssmw-connections.json` (no passwords) or, with a passphrase, an encrypted
   `ssmw-connections.ssmwbundle` that includes saved passwords — to move connections to another SSMW.

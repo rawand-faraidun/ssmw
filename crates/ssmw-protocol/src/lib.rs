@@ -161,6 +161,8 @@ pub enum Reply {
 	Home {
 		servers: Vec<ServerRegistration>,
 		groups: Vec<ServerGroup>,
+		/// The servers are in an order chosen by hand, not by last use.
+		by_hand: bool,
 	},
 	ServerSaved(ServerRegistration),
 	GroupSaved(ServerGroup),

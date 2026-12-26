@@ -22,6 +22,15 @@ pub enum CatalogCall {
 	DeleteServer {
 		id: RegistrationId,
 	},
+	/// The order of the saved servers, chosen by hand. Those not in it come after them by last use; an empty list
+	/// goes back to that for all.
+	OrderServers {
+		servers: Vec<RegistrationId>,
+	},
+	/// The order of folders beside each other.
+	OrderGroups {
+		groups: Vec<GroupId>,
+	},
 	/// Create (nil id) or update a folder.
 	SaveGroup {
 		group: ServerGroup,

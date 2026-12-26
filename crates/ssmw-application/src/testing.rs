@@ -390,6 +390,14 @@ impl ConnectionCatalog for MemCatalog {
 		Ok(())
 	}
 
+	async fn ordered_by_hand(&self, _owner: UserId) -> Result<bool> {
+		Ok(false)
+	}
+
+	async fn order_registrations(&self, _owner: UserId, _ids: &[RegistrationId]) -> Result<()> {
+		Ok(())
+	}
+
 	async fn list_groups(&self, owner: UserId) -> Result<Vec<ServerGroup>> {
 		Ok(
 			self
@@ -407,6 +415,10 @@ impl ConnectionCatalog for MemCatalog {
 		let mut v = self.groups.lock().expect("lock");
 		v.retain(|(_, g)| g.id != group.id);
 		v.push((owner, group.clone()));
+		Ok(())
+	}
+
+	async fn order_groups(&self, _owner: UserId, _ids: &[GroupId]) -> Result<()> {
 		Ok(())
 	}
 

@@ -49,6 +49,8 @@ pub(crate) fn open(app: &App, address: &str, data_dir: &Path) -> Result<(), Box<
 		.zoom_hotkeys_enabled(false)
 		// Windows: F5, Ctrl+P and the like are SSMW's.
 		.browser_accelerator_keys(false)
+		// Dragging inside the page (cards, names into the editor) is the page's own: Windows needs to be told.
+		.disable_drag_drop_handler()
 		// A page put to sleep behind other windows would lose its socket, and with it transactions that are open.
 		.background_throttling(BackgroundThrottlingPolicy::Disabled)
 		.initialization_script(script)
