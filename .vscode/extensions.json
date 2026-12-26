@@ -1,0 +1,26 @@
+{
+	"recommendations": [
+		"rust-lang.rust-analyzer",
+		"vadimcn.vscode-lldb",
+		"fill-labs.dependi",
+		"tamasfe.even-better-toml",
+		"biomejs.biome",
+		"editorconfig.editorconfig",
+		"tekumara.typos-vscode",
+		"usernamehw.errorlens",
+		"ms-vscode-remote.remote-containers",
+		"ms-azuretools.vscode-containers",
+		"github.vscode-github-actions",
+		"redhat.vscode-yaml",
+		"ms-mssql.mssql",
+		"anthropic.claude-code"
+	],
+	"unwantedRecommendations": [
+		"esbenp.prettier-vscode",
+		"dbaeumer.vscode-eslint",
+		"rust-lang.rust",
+		"serayuzgur.crates",
+		"bungcip.better-toml",
+		"bradlc.vscode-tailwindcss"
+	]
+}

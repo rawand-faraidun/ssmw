@@ -1,0 +1,44 @@
+#!/bin/sh
+# Checks what is staged, as it is staged; `cargo xtask fmt` fixes what it finds. A tool that isn't there (outside the
+# devcontainer) is named and skipped: CI runs everything. Enabled with `git config core.hooksPath .githooks` (the
+# devcontainer does it).
+status=0
+root=$(git rev-parse --show-toplevel)
+cd "$root" || exit 1
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+staged() { git diff --cached --name-only --diff-filter=ACMR -z -- "$@"; }
+any() { [ -n "$(git diff --cached --name-only --diff-filter=ACMR -- "$@")" ]; }
+failed() {
+	echo "pre-commit: $1 found something (cargo xtask fmt)" >&2
+	status=1
+}
+skipped() { echo "pre-commit: no $1 here, skipped" >&2; }
+
+# A copy of the staged files, with the tools' settings.
+git ls-files -z -- biome.json taplo.toml typos.toml rustfmt.toml .editorconfig .gitignore | git checkout-index -z --stdin --prefix="$tmp/"
+staged | git checkout-index -f -z --stdin --prefix="$tmp/"
+
+if any '*.js' '*.ts' '*.json' '*.css'; then
+	biome=$(ls "$root"/apps/ui/js/editor/node_modules/@biomejs/cli-*/biome 2>/dev/null | head -n1)
+	if [ -n "$biome" ] && "$biome" --version >/dev/null 2>&1; then
+		staged '*.js' '*.ts' '*.json' '*.css' |
+			(cd "$tmp" && xargs -0 "$biome" check --vcs-enabled=false --no-errors-on-unmatched) || failed biome
+	else skipped biome; fi
+fi
+if any '*.rs'; then
+	if command -v rustfmt >/dev/null 2>&1; then
+		# Through stdin: rustfmt would follow `mod` lines into files that aren't there.
+		staged '*.rs' | (cd "$tmp" && xargs -0 -n1 sh -c 'rustfmt --edition 2024 --check < "$0"') || failed rustfmt
+	else skipped rustfmt; fi
+fi
+if any '*.toml'; then
+	if command -v taplo >/dev/null 2>&1; then
+		staged '*.toml' | (cd "$tmp" && xargs -0 taplo fmt --check) || failed taplo
+	else skipped taplo; fi
+fi
+if command -v typos >/dev/null 2>&1; then
+	staged | (cd "$tmp" && xargs -0 typos --force-exclude) || failed typos
+else skipped typos; fi
+exit $status

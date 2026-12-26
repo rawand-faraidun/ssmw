@@ -1,0 +1,62 @@
+---
+source: crates/ssmw-scripting/src/restore.rs
+expression: script
+---
+USE [master];
+GO
+IF CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'Shop', 'Status')) = N'ONLINE'
+	ALTER DATABASE [Shop] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+BACKUP LOG [Shop]
+TO DISK = N'/b/Shop_tail.trn'
+WITH FORMAT,
+	INIT,
+	NAME = N'Shop_LogBackup (tail)',
+	NORECOVERY,
+	STATS = 5;
+GO
+IF CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'Shop', 'Status')) = N'ONLINE'
+	ALTER DATABASE [Shop] SET MULTI_USER;
+GO
+IF ISNULL(CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'Shop', 'Status')), N'') <> N'RESTORING'
+BEGIN
+	RAISERROR(N'The tail-log backup didn''t complete, so the restore was not started.', 16, 1);
+	RETURN;
+END
+RESTORE DATABASE [Shop]
+FROM DISK = N'/var/opt/mssql/backup/Shop.bak'
+WITH FILE = 1,
+	REPLACE,
+	NORECOVERY,
+	STATS = 5;
+GO
+IF CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'Shop', 'Status')) = N'ONLINE'
+	ALTER DATABASE [Shop] SET MULTI_USER;
+GO
+RESTORE DATABASE [Shop]
+FROM DISK = N'/var/opt/mssql/backup/Shop.bak'
+WITH FILE = 2,
+	NORECOVERY,
+	STATS = 5;
+GO
+IF CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'Shop', 'Status')) = N'RESTORING'
+RESTORE LOG [Shop]
+FROM DISK = N'/var/opt/mssql/backup/Shop.bak'
+WITH FILE = 3,
+	STOPAT = N'2026-11-07T10:15:00',
+	RECOVERY,
+	STATS = 5;
+GO
+IF CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'Shop', 'Status')) = N'RESTORING'
+RESTORE LOG [Shop]
+FROM DISK = N'/b/Shop_tail.trn'
+WITH FILE = 1,
+	STOPAT = N'2026-11-07T10:15:00',
+	RECOVERY,
+	STATS = 5;
+GO
+IF CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'Shop', 'Status')) = N'ONLINE' AND DATABASEPROPERTYEX(N'Shop', 'IsInStandBy') = 0
+	ALTER DATABASE [Shop] SET MULTI_USER;
+GO
+IF CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'Shop', 'Status')) = N'RESTORING'
+	RAISERROR(N'No log backup reached the point to stop at, or a step failed. The database is still restoring. More log backups can be restored, or RESTORE DATABASE … WITH RECOVERY brings it back as it is now.', 16, 1);
+GO

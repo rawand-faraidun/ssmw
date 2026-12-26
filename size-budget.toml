@@ -1,0 +1,20 @@
+# Brotli-compressed size budgets for the web UI (bytes). Enforced by `cargo xtask size-check`.
+# Raising a budget needs a one-line justification in the PR.
+[brotli]
+# The first-load wasm. 400 KiB (was 480): the backup / restore family moved into a `#[lazy]` chunk. New feature
+# areas that are not on the first screen go into chunks (`apps/ui/src/lazy.rs`) instead of growing this.
+# A page's form comes `Packed` (`ssmw-protocol`): decoded in the page's chunk, so its decoder stays out of this.
+wasm = 409_600
+# The largest `#[lazy]` chunk (each is fetched on first use of its screen; not part of `total`).
+lazy = 196_608 # 192 KiB
+js = 163_840 # 160 KiB
+css = 40_960 # 40 KiB
+# All IBM Plex files (woff2 is compressed already). The text shows in the system's font until they arrive, and each is
+# fetched only when a page uses its weight and script (Latin: about 110 KiB; the Arabic ones when a name or value has
+# Arabic letters): not part of `total`.
+font = 430_080 # 420 KiB
+# The largest language file (`locales/<tag>.json`); English needs none: not part of `total`. 64 KiB (was 48, 32): it
+# grows with every screen (2 760 texts with the administration pages, about 19 bytes brotli each) and is fetched
+# once, cached, only by users of that language.
+locale = 65_536 # 64 KiB
+total = 665_600 # 650 KiB

@@ -1,0 +1,61 @@
+---
+source: crates/ssmw-scripting/src/restore.rs
+expression: script
+---
+USE [master];
+GO
+DECLARE @refused nvarchar(400) = CASE
+	WHEN CONVERT(int, SERVERPROPERTY('EngineEdition')) <> 3
+		THEN N'Online file and page restores need Enterprise edition.'
+	WHEN ISNULL((SELECT recovery_model FROM sys.databases WHERE name = N'Shop'), 3) NOT IN (1, 2)
+		THEN N'File and page restores need the FULL or BULK_LOGGED recovery model.'
+	WHEN EXISTS (SELECT 1 FROM sys.master_files WHERE database_id = DB_ID(N'Shop') AND data_space_id = 1 AND name IN (N'Shop_data2'))
+		THEN N'Files of the PRIMARY filegroup can''t be restored while the database is online.'
+	WHEN EXISTS (
+		SELECT 1 FROM msdb.dbo.backupset AS b WHERE b.database_name = N'Shop' AND b.type = 'L' AND b.is_copy_only = 0
+		AND b.last_lsn > 300 AND b.family_guid = (SELECT r.family_guid FROM sys.database_recovery_status AS r WHERE r.database_id = DB_ID(N'Shop'))
+	)
+		THEN N'There is a newer log backup than the chosen ones. Read the backup sets again and choose it too.'
+END;
+IF @refused IS NOT NULL
+BEGIN
+	RAISERROR(N'%s Nothing was changed.', 16, 1, @refused);
+	SET NOEXEC ON;
+END;
+GO
+RESTORE DATABASE [Shop]
+	FILE = N'Shop_data2'
+FROM DISK = N'/var/opt/mssql/backup/Shop.bak'
+WITH FILE = 1,
+	NORECOVERY,
+	STATS = 5;
+GO
+RESTORE LOG [Shop]
+FROM DISK = N'/var/opt/mssql/backup/Shop.bak'
+WITH FILE = 3,
+	NORECOVERY,
+	STATS = 5;
+GO
+BACKUP LOG [Shop]
+TO DISK = N'/b/Shop_now.trn'
+WITH COPY_ONLY,
+	FORMAT,
+	INIT,
+	NAME = N'Shop_LogBackup (online restore)',
+	STATS = 5;
+GO
+IF EXISTS (
+	SELECT 1 FROM msdb.dbo.backupset AS b WHERE b.database_name = N'Shop' AND b.type = 'L' AND b.is_copy_only = 0
+		AND b.last_lsn > 300 AND b.family_guid = (SELECT r.family_guid FROM sys.database_recovery_status AS r WHERE r.database_id = DB_ID(N'Shop'))
+)
+	RAISERROR(N'A log backup was taken while this ran, and the next step needs it: restore it WITH NORECOVERY (see the backup history), then run the RESTORE LOG below again.', 16, 1);
+RESTORE LOG [Shop]
+FROM DISK = N'/b/Shop_now.trn'
+WITH FILE = 1,
+	RECOVERY,
+	STATS = 5;
+IF @@ERROR <> 0
+	RAISERROR(N'What was being restored can''t be used yet: see the first error above. The rest of the database is online.', 16, 1);
+GO
+SET NOEXEC OFF;
+GO

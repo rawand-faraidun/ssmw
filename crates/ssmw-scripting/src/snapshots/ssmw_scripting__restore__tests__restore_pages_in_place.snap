@@ -1,0 +1,65 @@
+---
+source: crates/ssmw-scripting/src/restore.rs
+expression: script
+---
+USE [master];
+GO
+IF ISNULL((SELECT recovery_model FROM sys.databases WHERE name = N'Shop'), 3) NOT IN (1, 2)
+BEGIN
+	RAISERROR(N'File and page restores need the FULL or BULK_LOGGED recovery model.', 16, 1);
+	RETURN;
+END;
+IF EXISTS (
+	SELECT 1 FROM msdb.dbo.backupset AS b WHERE b.database_name = N'Shop' AND b.type = 'L' AND b.is_copy_only = 0
+		AND b.last_lsn > 300 AND b.family_guid = (SELECT r.family_guid FROM sys.database_recovery_status AS r WHERE r.database_id = DB_ID(N'Shop'))
+)
+BEGIN
+	RAISERROR(N'There is a newer log backup than the chosen ones, so nothing was changed. Read the backup sets again and choose it too.', 16, 1);
+	RETURN;
+END;
+ALTER DATABASE [Shop] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+BACKUP LOG [Shop]
+TO DISK = N'/b/Shop_tail.trn'
+WITH COPY_ONLY,
+	FORMAT,
+	INIT,
+	NAME = N'Shop_LogBackup (tail)',
+	NORECOVERY,
+	STATS = 5;
+GO
+IF ISNULL(CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'Shop', 'Status')), N'') <> N'RESTORING'
+BEGIN
+	RAISERROR(N'The tail-log backup didn''t complete, so the restore was not started.', 16, 1);
+	RETURN;
+END;
+DECLARE @pages varchar(8000) = '1:57,1:202';
+RESTORE DATABASE [Shop]
+	PAGE = @pages
+FROM DISK = N'/var/opt/mssql/backup/Shop.bak'
+WITH FILE = 1,
+	NORECOVERY,
+	STATS = 5;
+GO
+RESTORE DATABASE [Shop]
+FROM DISK = N'/var/opt/mssql/backup/Shop.bak'
+WITH FILE = 2,
+	NORECOVERY,
+	STATS = 5;
+GO
+RESTORE LOG [Shop]
+FROM DISK = N'/var/opt/mssql/backup/Shop.bak'
+WITH FILE = 3,
+	NORECOVERY,
+	STATS = 5;
+GO
+RESTORE LOG [Shop]
+FROM DISK = N'/b/Shop_tail.trn'
+WITH FILE = 1,
+	RECOVERY,
+	STATS = 5;
+GO
+IF CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'Shop', 'Status')) = N'ONLINE'
+	ALTER DATABASE [Shop] SET MULTI_USER;
+ELSE
+	RAISERROR(N'The restore didn''t finish and the database is still restoring: see the first error above. If no file or page was restored yet, RESTORE DATABASE … WITH RECOVERY brings it back as it was.', 16, 1);
+GO

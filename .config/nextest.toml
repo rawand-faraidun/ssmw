@@ -1,0 +1,22 @@
+# cargo-nextest settings (https://nexte.st/docs/configuration/).
+
+# Tests that create certificates and the master key in `master` deadlock on its catalog when run at the same time.
+[test-groups]
+master-certificates = { max-threads = 1 }
+tempdb-objects = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "package(ssmw-adapter-mssql) & (test(=encrypted_backup_with_a_listed_certificate) | test(=backup_credentials_and_certificate_backup))"
+test-group = "master-certificates"
+
+# Tests that create objects in `tempdb.dbo`: the IntelliSense version test sees the other's objects come and go.
+[[profile.default.overrides]]
+filter = "package(ssmw-adapter-mssql) & (test(=intellisense_version_changes_with_the_schema) | test(=intellisense_offers_graph_pseudo_columns_and_keeps_hidden_periods))"
+test-group = "tempdb-objects"
+
+# The SQL Server tests share one server; under a full run, server-wide work (Agent jobs, Query Store, restores, DMV
+# snapshots) sometimes races another test's. A retry tells such a race from a real failure (nextest reports it as
+# FLAKY); a test that fails every time still fails the run.
+[[profile.default.overrides]]
+filter = "package(ssmw-adapter-mssql) & kind(test)"
+retries = 2

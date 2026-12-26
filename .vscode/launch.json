@@ -1,0 +1,51 @@
+{
+	"version": "0.2.0",
+	"configurations": [
+		{
+			"name": "Debug ssmw server",
+			"type": "lldb",
+			"request": "launch",
+			"cargo": {
+				"args": ["build", "-p", "ssmw", "--bin", "ssmw"],
+				"filter": { "name": "ssmw", "kind": "bin" }
+			},
+			"args": ["serve"],
+			"env": {
+				"SSMW_BIND": "127.0.0.1:8080",
+				"SSMW_DATA_DIR": "${workspaceFolder}/.data",
+				"SSMW_LOG": "debug,ssmw=trace",
+				"SSMW_LOG_FORMAT": "pretty"
+			},
+			"cwd": "${workspaceFolder}"
+		},
+		{
+			"name": "Debug unit tests (pick crate)",
+			"type": "lldb",
+			"request": "launch",
+			"cargo": {
+				"args": ["test", "--no-run", "-p", "${input:crate}"]
+			},
+			"cwd": "${workspaceFolder}"
+		}
+	],
+	"inputs": [
+		{
+			"id": "crate",
+			"type": "pickString",
+			"description": "Crate to debug",
+			"options": [
+				"ssmw-domain",
+				"ssmw-protocol",
+				"ssmw-tsql",
+				"ssmw-showplan",
+				"ssmw-scripting",
+				"ssmw-application",
+				"ssmw-adapter-mssql",
+				"ssmw-adapter-sqlite",
+				"ssmw-adapter-crypto",
+				"ssmw-adapter-http",
+				"ssmw"
+			]
+		}
+	]
+}

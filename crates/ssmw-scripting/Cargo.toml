@@ -1,0 +1,22 @@
+[package]
+name = "ssmw-scripting"
+description = "T-SQL script generation from metadata and administrative intents (WASM-safe)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ssmw-domain = { workspace = true }
+ssmw-tsql = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# Whole-script snapshots of the generators (`src/snapshots/`); review changes with `cargo insta review`.
+insta = { workspace = true }
+
+[lints]
+workspace = true

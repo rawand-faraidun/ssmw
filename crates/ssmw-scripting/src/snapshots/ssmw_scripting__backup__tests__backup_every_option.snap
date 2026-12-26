@@ -1,0 +1,28 @@
+---
+source: crates/ssmw-scripting/src/backup.rs
+expression: script
+---
+BACKUP DATABASE [We]]ird]
+TO DISK = N'D:\b\a.bak',
+	DISK = N'E:\b\b.bak'
+WITH COPY_ONLY,
+	FORMAT,
+	INIT,
+	MEDIANAME = N'Weekly',
+	MEDIADESCRIPTION = N'it''s new',
+	NAME = N'We]ird-Full Database Backup',
+	DESCRIPTION = N'nightly',
+	RETAINDAYS = 14,
+	COMPRESSION,
+	ENCRYPTION (ALGORITHM = AES_256, SERVER CERTIFICATE = [Backup Cert]),
+	CHECKSUM,
+	CONTINUE_AFTER_ERROR,
+	BLOCKSIZE = 65536,
+	BUFFERCOUNT = 50,
+	MAXTRANSFERSIZE = 4194304,
+	STATS = 10;
+GO
+RESTORE VERIFYONLY FROM DISK = N'D:\b\a.bak',
+	DISK = N'E:\b\b.bak'
+WITH FILE = 1, CHECKSUM;
+GO

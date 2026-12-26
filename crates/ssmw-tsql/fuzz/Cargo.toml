@@ -1,0 +1,23 @@
+# cargo-fuzz targets (nightly): `cargo +nightly fuzz run split` from crates/ssmw-tsql. Not part of the workspace.
+[package]
+name = "ssmw-tsql-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ssmw-tsql = { path = ".." }
+
+[[bin]]
+name = "split"
+path = "fuzz_targets/split.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]
