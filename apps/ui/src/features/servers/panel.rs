@@ -82,7 +82,7 @@ pub(super) fn OpenPanel(
 		// After the form is gone and this one is back (hidden elements take no focus).
 		let focus_another = move || {
 			request_animation_frame(move || {
-				if let Some(button) = another.get_untracked() {
+				if let Some(button) = another.try_get_untracked().flatten() {
 					let _ = button.focus();
 				}
 			});

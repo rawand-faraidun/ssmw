@@ -297,7 +297,8 @@ fn wait_categories(list: Option<Vec<WaitCategory>>, p: WaitPick) -> AnyView {
 		p.refocus.set_value(false);
 		request_animation_frame(move || {
 			if let Some(row) = table
-				.get_untracked()
+				.try_get_untracked()
+				.flatten()
 				.and_then(|t| t.query_selector("tr[aria-current]").ok().flatten())
 				.and_then(|r| r.dyn_into::<web_sys::HtmlElement>().ok())
 			{
@@ -617,7 +618,7 @@ pub(crate) fn QueryStoreView(connection: ConnectionId, database: String) -> impl
 								id_text.set(tracked_id.get_untracked().map(|id| id.to_string()).unwrap_or_default());
 								if tracked_id.get_untracked().is_none() {
 									request_animation_frame(move || {
-										if let Some(input) = id_input.get_untracked() {
+										if let Some(input) = id_input.try_get_untracked().flatten() {
 											let _ = input.focus();
 										}
 									});
@@ -924,7 +925,7 @@ pub(crate) fn QueryStoreView(connection: ConnectionId, database: String) -> impl
 											choice.set("tracked");
 											message.set(Some(t!("Tracking query {query_id}.", query_id = query_id)));
 											request_animation_frame(move || {
-												if let Some(select) = report_select.get_untracked() {
+												if let Some(select) = report_select.try_get_untracked().flatten() {
 													let _ = select.focus();
 												}
 											});

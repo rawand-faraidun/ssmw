@@ -275,7 +275,7 @@ pub(crate) fn XeDataView(doc: u32, connection: ConnectionId, name: String) -> im
 		shown.track();
 		if at_bottom.get_value() {
 			request_animation_frame(move || {
-				if let Some(el) = table.get_untracked() {
+				if let Some(el) = table.try_get_untracked().flatten() {
 					el.set_scroll_top(el.scroll_height());
 				}
 			});

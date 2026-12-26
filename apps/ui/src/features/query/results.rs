@@ -381,7 +381,8 @@ pub(crate) fn ResultGrid(
 	});
 
 	let measure = move || {
-		if let Some(el) = viewport.get_untracked() {
+		// The next run may have taken this grid away before the frame came.
+		if let Some(el) = viewport.try_get_untracked().flatten() {
 			height.set(f64::from(el.client_height()).max(row_h.get_untracked()));
 		}
 	};
