@@ -790,3 +790,32 @@ async fn options_are_applied_and_survive_a_reconnect() {
 	assert!(tail[4].contains("SET NOCOUNT ON;"));
 	assert_eq!(tail[5], "rows");
 }
+
+#[tokio::test]
+async fn a_run_waits_for_short_work_but_not_for_another_run() {
+	let h = harness().await;
+	let id = h.open().await.id;
+	let window = h.workspace.queries.get(id).await.expect("window");
+
+	// The options are being set: the connection is taken, and no script runs.
+	let taken = window.live.lock().await;
+	let none = CancellationToken::new();
+	let script = [batch("rows")];
+	let (ran, ()) = tokio::join!(h.run(id, &script, &none), async move {
+		tokio::time::sleep(Duration::from_millis(30)).await;
+		drop(taken);
+	});
+	assert_eq!(ran.0.errors, 0);
+	assert_eq!(h.executed(), vec!["rows"]);
+
+	// A script runs: the next request is refused at once.
+	let cancel = CancellationToken::new();
+	let waiting = [batch("wait")];
+	let (_, refused) = tokio::join!(h.run(id, &waiting, &cancel), async {
+		tokio::time::sleep(Duration::from_millis(30)).await;
+		let refused = h.service.use_database(&h.workspace, id, "other").await;
+		cancel.cancel();
+		refused
+	});
+	assert!(matches!(refused, Err(Error::Conflict(_))), "{refused:?}");
+}

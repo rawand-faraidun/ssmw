@@ -15,7 +15,7 @@ use ssmw_domain::query::{
 };
 use ssmw_domain::server::Engine;
 use ssmw_domain::{Id, RegistrationId, Timestamp, UserId};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -36,6 +36,9 @@ pub const MAX_QUERY_WINDOWS: usize = 64;
 
 /// How long a killed request may take to end before the window's connection is abandoned.
 const AFTER_KILL: Duration = Duration::from_secs(10);
+
+/// How long a request waits for short work on the same connection (setting the options, `USE`).
+const SHORT_WORK: Duration = Duration::from_secs(10);
 
 /// A live connection of a query window.
 struct Live {
@@ -70,6 +73,21 @@ impl QueryWindow {
 			.lock()
 			.unwrap_or_else(std::sync::PoisonError::into_inner)
 			.clone()
+	}
+
+	/// The window's connection, for one request. A script that runs refuses the next one; short work (the options
+	/// being set, a change of the database) is waited for, so that Execute right after it is not refused.
+	async fn turn(&self) -> Result<MutexGuard<'_, Option<Live>>> {
+		let until = Instant::now() + SHORT_WORK;
+		loop {
+			if let Ok(live) = self.live.try_lock() {
+				return Ok(live);
+			}
+			if self.running().is_some() || Instant::now() >= until {
+				return Err(Error::Conflict("a query is already running in this window".into()));
+			}
+			tokio::time::sleep(Duration::from_millis(10)).await;
+		}
 	}
 
 	fn stop(&self) {
@@ -575,10 +593,7 @@ impl QueryService {
 		cancel: &CancellationToken,
 		sink: &mut dyn QuerySink,
 	) -> Result<ExecSummary> {
-		let mut live = window
-			.live
-			.try_lock()
-			.map_err(|_| Error::Conflict("a query is already running in this window".into()))?;
+		let mut live = window.turn().await?;
 		let cancel = cancel.child_token();
 		*window.running() = Some(cancel.clone());
 		let started = Instant::now();
@@ -698,10 +713,7 @@ impl QueryService {
 			));
 		}
 		let window = workspace.queries.get(id).await?;
-		let mut live = window
-			.live
-			.try_lock()
-			.map_err(|_| Error::Conflict("a query is already running in this window".into()))?;
+		let mut live = window.turn().await?;
 		let Some(Live { session, .. }) = live.as_mut().filter(|l| !l.session.is_broken()) else {
 			return Err(Error::Connection(
 				"the window's connection was lost; run a query to reconnect".into(),
@@ -729,10 +741,7 @@ impl QueryService {
 			ssmw_tsql::quote_ident(database).map_err(|e| Error::Invalid(e.to_string()))?
 		);
 		let window = workspace.queries.get(id).await?;
-		let mut live = window
-			.live
-			.try_lock()
-			.map_err(|_| Error::Conflict("a query is already running in this window".into()))?;
+		let mut live = window.turn().await?;
 		let Some(Live { session, .. }) = live.as_mut().filter(|l| !l.session.is_broken()) else {
 			return Err(Error::Connection(
 				"the window's connection was lost; run a query to reconnect".into(),
