@@ -122,7 +122,34 @@ pub(crate) async fn press(_window: &WebviewWindow, keys: &str) -> Result<(), Str
 	}
 }
 
+/// As `SendKeys` writes them: `^` Ctrl, `+` Shift, `%` Alt.
 #[cfg(windows)]
-pub(crate) async fn press(_window: &WebviewWindow, _keys: &str) -> Result<(), String> {
-	Err("not written for Windows".to_owned())
+pub(crate) async fn press(window: &WebviewWindow, keys: &str) -> Result<(), String> {
+	window.set_focus().map_err(|e| e.to_string())?;
+	let keys: String = keys
+		.split('+')
+		.map(|part| match part {
+			"Cmd" | "Ctrl" => "^".to_owned(),
+			"Shift" => "+".to_owned(),
+			"Alt" => "%".to_owned(),
+			key if key.len() == 1 => key.to_lowercase(),
+			key => format!("{{{}}}", key.to_uppercase()),
+		})
+		.collect();
+	let script =
+		format!("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{keys}')");
+	let run = move || {
+		std::process::Command::new("powershell")
+			.args(["-NoProfile", "-Command", &script])
+			.status()
+	};
+	let done = tauri::async_runtime::spawn_blocking(run)
+		.await
+		.map_err(|e| e.to_string())?
+		.map_err(|e| format!("powershell: {e}"))?;
+	if done.success() {
+		Ok(())
+	} else {
+		Err(format!("powershell: {done}"))
+	}
 }
