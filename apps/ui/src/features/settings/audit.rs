@@ -127,7 +127,15 @@ pub(crate) fn AuditPage() -> impl IntoView {
 		<section class="account audit-page">
 			<div class="section-head">
 				<h2 id="audit-heading">{t!("Audit")}</h2>
-				<a class="button-like" href="/api/audit.csv" download="ssmw-audit.csv">
+				<a
+					class="button-like"
+					href="/api/audit.csv"
+					download="ssmw-audit.csv"
+					on:click=move |ev| {
+						ev.prevent_default();
+						crate::platform::download("/api/audit.csv".into(), "ssmw-audit.csv".into());
+					}
+				>
 					{icon("download")}
 					{t!("Export all (CSV)")}
 				</a>
