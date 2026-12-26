@@ -2,13 +2,15 @@ import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { contextMenu, deleteServer, expectServer, goToServers, menu, newServer, serverCard, signIn } from './helpers'
 
-test('sign in, save a server, connect and browse the tree', async ({ page }) => {
+test('sign in, save a server, connect and browse the tree', async ({ page, browserName }) => {
 	// The main path, every page on it in turn: longer than one ordinary test.
 	test.setTimeout(150_000)
 	const name = `E2E ${Date.now()}`
 	const errors: string[] = []
 	page.on('pageerror', e => errors.push(e.message))
 	page.on('console', m => {
+		// Playwright adds a style element of its own for every WebKit screenshot, and the CSP refuses it.
+		if (browserName === 'webkit' && m.text().startsWith('Refused to apply a stylesheet')) return
 		// Browsers warn that COOP is ignored on plain-HTTP origins; it applies once served over HTTPS.
 		if (m.type() === 'error' && !m.text().includes('Cross-Origin-Opener-Policy')) errors.push(m.text())
 	})

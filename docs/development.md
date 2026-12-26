@@ -109,5 +109,5 @@ everything.
 - Tests that need SQL Server read `SSMW_TEST_SQL_SERVER` (e.g. `localhost,1433`) and `MSSQL_SA_PASSWORD`, and skip
   themselves when unset.
 - Browser tests: `make e2e` starts an SSMW for them, with sign-in on and the dev SQL Server, and runs Playwright in its
-  image. `tests/e2e/run.sh` runs them against any SSMW; its first lines say what to set.
+  image, in Chromium and in WebKit (a fresh SSMW for each: settings are kept on the server). `tests/e2e/run.sh` runs them against any SSMW; its first lines say what to set.
 - CI runs SQL Server 2025 on PRs and 2017/2019/2022/2025 nightly.

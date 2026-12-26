@@ -13,5 +13,10 @@ export default defineConfig({
 		trace: 'retain-on-failure',
 		screenshot: 'only-on-failure'
 	},
-	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }]
+	// WebKit is what the desktop app shows the screens in on macOS and Linux. Settings are kept with the user on the
+	// server, so give each browser an SSMW of its own (`--project`).
+	projects: [
+		{ name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+		{ name: 'webkit', use: { ...devices['Desktop Safari'] } }
+	]
 })

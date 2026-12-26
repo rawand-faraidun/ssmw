@@ -26,6 +26,11 @@ env:
 
 jobs:
   smoke:
+    # Settings are kept with the user on the server: an SSMW of its own for each browser.
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -89,14 +94,15 @@ jobs:
         env:
           BASE_URL: http://localhost:8080
           SSMW_E2E_SQL_SERVER: localhost,1433
-        run: tests/e2e/run.sh
+          BROWSER: ${{ matrix.browser }}
+        run: tests/e2e/run.sh --project "$BROWSER"
       - name: SSMW log
         if: failure()
         run: docker logs ssmw
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.browser }}
           path: |
             tests/e2e/playwright-report
             tests/e2e/test-results
