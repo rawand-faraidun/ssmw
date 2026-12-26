@@ -2,21 +2,113 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
-use std::process::ExitCode;
+#[cfg(all(feature = "smoke", not(debug_assertions)))]
+compile_error!("the feature `smoke` lets a script drive the app: never in a release");
 
-use ssmw_host::{HostConfig, Running, StopHandle, logging};
-use tauri::async_runtime::block_on;
-use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+mod closing;
+mod commands;
+mod dialogs;
+mod files;
+mod kept;
+mod log_file;
+#[cfg(feature = "smoke")]
+mod smoke;
+mod vault_key;
+mod window;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::{Mutex, PoisonError};
+
+use ssmw_host::{HostConfig, Running, SignIn, StopHandle, VaultKey, logging};
+use tauri::async_runtime::{block_on, spawn};
+use tauri::{App, AppHandle, Manager as _, RunEvent, WindowEvent};
 use tokio::net::TcpListener;
+
+use crate::closing::Closing;
+use crate::files::Files;
+use crate::kept::Kept;
+use crate::log_file::LogFile;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// What the command line says.
+#[derive(Debug, Default)]
+struct Options {
+	/// Another data folder: a second, separate SSMW, with its key in a file. For trying things out.
+	data_dir: Option<PathBuf>,
+}
+
+impl Options {
+	fn read(args: impl Iterator<Item = std::ffi::OsString>) -> Self {
+		let mut options = Self::default();
+		let mut args = args.skip(1);
+		while let Some(arg) = args.next() {
+			if arg == "--data-dir" {
+				options.data_dir = args.next().map(PathBuf::from);
+			}
+		}
+		options
+	}
+}
+
 fn main() -> ExitCode {
-	init_tracing();
-	let app = tauri::Builder::default()
-		.setup(|app| open(app))
+	let options = Options::read(std::env::args_os());
+	let Some(folder) = options.data_dir.clone().or_else(own_folder) else {
+		eprintln!("SSMW: this user has no folder for programs' data");
+		return ExitCode::FAILURE;
+	};
+	init_tracing(&folder);
+
+	let mut builder = tauri::Builder::default();
+	if options.data_dir.is_none() {
+		// First of all plugins: a second start ends here, and shows the window that is open already.
+		builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+			window::to_front(app);
+		}));
+	}
+	let separate = options.data_dir.is_some();
+	#[cfg(feature = "smoke")]
+	let builder = builder.manage(smoke::Smoke::read());
+	let app = builder
+		.plugin(tauri_plugin_dialog::init())
+		.invoke_handler(tauri::generate_handler![
+			commands::cancel_file,
+			commands::choose_file,
+			commands::choose_files,
+			commands::close_answer,
+			commands::end_file,
+			commands::expect_download,
+			commands::file_changed,
+			commands::keep,
+			commands::notify,
+			commands::open_link,
+			commands::piece_of_file,
+			commands::read_file,
+			commands::start_file,
+			#[cfg(feature = "smoke")]
+			smoke::smoke,
+			commands::unsaved,
+		])
+		.manage(Closing::default())
+		.manage(Files::default())
+		.manage(Folder(folder.clone()))
+		.on_window_event(|window, event| {
+			if let WindowEvent::CloseRequested { api, .. } = event
+				&& !closing::request(window.app_handle())
+			{
+				api.prevent_close();
+			}
+			window::moved(window, event);
+		})
+		.setup(move |app| {
+			if let Err(why) = open(app, &folder, separate) {
+				tracing::error!("{why}");
+				dialogs::cannot_start(app.handle(), &why.to_string());
+			}
+			Ok(())
+		})
 		.build(tauri::generate_context!());
 	let app = match app {
 		Ok(app) => app,
@@ -25,73 +117,94 @@ fn main() -> ExitCode {
 			return ExitCode::FAILURE;
 		}
 	};
-	app.run(|app, event| {
+	let code = app.run_return(|app, event| {
 		if let RunEvent::Exit = event {
 			close(app);
 		}
 	});
-	ExitCode::SUCCESS
+	ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
-fn init_tracing() {
+/// This user's folder for SSMW's data.
+fn own_folder() -> Option<PathBuf> {
+	Some(dirs::data_local_dir()?.join(if cfg!(target_os = "linux") { "ssmw" } else { "SSMW" }))
+}
+
+fn init_tracing(folder: &Path) {
 	use tracing_subscriber::layer::SubscriberExt as _;
 	use tracing_subscriber::util::SubscriberInitExt as _;
 	use tracing_subscriber::{EnvFilter, Layer as _};
+	let filter = || EnvFilter::new(logging::filter("info"));
+	let file = LogFile::open(folder);
+	let no_file = file.as_ref().err().map(ToString::to_string);
 	tracing_subscriber::registry()
-		.with(
+		.with(cfg!(debug_assertions).then(|| {
 			tracing_subscriber::fmt::layer()
 				.with_target(false)
-				.with_filter(EnvFilter::new(logging::filter("info"))),
-		)
+				.with_filter(filter())
+		}))
+		.with(file.ok().map(|file| {
+			tracing_subscriber::fmt::layer()
+				.with_ansi(false)
+				.with_target(false)
+				.with_writer(file)
+				.with_filter(filter())
+		}))
 		.with(logging::AuditLayer::filtered())
 		.init();
+	if let Some(why) = no_file {
+		tracing::warn!("no log file: {why}");
+	}
 }
+
+struct Folder(PathBuf);
 
 /// The SSMW behind the window, until the app ends.
 struct Server {
 	stop: StopHandle,
-	running: std::sync::Mutex<Option<Running>>,
-}
-
-/// Where this user's SSMW keeps its data, or `--data-dir <folder>`.
-fn data_dir(app: &tauri::App) -> tauri::Result<PathBuf> {
-	let mut args = std::env::args_os().skip(1);
-	while let Some(arg) = args.next() {
-		if arg == "--data-dir"
-			&& let Some(dir) = args.next()
-		{
-			return Ok(dir.into());
-		}
-	}
-	let name = if cfg!(target_os = "linux") { "ssmw" } else { "SSMW" };
-	Ok(app.path().local_data_dir()?.join(name))
+	running: Mutex<Option<Running>>,
 }
 
 /// Starts SSMW and shows it.
-fn open(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-	let config = HostConfig::new(data_dir(app)?);
+fn open(app: &App, folder: &Path, separate: bool) -> Result<(), Box<dyn std::error::Error>> {
+	// A program that changes with every build would make the keychain ask each time.
+	let vault_key = if separate || cfg!(debug_assertions) {
+		VaultKey::File
+	} else {
+		vault_key::find(folder)?
+	};
+	let config = HostConfig {
+		vault_key,
+		sign_in: SignIn::OwnWindows,
+		..HostConfig::new(folder.to_owned())
+	};
 	let running = block_on(async {
 		let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
 		ssmw_host::start(listener, config).await
 	})?;
-	let address = format!("http://{}/", running.addr());
+	let address = running.window_address().ok_or("no address for the window")?;
 	app.manage(Server {
 		stop: running.stop_handle(),
-		running: std::sync::Mutex::new(Some(running)),
+		running: Mutex::new(Some(running)),
 	});
-	WebviewWindowBuilder::new(app, "main", WebviewUrl::External(address.parse()?))
-		.title("SSMW")
-		.inner_size(1280.0, 820.0)
-		.min_inner_size(800.0, 560.0)
-		.build()?;
-	Ok(())
+	app.manage(Kept::load(folder));
+	let handle = app.handle().clone();
+	spawn(async move { handle.state::<Kept>().write_changes().await });
+	window::open(app, &address, folder)
 }
 
-/// Closes every connection before the process ends.
-fn close(app: &tauri::AppHandle) {
-	let server = app.state::<Server>();
+/// Keeps what the page left and closes every connection before the process ends.
+fn close(app: &AppHandle) {
+	if let Some(kept) = app.try_state::<Kept>() {
+		kept.write();
+	}
+	window::remember(app, &app.state::<Folder>().0);
+	app.state::<Files>().close();
+	let Some(server) = app.try_state::<Server>() else {
+		return;
+	};
 	server.stop.stop();
-	let running = server.running.lock().ok().and_then(|mut r| r.take());
+	let running = server.running.lock().unwrap_or_else(PoisonError::into_inner).take();
 	if let Some(running) = running
 		&& let Err(err) = block_on(running.wait())
 	{

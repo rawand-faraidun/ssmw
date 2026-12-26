@@ -1,0 +1,79 @@
+// Runs before SSMW's page, in the app's window only. The page finds `ssmwApp` and uses it for what a browser would do
+// itself or can't do (apps/ui/src/platform.rs).
+;((origin, kept) => {
+	if (location.origin !== origin) {
+		return
+	}
+	const invoke = window.__TAURI_INTERNALS__.invoke
+
+	// The storage is empty at each start; the app has what was in it. Only once: the page may load again.
+	if (!sessionStorage.getItem('ssmw.kept')) {
+		sessionStorage.setItem('ssmw.kept', '1')
+		for (const [key, value] of Object.entries(kept)) {
+			localStorage.setItem(key, value)
+		}
+	}
+
+	const PIECE = 4 * 1024 * 1024
+	const write = async (file, blob) => {
+		await invoke('start_file', { file })
+		try {
+			for (let at = 0; at < blob.size; at += PIECE) {
+				const piece = new Uint8Array(await blob.slice(at, at + PIECE).arrayBuffer())
+				await invoke('piece_of_file', piece, { headers: { 'ssmw-file': String(file) } })
+			}
+			await invoke('end_file', { file })
+		} catch (error) {
+			await invoke('cancel_file', { file })
+			throw error
+		}
+	}
+
+	const listeners = new Map()
+	// What happened before the page listens waits for it.
+	const waiting = []
+	const app = {
+		keep: (key, value) => invoke('keep', { key, value }),
+		// Asks where; null when the user changes their mind, else the file.
+		save: async (name, kind, blob) => {
+			const chosen = await invoke('choose_file', { name, kind })
+			if (chosen) {
+				await write(chosen.file, blob)
+			}
+			return chosen
+		},
+		write,
+		open: (kinds, many) => invoke('choose_files', { kinds, many }),
+		read: file => invoke('read_file', { file }),
+		changed: file => invoke('file_changed', { file }),
+		// Asks where, then the page starts the download; "downloaded" says how it ended.
+		download: async name => {
+			const chosen = await invoke('choose_file', { name, kind: null })
+			if (chosen) {
+				await invoke('expect_download', { file: chosen.file })
+			}
+			return chosen
+		},
+		openLink: url => invoke('open_link', { url }),
+		notify: (title, body) => invoke('notify', { title, body }),
+		unsaved: something => invoke('unsaved', { something }),
+		closeAnswer: close => invoke('close_answer', { close }),
+		listen: (name, listener) => {
+			listeners.set(name, listener)
+			for (const event of waiting.splice(0)) {
+				tell(...event)
+			}
+		}
+	}
+	// Called by the app (src/window.rs).
+	const tell = (name, detail) => {
+		const listener = listeners.get(name)
+		if (listener) {
+			listener(detail)
+		} else {
+			waiting.push([name, detail])
+		}
+	}
+	Object.defineProperty(app, 'tell', { value: tell })
+	Object.defineProperty(window, 'ssmwApp', { value: Object.freeze(app) })
+})(ORIGIN, KEPT)

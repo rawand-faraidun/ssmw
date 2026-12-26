@@ -1,3 +1,28 @@
+/// Every command the page may call. `src/window.rs` allows them for SSMW's own window and address only.
+const COMMANDS: &[&str] = &[
+	"cancel_file",
+	"choose_file",
+	"choose_files",
+	"close_answer",
+	"end_file",
+	"expect_download",
+	"file_changed",
+	"keep",
+	"notify",
+	"open_link",
+	"piece_of_file",
+	"read_file",
+	"start_file",
+	"unsaved",
+];
+
 fn main() {
-	tauri_build::build();
+	let mut commands = COMMANDS.to_vec();
+	if std::env::var_os("CARGO_FEATURE_SMOKE").is_some() {
+		commands.push("smoke");
+	}
+	let list = commands.join(",");
+	let manifest = tauri_build::AppManifest::new().commands(Vec::leak(commands));
+	tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)).expect("tauri-build");
+	println!("cargo:rustc-env=SSMW_COMMANDS={list}");
 }

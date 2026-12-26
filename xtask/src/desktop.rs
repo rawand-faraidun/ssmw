@@ -2,9 +2,9 @@
 //! `cargo xtask check` runs it where those libraries are.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 
 use crate::run::Cmd;
 
@@ -20,9 +20,11 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
 			screens(root)?;
 			Cmd::new("cargo").args(["run", "-p", CRATE, "--"]).args(rest).run()
 		}
+		Some("screens") => screens(root),
 		Some("check") => check(),
 		Some("build") => build(root, rest),
-		_ => bail!("usage: cargo xtask desktop dev | check | build"),
+		Some("smoke") => smoke(root),
+		_ => bail!("usage: cargo xtask desktop dev | check | smoke | build | screens"),
 	}
 }
 
@@ -50,6 +52,35 @@ pub(crate) fn check() -> Result<()> {
 		.run()?;
 	Cmd::new("cargo").args(["test", "-p", CRATE, "--locked"]).run()
 }
+
+/// Starts the real app on an empty data folder and lets `apps/desktop/tests/*.js` drive it, twice: the second start
+/// finds what the first one left. With `SSMW_TEST_SQL_SERVER` and `MSSQL_SA_PASSWORD` it also works on that server.
+fn smoke(root: &Path) -> Result<()> {
+	screens(root)?;
+	Cmd::new("cargo")
+		.args(["build", "-p", CRATE, "--features", "smoke", "--locked"])
+		.run()?;
+	let app = root.join(format!("target/debug/ssmw-desktop{}", std::env::consts::EXE_SUFFIX));
+	let folder = std::env::temp_dir().join(format!("ssmw-smoke-{}", std::process::id()));
+	let result = ["FIRST", "SECOND"].iter().try_for_each(|run| {
+		println!("{run}");
+		let mut started = Cmd::new(&app.to_string_lossy())
+			.arg("--data-dir")
+			.arg(&folder)
+			.env("SSMW_SMOKE", root.join("apps/desktop/tests"))
+			.env("SSMW_SMOKE_RUN", run);
+		for (from, to) in [("SSMW_TEST_SQL_SERVER", "SERVER"), ("MSSQL_SA_PASSWORD", "PASSWORD")] {
+			if let Ok(value) = std::env::var(from) {
+				started = started.env(&format!("SSMW_SMOKE_{to}"), value);
+			}
+		}
+		started.run_within(SMOKE_TIME)
+	});
+	std::fs::remove_dir_all(&folder).with_context(|| format!("removing {}", folder.display()))?;
+	result
+}
+
+const SMOKE_TIME: Duration = Duration::from_mins(5);
 
 fn build(root: &Path, rest: &[String]) -> Result<()> {
 	screens(root)?;

@@ -37,7 +37,9 @@ cargo xtask <command>
   dev               run the server and `trunk serve` with live reload
   desktop dev       run the desktop app from this source (extra arguments go to the app)
   desktop check     clippy and tests of the desktop app, on the system this runs on
+  desktop smoke     start the real app and let a script drive it (with SSMW_TEST_SQL_SERVER also on that server)
   desktop build     build the desktop app and its installers for this system (extra arguments go to `cargo tauri build`)
+  desktop screens   build the screens if their source changed (the others do that first)
   docker            build the local Docker image ssmw:dev
   seed-db           create the SSMW test fixtures in the dev SQL Server
 ";

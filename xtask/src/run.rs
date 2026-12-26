@@ -78,6 +78,27 @@ impl Cmd {
 		Ok(())
 	}
 
+	/// Runs it, and stops it when it takes longer than `limit`.
+	pub(crate) fn run_within(self, limit: std::time::Duration) -> Result<()> {
+		let display = self.display.clone();
+		let mut child = self.spawn()?;
+		let end = std::time::Instant::now() + limit;
+		loop {
+			if let Some(status) = child.try_wait()? {
+				if !status.success() {
+					bail!("`{display}` failed ({status})");
+				}
+				return Ok(());
+			}
+			if std::time::Instant::now() > end {
+				let _ = child.kill();
+				let _ = child.wait();
+				bail!("`{display}` didn't end within {} seconds", limit.as_secs());
+			}
+			std::thread::sleep(std::time::Duration::from_millis(100));
+		}
+	}
+
 	pub(crate) fn spawn(mut self) -> Result<Child> {
 		self
 			.inner

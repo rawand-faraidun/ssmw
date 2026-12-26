@@ -85,8 +85,17 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 zeroize = "1.9.1"
 
 # desktop. 2.10.3 or newer: older ones could take a remote page for a local one (CVE-2026-42184).
+apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
+dirs = "7.0.0"
+keyring-core = "1.1.1"
+notify-rust = "4.19.1"
+open = "5.4.5"
 tauri = { version = "2.13.1", default-features = false, features = ["common-controls-v6", "dynamic-acl", "wry", "x11"] }
 tauri-build = { version = "2.8.1", default-features = false }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-single-instance = "2.5.5"
+windows-native-keyring-store = "1.1.0"
+zbus-secret-service-keyring-store = "2.0.0"
 
 # web (wasm)
 console_error_panic_hook = "0.1.7"
