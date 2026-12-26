@@ -73,10 +73,45 @@ pub(crate) enum Ask {
 	},
 	/// As if the window's close button was pressed.
 	Close,
+	/// Presses these (`Cmd+Shift+U`), as the keyboard would.
+	Press {
+		keys: String,
+	},
+	/// The menu bar of macOS, as JSON; null elsewhere.
+	Bar,
+	/// Chooses its entry with this number.
+	Choose {
+		number: u32,
+	},
+	/// Web pages the app opened outside, one a line.
+	Opened,
 	/// The settings of this run (`SSMW_SMOKE_…`).
 	Setting {
 		name: String,
 	},
+}
+
+static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Remembers a page in place of opening it in the browser of whoever runs this.
+pub(crate) fn opened(page: &str) {
+	OPENED
+		.lock()
+		.unwrap_or_else(PoisonError::into_inner)
+		.push(page.to_owned());
+}
+
+#[cfg(target_os = "macos")]
+fn bar(app: &AppHandle) -> Result<Option<String>, String> {
+	let shown = app.state::<crate::menu::Shown>();
+	let bar = shown.0.lock().unwrap_or_else(PoisonError::into_inner);
+	serde_json::to_string(&*bar).map(Some).map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+#[allow(clippy::unnecessary_wraps, reason = "as on macOS")]
+fn bar(_app: &AppHandle) -> Result<Option<String>, String> {
+	Ok(None)
 }
 
 #[tauri::command]
@@ -98,6 +133,16 @@ pub(crate) async fn smoke(
 		Ask::Look { name } => return Ok(std::fs::read_to_string(folder.join(name)).ok()),
 		Ask::Write { name, text } => std::fs::write(folder.join(name), text).map_err(|e| e.to_string())?,
 		Ask::Close => window.close().map_err(|e| e.to_string())?,
+		Ask::Press { keys } => crate::smoke_keys::press(&window, &keys).await?,
+		Ask::Bar => return bar(&app),
+		#[cfg(target_os = "macos")]
+		Ask::Choose { number } => crate::menu::chosen(&app, &number.to_string()),
+		#[cfg(not(target_os = "macos"))]
+		Ask::Choose { number } => return Err(format!("no menu bar for {number}")),
+		Ask::Opened => {
+			let opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
+			return Ok(Some(opened.join("\n")));
+		}
 		Ask::Setting { name } => return Ok(std::env::var(format!("SSMW_SMOKE_{name}")).ok()),
 	}
 	Ok(None)

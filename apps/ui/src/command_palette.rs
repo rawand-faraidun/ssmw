@@ -670,7 +670,8 @@ pub(crate) fn CommandPalette(open: RwSignal<bool>, actions: ShellActions) -> imp
 										{icon(c.icon)}
 										<span class="palette-label">{c.label}</span>
 										<span class="palette-where">{c.place}</span>
-										{(!c.keys.is_empty()).then(|| view! { <span class="palette-keys">{c.keys}</span> })}
+										{(!c.keys.is_empty())
+											.then(|| view! { <span class="palette-keys">{ssmw_ui_kit::key_label(c.keys)}</span> })}
 									</li>
 								}
 							})

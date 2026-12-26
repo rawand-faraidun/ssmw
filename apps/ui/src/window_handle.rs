@@ -25,6 +25,8 @@ pub(crate) enum Action {
 	Options,
 	ChangeConnection,
 	TemplateValues,
+	/// Runs this instead of the script.
+	Run(&'static str),
 	/// A named command of the editor (`commands` in `js/editor/src/index.ts`).
 	Editor(&'static str),
 }

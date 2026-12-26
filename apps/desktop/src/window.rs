@@ -5,12 +5,11 @@ use std::sync::{Mutex, PoisonError};
 
 use tauri::ipc::CapabilityBuilder;
 use tauri::utils::config::BackgroundThrottlingPolicy;
-use tauri::webview::{DownloadEvent, NewWindowResponse};
+use tauri::webview::NewWindowResponse;
 use tauri::{App, AppHandle, Manager as _, PhysicalPosition, PhysicalSize, Url, WebviewUrl, WebviewWindow};
 use tauri::{WebviewWindowBuilder, WindowEvent};
 
 use crate::commands::open_outside;
-use crate::files::Files;
 use crate::kept::{Kept, replace};
 
 pub(crate) const MAIN: &str = "main";
@@ -33,6 +32,7 @@ pub(crate) fn open(app: &App, address: &str, data_dir: &Path) -> Result<(), Box<
 
 	let script = include_str!("page.js")
 		.replace("ORIGIN", &serde_json::to_string(&origin)?)
+		.replace("SYSTEM", &serde_json::to_string(std::env::consts::OS)?)
 		.replace("KEPT", &app.state::<Kept>().json());
 	#[cfg(feature = "smoke")]
 	let script = script + &app.state::<crate::smoke::Smoke>().script();
@@ -47,6 +47,8 @@ pub(crate) fn open(app: &App, address: &str, data_dir: &Path) -> Result<(), Box<
 		.data_directory(data_dir.join("webview"))
 		// The page zooms by itself, and keeps the size with the user's settings.
 		.zoom_hotkeys_enabled(false)
+		// Windows: F5, Ctrl+P and the like are SSMW's.
+		.browser_accelerator_keys(false)
 		// A page put to sleep behind other windows would lose its socket, and with it transactions that are open.
 		.background_throttling(BackgroundThrottlingPolicy::Disabled)
 		.initialization_script(script)
@@ -63,31 +65,14 @@ pub(crate) fn open(app: &App, address: &str, data_dir: &Path) -> Result<(), Box<
 			}
 			NewWindowResponse::Deny
 		})
-		.on_download(|page, event| download(page.app_handle(), event));
+		// The page saves files with the commands (`page.js`).
+		.on_download(|_, _| false);
 	let window = builder.build()?;
 	let place = Place::load(data_dir);
 	place.apply(&window);
 	window.show()?;
 	app.manage(Remembered(Mutex::new(place)));
 	Ok(())
-}
-
-/// Lets a download through when the page asked the user where it goes.
-fn download(app: &AppHandle, event: DownloadEvent<'_>) -> bool {
-	match event {
-		DownloadEvent::Requested { destination, .. } => match app.state::<Files>().take_download() {
-			Some(path) => {
-				*destination = path;
-				true
-			}
-			None => false,
-		},
-		DownloadEvent::Finished { success, .. } => {
-			tell(app, "downloaded", &success);
-			true
-		}
-		_ => true,
-	}
 }
 
 /// Tells the page something (`listen` in `page.js`).

@@ -87,11 +87,6 @@ pub(crate) async fn cancel_file(files: State<'_, Files>, file: u32) -> Answer<()
 }
 
 #[tauri::command]
-pub(crate) async fn expect_download(files: State<'_, Files>, file: u32) -> Answer<()> {
-	files.expect_download(file)
-}
-
-#[tauri::command]
 pub(crate) async fn keep(kept: State<'_, Kept>, key: String, value: Option<String>) -> Answer<()> {
 	kept.set(key, value)
 }
@@ -108,10 +103,12 @@ pub(crate) fn open_outside(url: &str) -> Answer<()> {
 	if !matches!(page.scheme(), "https" | "http") {
 		return Err("only web pages are opened".to_owned());
 	}
-	if cfg!(feature = "smoke") {
-		tracing::info!("opens {page}");
-		return Ok(());
+	#[cfg(feature = "smoke")]
+	{
+		crate::smoke::opened(page.as_str());
+		Ok(())
 	}
+	#[cfg(not(feature = "smoke"))]
 	open::that_detached(page.as_str()).map_err(|e| e.to_string())
 }
 

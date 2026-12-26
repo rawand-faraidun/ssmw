@@ -175,7 +175,7 @@ pub(crate) fn OptionsDialog(
 					{number(
 						draft,
 						t!("Rows kept per result set"),
-						t!("in this browser tab"),
+						t!("in this window"),
 						|d| d.max_rows,
 						|d, v| d.max_rows = v.clamp(1, MAX_ROWS_LIMIT),
 					)}

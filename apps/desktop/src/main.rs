@@ -11,8 +11,12 @@ mod dialogs;
 mod files;
 mod kept;
 mod log_file;
+#[cfg(target_os = "macos")]
+mod menu;
 #[cfg(feature = "smoke")]
 mod smoke;
+#[cfg(feature = "smoke")]
+mod smoke_keys;
 mod vault_key;
 mod window;
 
@@ -71,6 +75,11 @@ fn main() -> ExitCode {
 	let separate = options.data_dir.is_some();
 	#[cfg(feature = "smoke")]
 	let builder = builder.manage(smoke::Smoke::read());
+	#[cfg(target_os = "macos")]
+	let builder = builder
+		.enable_macos_default_menu(false)
+		.manage(menu::Shown::default())
+		.on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()));
 	let app = builder
 		.plugin(tauri_plugin_dialog::init())
 		.invoke_handler(tauri::generate_handler![
@@ -79,13 +88,14 @@ fn main() -> ExitCode {
 			commands::choose_files,
 			commands::close_answer,
 			commands::end_file,
-			commands::expect_download,
 			commands::file_changed,
 			commands::keep,
 			commands::notify,
 			commands::open_link,
 			commands::piece_of_file,
 			commands::read_file,
+			#[cfg(target_os = "macos")]
+			menu::set_menu,
 			commands::start_file,
 			#[cfg(feature = "smoke")]
 			smoke::smoke,
@@ -103,6 +113,8 @@ fn main() -> ExitCode {
 			window::moved(window, event);
 		})
 		.setup(move |app| {
+			#[cfg(target_os = "macos")]
+			menu::begin(app.handle())?;
 			if let Err(why) = open(app, &folder, separate) {
 				tracing::error!("{why}");
 				dialogs::cannot_start(app.handle(), &why.to_string());

@@ -147,7 +147,7 @@ pub(crate) fn ScriptsView(doc: u32) -> impl IntoView {
 		<section class="page-form activity-monitor scripts" aria-label=t!("Scripts")>
 			<header class="page-head">
 				<h2>{t!("Scripts")}</h2>
-				<p class="hint">{t!("Kept by SSMW for your account, for any browser you sign in from.")}</p>
+				<p class="hint">{t!("Kept by SSMW for your account.")}</p>
 			</header>
 			<div class="toolbar">
 				<input
@@ -169,11 +169,7 @@ pub(crate) fn ScriptsView(doc: u32) -> impl IntoView {
 				</p>
 			</Show>
 			<Show when=move || scripts.with(Vec::is_empty) && error.get().is_none()>
-				<p class="empty">
-					{t!(
-						"No saved scripts yet. In a query window, Save to Scripts… keeps the script here, for any browser you sign in from."
-					)}
-				</p>
+				<p class="empty">{t!("No saved scripts yet. In a query window, Save to Scripts… keeps the script here.")}</p>
 			</Show>
 			<Show when=move || !scripts.with(Vec::is_empty)>
 				<div class="table-scroll">

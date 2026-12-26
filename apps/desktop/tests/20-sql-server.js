@@ -1,6 +1,6 @@
 // A real server: save it, connect, run a query, keep the script, and close with a transaction open.
 ;(() => {
-	const { all, ask, button, click, equal, field, fill, gone, look, menu, see, setting, sleep, step, text, until } =
+	const { all, ask, click, equal, field, fill, gone, look, mac, menu, press, see, setting, sleep, step, text, until } =
 		window.ssmwSmoke
 	const withServer = act => async () => ((await setting('SERVER')) ? act() : 'skip')
 	const editor = () =>
@@ -54,6 +54,58 @@
 			)
 		})
 	)
+	const tabs = () => all('.tabs [role=tab]').length
+	step(
+		'FIRST',
+		"SSMS's own keys work",
+		withServer(async () => {
+			const before = tabs()
+			await press('Ctrl+N')
+			await until('one more window', () => tabs() === before + 1)
+			await sleep(300)
+			equal(tabs(), before + 1, 'windows after Ctrl+N')
+			await until('the new window', () => all('.query-window')[0]?.innerText.includes('Ready'))
+			;(await editor()).focus()
+			await press('Ctrl+1')
+			await until('sp_who', () => all('.query-window')[0].innerText.includes('spid'))
+			await press('Ctrl+Tab', 'Ctrl+Tab')
+			await until('the first window', () => !all('.query-window')[0]?.innerText.includes('spid'))
+			await press('Ctrl+Shift+Tab', 'Ctrl+Shift+Tab')
+			await until('the second window', () => all('.query-window')[0]?.innerText.includes('spid'))
+			await press(mac() ? 'Cmd+W' : 'Ctrl+F4')
+			await until('one window less', () => tabs() === before)
+		})
+	)
+	step(
+		'FIRST',
+		'undo and redo work in the editor',
+		withServer(async () => {
+			const words = async () => (await editor()).innerText.trim()
+			await write('SELECT 1;')
+			await sleep(700)
+			await write('SELECT 2;')
+			await press('Ctrl+Z')
+			await until('the script before', async () => (await words()) !== 'SELECT 2;')
+			await menu('Edit', 'Redo')
+			await until('the script after', async () => (await words()) === 'SELECT 2;')
+		})
+	)
+	step(
+		'FIRST',
+		'copy and paste',
+		withServer(async () => {
+			// Only where the clipboard isn't somebody's.
+			if (!(await setting('CLIPBOARD'))) return 'skip'
+			const words = async () => (await editor()).innerText.trim()
+			await write("SELECT N'ڕۆژباش' AS copied;")
+			await press('Ctrl+A')
+			await press('Ctrl+C')
+			await write('')
+			await until('an empty editor', async () => (await words()) === '')
+			await press('Ctrl+V')
+			await until('the pasted text', async () => (await words()) === "SELECT N'ڕۆژباش' AS copied;")
+		})
+	)
 	step(
 		'FIRST',
 		'closing with a transaction open asks, and stays when told to',
@@ -97,5 +149,4 @@
 		await ask({ do: 'close' })
 		await sleep(10_000)
 	})
-	void button
 })()

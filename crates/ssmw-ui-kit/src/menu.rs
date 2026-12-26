@@ -340,7 +340,7 @@ fn MenuList(
 							.then(|| {
 								view! {
 									<span class="menu-keys" aria-hidden="true">
-										{keys}
+										{crate::key_label(keys)}
 									</span>
 								}
 							})}

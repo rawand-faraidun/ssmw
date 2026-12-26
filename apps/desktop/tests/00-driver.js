@@ -60,12 +60,27 @@
 			new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, composed: true, ...more })
 		)
 	}
-	/** An item of the menu bar; the names are the English ones in any language. */
+	/** An item of the menu bar; the names of the menus are the English ones in any language. */
+	const TOPS = ['File', 'Edit', 'View', 'Query', 'Tools', 'Window', 'Help']
 	const menu = async (top, ...path) => {
+		if (window.ssmwApp.system === 'macos') {
+			// The one at the top of the screen, once the page has sent its lists.
+			const found = await until(`the menu ${[top, ...path].join(' › ')}`, async () => {
+				const bar = JSON.parse(await ask({ do: 'bar' }))
+				const inside = (list, name) => list?.items?.find(item => item && fits(item.name, name))
+				const item = path.reduce(inside, bar?.menus[TOPS.indexOf(top)])
+				return item?.enabled && item
+			})
+			await ask({ do: 'choose', number: found.number })
+			return
+		}
 		const name = await until(`the menu ${top}`, () => document.getElementById(`menu-${top}`))
 		name.click()
 		for (const item of path) (await see('[role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]', item)).click()
 	}
+	const mac = () => window.ssmwApp.system === 'macos'
+	/** Presses real keys (`Ctrl+N`); on a Mac Cmd takes the place of Ctrl. */
+	const press = (keys, onMac) => ask({ do: 'press', keys: mac() ? (onMac ?? keys.replace('Ctrl', 'Cmd')) : keys })
 	const equal = (is, should, what) => {
 		if (is !== should) throw new Error(`${what}: ${JSON.stringify(is)} instead of ${JSON.stringify(should)}`)
 	}
@@ -83,7 +98,9 @@
 		gone,
 		key,
 		look,
+		mac,
 		menu,
+		press,
 		see,
 		setting,
 		sleep,
@@ -102,7 +119,7 @@
 			const started = Date.now()
 			try {
 				if ((await act()) === 'skip') {
-					await say(`-  ${name} (skipped: no SQL Server given)`)
+					await say(`-  ${name} (skipped)`)
 					continue
 				}
 				if (errors.length > 0) throw new Error(errors.join('\n'))

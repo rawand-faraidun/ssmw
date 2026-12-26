@@ -4,8 +4,9 @@
 use leptos::prelude::*;
 use ssmw_domain::identity::{Permission, Role};
 use ssmw_domain::settings::{Accent, CodeColors, Look, MAX_ROWS_LIMIT, Theme};
-use ssmw_ui_kit::{Mark, icon, rtl, tr};
+use ssmw_ui_kit::{Mark, icon, key_label, rtl, tr};
 
+use crate::platform::{every_key, menu_of_the_system};
 use crate::settings::{ACCENTS, THEMES, use_settings};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +28,15 @@ const PAGES: [(Page, &str, &str); 7] = [
 	(Page::Users, n!("Users"), "users"),
 	(Page::Audit, n!("Audit"), "shield-check"),
 	(Page::About, n!("About"), "info"),
+];
+
+/// The keys a browser keeps for itself.
+const APP_KEYS: [(&str, &str); 5] = [
+	(n!("Find object, without a query window in front"), "Ctrl T"),
+	(n!("Next or previous window"), "Ctrl Tab, Ctrl Shift Tab"),
+	(n!("Close the window in front"), "Ctrl F4"),
+	(n!("Run sp_who"), "Ctrl 1"),
+	(n!("Run sp_lock"), "Ctrl 2"),
 ];
 
 /// The keys, by place. The browser keeps a few of SSMS's for itself; those have a stand-in.
@@ -104,7 +114,7 @@ pub(crate) fn SettingsPage() -> impl IntoView {
 		>
 			<header class="settings-head">
 				<h1>{t!("Settings")}</h1>
-				<p class="muted">{t!("Kept with your account, in every browser you use.")}</p>
+				<p class="muted">{t!("Kept with your account.")}</p>
 			</header>
 			<nav class="settings-nav" aria-label=t!("Settings pages")>
 				{PAGES
@@ -438,12 +448,14 @@ fn keyboard() -> impl IntoView {
 					<tbody>
 						{keys
 							.iter()
+							.chain(if place == "Everywhere" && every_key() { &APP_KEYS[..] } else { &[] })
+							.filter(|(what, _)| *what != "Menus" || !menu_of_the_system())
 							.map(|(what, key)| {
 								view! {
 									<tr>
 										<td>{tr(what)}</td>
 										<td>
-											<kbd>{tr(key)}</kbd>
+											<kbd>{key_label(tr(key))}</kbd>
 										</td>
 									</tr>
 								}

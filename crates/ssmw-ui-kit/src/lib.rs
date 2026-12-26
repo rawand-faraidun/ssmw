@@ -11,6 +11,7 @@ pub mod confirm;
 pub mod dialog;
 pub mod focus;
 pub mod icon;
+pub mod keys;
 pub mod menu;
 pub mod table;
 
@@ -19,5 +20,6 @@ pub use dialog::Dialog;
 pub use focus::{focused, refocus, row_keys, takes_focus, takes_focus_if};
 pub use i18n::{known, rtl, start_edge, toward, tr, tr_dyn};
 pub use icon::{Mark, icon};
+pub use keys::{key_label, write_keys_with};
 pub use menu::{Menu, MenuItem};
 pub use table::{HeadColumn, Sort, SortHead, SortKey, next_sort, sort_rows};

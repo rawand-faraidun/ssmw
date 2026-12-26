@@ -47,7 +47,7 @@ RUN cargo binstall -y --locked --disable-telemetry \
 # The desktop app: the system's web view to build against, and a display and driver to try it on
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends \
-		dbus file fonts-dejavu-core librsvg2-dev libwebkit2gtk-4.1-dev libxdo-dev patchelf webkit2gtk-driver xauth xvfb \
+		dbus file fonts-dejavu-core librsvg2-dev libwebkit2gtk-4.1-dev libxdo-dev patchelf webkit2gtk-driver xauth xdg-utils xdotool xvfb \
 	&& rm -rf /var/lib/apt/lists/*
 
 USER $USERNAME

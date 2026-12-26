@@ -707,6 +707,17 @@ pub(crate) fn menubar_menu(
 	Suspend::new(async move { menubar_panel(open, actions).await })
 }
 
+/// The menu bar where the system shows it.
+#[lazy]
+fn system_menu_lists(actions: crate::command_palette::ShellActions) -> AnyView {
+	view! { <crate::system_menu::SystemMenu actions=actions /> }.into_any()
+}
+
+/// The lazily loaded lists of the system's menu bar.
+pub(crate) fn system_menu(actions: crate::command_palette::ShellActions) -> impl IntoView {
+	Suspend::new(async move { system_menu_lists(actions).await })
+}
+
 /// Execution plan view (query windows).
 #[lazy]
 fn plan_panel(plans: Signal<Vec<ssmw_domain::plan::Plan>>, on_script: Callback<String>) -> AnyView {

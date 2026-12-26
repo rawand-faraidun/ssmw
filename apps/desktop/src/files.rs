@@ -27,8 +27,6 @@ pub(crate) struct Files(Mutex<Inner>);
 struct Inner {
 	last: u32,
 	known: HashMap<u32, Known>,
-	/// Where the next download of the page goes.
-	download: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -152,18 +150,6 @@ impl Files {
 		})
 	}
 
-	/// The page's next download goes into this file.
-	pub(crate) fn expect_download(&self, file: u32) -> Result<(), String> {
-		let path = self.with(file, |known| Ok(known.path.clone()))?;
-		self.0.lock().unwrap_or_else(PoisonError::into_inner).download = Some(path);
-		Ok(())
-	}
-
-	/// Where a download that starts now goes. None expected: it isn't the user's.
-	pub(crate) fn take_download(&self) -> Option<PathBuf> {
-		self.0.lock().unwrap_or_else(PoisonError::into_inner).download.take()
-	}
-
 	/// Removes what unfinished saves left.
 	pub(crate) fn close(&self) {
 		let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -241,8 +227,6 @@ mod tests {
 		let files = Files::default();
 		assert!(files.read(1).is_err());
 		assert!(files.begin(7).is_err());
-		assert!(files.expect_download(1).is_err());
-		assert_eq!(files.take_download(), None);
 	}
 
 	#[cfg(unix)]

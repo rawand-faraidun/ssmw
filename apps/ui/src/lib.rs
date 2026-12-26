@@ -90,9 +90,11 @@ mod settings;
 mod settings_page;
 mod share_transfer;
 mod shell;
+mod shortcuts;
 mod spatial;
 mod spatial_view;
 mod steps;
+mod system_menu;
 mod table_export;
 mod templates;
 mod user_page;
@@ -115,5 +117,6 @@ pub(crate) const BUILD: &str = match option_env!("SSMW_BUILD") {
 pub fn start() {
 	console_error_panic_hook::set_once();
 	settings::first_paint();
+	shortcuts::begin();
 	language::begin(|| leptos::mount::mount_to_body(auth::Gate));
 }

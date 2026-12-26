@@ -32,7 +32,7 @@ pub(crate) enum Top {
 	All,
 }
 
-const NAMES: [(Top, &str); 7] = [
+pub(crate) const NAMES: [(Top, &str); 7] = [
 	(Top::File, n!("File")),
 	(Top::Edit, n!("Edit")),
 	(Top::View, n!("View")),
@@ -239,7 +239,7 @@ fn languages(actions: ShellActions) -> Vec<MenuItem> {
 }
 
 #[allow(clippy::too_many_lines, reason = "one list per menu, read top to bottom")]
-fn items(top: Top, actions: ShellActions) -> Vec<MenuItem> {
+pub(crate) fn items(top: Top, actions: ShellActions) -> Vec<MenuItem> {
 	let docs = use_documents();
 	let open = use_open_servers();
 	let can_write = use_context::<Role>().is_some_and(Role::can_write);
@@ -397,7 +397,10 @@ fn items(top: Top, actions: ShellActions) -> Vec<MenuItem> {
 				.checked(output.is_some_and(|o| o.get_untracked() == to))
 			};
 			vec![
-				act("play", t!("Execute"), Action::Execute).keys("F5").enabled(ready),
+				act("play", t!("Execute"), Action::Execute)
+					// The system's menu bar can't show F5 (`shortcuts::accelerator`).
+					.keys(if crate::platform::menu_of_the_system() { "Ctrl E" } else { "F5" })
+					.enabled(ready),
 				act("square", t!("Stop"), Action::Stop)
 					.keys("Alt Break")
 					.enabled(window.is_some_and(|w| w.running.get_untracked())),
@@ -461,6 +464,7 @@ fn items(top: Top, actions: ShellActions) -> Vec<MenuItem> {
 			list.push(MenuItem::Rule);
 			list.push(
 				MenuItem::new("x", t!("Close"), move || docs.request_close(current))
+					.keys(if crate::platform::every_key() { "Ctrl F4" } else { "" })
 					.enabled(here.iter().any(|d| d.id == current)),
 			);
 			list

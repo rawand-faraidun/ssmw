@@ -58,7 +58,7 @@ const PROFILE: &[Stat] = &[
 const TIME: &[Stat] = &[
 	(n!("Time to the first row (ms)"), |t| t.first_row_ms),
 	(n!("Execution time on the server (ms)"), |t| Some(t.server_ms)),
-	(n!("Total time in the browser (ms)"), |t| Some(t.total_ms)),
+	(n!("Total time in the window (ms)"), |t| Some(t.total_ms)),
 	(n!("Network and drawing (ms)"), |t| {
 		Some((t.total_ms - t.server_ms).max(0.0))
 	}),

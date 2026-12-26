@@ -5015,6 +5015,8 @@ dependencies = [
  "keyring-core",
  "mimalloc",
  "notify-rust",
+ "objc2-app-kit",
+ "objc2-foundation",
  "open",
  "serde",
  "serde_json",

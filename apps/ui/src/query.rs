@@ -1174,10 +1174,13 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 		}
 	};
 	let cancel_keys = window_event_listener(leptos::ev::keydown, move |ev| {
-		if ev.alt_key()
-			&& matches!(ev.key().as_str(), "Pause" | "Cancel")
-			&& (running.get_untracked().is_some() || detached.get_untracked())
-		{
+		// A Mac's keyboard has no Break: Cmd+.
+		let stop = match ev.key().as_str() {
+			"Pause" | "Cancel" => ev.alt_key(),
+			"." => ev.meta_key(),
+			_ => false,
+		};
+		if stop && (running.get_untracked().is_some() || detached.get_untracked()) {
 			ev.prevent_default();
 			stop_script();
 		}
@@ -1275,7 +1278,8 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 				ev.prevent_default();
 				template_values.set(true);
 			}
-			"m" | "M" => {
+			// Cmd+M makes a window small where the system has the menu bar.
+			"m" | "M" if !(ev.meta_key() && crate::platform::menu_of_the_system()) => {
 				ev.prevent_default();
 				actual_plan.update(|on| *on = !*on);
 			}
@@ -1369,6 +1373,7 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 		Action::Options => show_options.set(true),
 		Action::ChangeConnection => change_connection.set(true),
 		Action::TemplateValues => template_values.set(true),
+		Action::Run(sql) => run((sql.to_owned(), 0)),
 		Action::Editor(name) => editor.command(name),
 	});
 	files.set_value(Some(act));

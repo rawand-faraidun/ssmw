@@ -124,7 +124,7 @@ pub(crate) fn Shell(
 			ev.prevent_default();
 			docs.request_refresh();
 		}
-		"PageUp" | "PageDown" if ev.ctrl_key() && ev.alt_key() => {
+		"PageUp" | "PageDown" if (ev.ctrl_key() || ev.meta_key()) && ev.alt_key() => {
 			ev.prevent_default();
 			let list = workspaces();
 			let here = list
@@ -150,7 +150,7 @@ pub(crate) fn Shell(
 			ev.prevent_default();
 			layout.toggle_explorer();
 		}
-		"F4" if crate::layout::Layout::properties_fit() => {
+		"F4" if !ev.ctrl_key() && crate::layout::Layout::properties_fit() => {
 			ev.prevent_default();
 			layout.toggle_properties();
 		}
@@ -159,7 +159,7 @@ pub(crate) fn Shell(
 			open_details();
 		}
 		// Ctrl+T (SSMS) opens a browser tab: Ctrl+Alt+F instead.
-		"f" | "F" if ev.ctrl_key() && ev.alt_key() => {
+		_ if (ev.ctrl_key() || ev.meta_key()) && ev.alt_key() && ev.code() == "KeyF" => {
 			if let Some(connection) = docs.current.get_untracked() {
 				ev.prevent_default();
 				docs.open_find(connection);
@@ -211,7 +211,7 @@ pub(crate) fn Shell(
 	});
 	// SSMS's Ctrl+N opens a browser window: Ctrl+Alt+N (by code: Option+N types a character on a Mac).
 	let new_query_keys = window_event_listener(leptos::ev::keydown, move |ev| {
-		if ev.ctrl_key()
+		if (ev.ctrl_key() || ev.meta_key())
 			&& ev.alt_key()
 			&& let Some(change) = crate::settings::zoom_key(&ev.key())
 		{
@@ -224,6 +224,7 @@ pub(crate) fn Shell(
 		}
 	});
 	on_cleanup(move || new_query_keys.remove());
+	crate::shortcuts::listen(docs, new_query);
 	let in_server = move || docs.current.get().is_some();
 	let speak = Callback::new(move |tag: &'static str| {
 		let go = move || settings.speak(api, tag);
@@ -245,7 +246,7 @@ pub(crate) fn Shell(
 		} else {
 			Question::new(
 				t!(
-					"Change the language? The page starts again and disconnects from every server. Scripts in query windows are kept in this browser."
+					"Change the language? The page starts again and disconnects from every server. Scripts in query windows are kept."
 				),
 				t!("Change language"),
 			)
@@ -443,8 +444,11 @@ pub(crate) fn Shell(
 				</Show>
 			</nav>
 			<header class="menubar">
-				<MenuNames open=opened_menu />
-				<div class="menubar-search">
+				{if crate::platform::menu_of_the_system() {
+					crate::lazy::system_menu(actions).into_any()
+				} else {
+					view! { <MenuNames open=opened_menu /> }.into_any()
+				}} <div class="menubar-search">
 					<button aria-haspopup="dialog" title=t!("Search everything (F1)") on:click=move |_| palette.set(true)>
 						{icon("search")}
 						<span class="grow">{t!("Find an object, command or setting")}</span>
@@ -472,8 +476,7 @@ pub(crate) fn Shell(
 					on:click=move |ev| crate::menubar::open_under(opened_menu, Top::Theme, ev.current_target())
 				>
 					{icon("sun-moon")}
-				</button>
-				<Bell />
+				</button> <Bell />
 			</header>
 			<Show when=move || { open.with(|o| o.len() > 1) }>
 				<WorkspaceTabs docs=docs open=open />
@@ -776,7 +779,7 @@ fn DocumentTabs(docs: Documents, new_query: Callback<()>, can_query: bool) -> im
 				<button
 					class="icon-only"
 					aria-label=t!("New Query")
-					title=t!("New Query on this server (Ctrl+Alt+N)")
+					title=format!("{} ({})", t!("New Query on this server"), ssmw_ui_kit::key_label("Ctrl Alt N"))
 					on:click=move |_| new_query.run(())
 				>
 					{icon("plus")}

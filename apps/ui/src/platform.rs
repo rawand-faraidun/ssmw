@@ -16,7 +16,7 @@ extern "C" {
 	#[wasm_bindgen(method)]
 	fn save(this: &App, name: &str, kind: &JsValue, blob: &web_sys::Blob) -> Promise;
 	#[wasm_bindgen(method)]
-	fn download(this: &App, name: &str) -> Promise;
+	fn download(this: &App, url: &str, name: &str) -> Promise;
 	#[wasm_bindgen(method, js_name = openLink)]
 	fn open_link(this: &App, url: &str);
 	#[wasm_bindgen(method)]
@@ -25,6 +25,12 @@ extern "C" {
 	fn unsaved(this: &App, something: bool);
 	#[wasm_bindgen(method, js_name = closeAnswer)]
 	fn close_answer(this: &App, close: Option<bool>);
+	/// The menu bar of macOS.
+	#[wasm_bindgen(method)]
+	fn menu(this: &App, menu: &JsValue);
+	/// Whether there is one: `system` is `macos`, `windows` or `linux`.
+	#[wasm_bindgen(method, getter)]
+	fn system(this: &App) -> String;
 	#[wasm_bindgen(method)]
 	fn listen(this: &App, name: &str, listener: &Function);
 }
@@ -32,6 +38,32 @@ extern "C" {
 fn app() -> Option<App> {
 	let app = Reflect::get(&window(), &"ssmwApp".into()).ok()?;
 	app.is_object().then(|| app.unchecked_into())
+}
+
+/// Every key reaches the page. A browser keeps some of SSMS's for itself (`shortcuts.rs`).
+pub(crate) fn every_key() -> bool {
+	app().is_some()
+}
+
+/// The system shows the menu bar, so the page doesn't.
+pub(crate) fn menu_of_the_system() -> bool {
+	app().is_some_and(|app| app.system() == "macos")
+}
+
+/// Puts these lists into the system's menu bar (`system_menu.rs`).
+pub(crate) fn show_menu(menu: &JsValue) {
+	if let Some(app) = app() {
+		app.menu(menu);
+	}
+}
+
+/// Runs `choose` with the number of a chosen entry.
+pub(crate) fn on_menu(choose: impl Fn(u32) + 'static) {
+	if let Some(app) = app() {
+		let choose = Closure::<dyn Fn(u32)>::new(choose);
+		app.listen("menu", choose.as_ref().unchecked_ref());
+		choose.forget();
+	}
 }
 
 fn storage() -> Option<web_sys::Storage> {
@@ -124,22 +156,18 @@ pub(crate) fn download(url: String, name: String) {
 		return;
 	};
 	spawn_local(async move {
-		match JsFuture::from(app.download(&name)).await {
-			Ok(answer) => {
-				if let Saved::At(place) = chosen(&answer) {
-					let file = name.clone();
-					let ended = Closure::once_into_js(move |worked: bool| {
-						if worked {
-							crate::notices::tell(crate::notices::Kind::Ok, &t!("{name} was saved", name = file), &place);
-						} else {
-							not_saved(&file, t!("The download stopped."));
-						}
-					});
-					app.listen("downloaded", ended.unchecked_ref());
-					follow(&url, &name);
-				}
+		match JsFuture::from(app.download(&url, &name))
+			.await
+			.map(|answer| chosen(&answer))
+		{
+			Ok(Saved::At(place)) => {
+				crate::notices::tell(crate::notices::Kind::Ok, &t!("{name} was saved", name = name), &place);
 			}
-			Err(error) => not_saved(&name, &reason(&error)),
+			Ok(_) => {}
+			Err(error) => not_saved(
+				&name,
+				error.as_string().as_deref().unwrap_or(t!("The download stopped.")),
+			),
 		}
 	});
 }
