@@ -16,5 +16,5 @@ esac
 # As the caller, so that what the tests write here isn't root's.
 exec docker run --rm --init --ipc=host --network "${E2E_NETWORK:-host}" --user "$(id -u):$(id -g)" \
 	-v "$PWD:/e2e" -w /e2e -e HOME=/tmp -e CI -e BASE_URL -e SSMW_E2E_SQL_SERVER -e SSMW_E2E_USER -e SSMW_E2E_PASSWORD \
-	-e MSSQL_SA_PASSWORD "$image" \
+	-e MSSQL_SA_PASSWORD -e SSMW_E2E_SETUP_URL -e SSMW_E2E_PROXIED -e SSMW_E2E_READ_ONLY_URL "$image" \
 	sh -c 'npm ci --ignore-scripts --no-audit --no-fund >/dev/null && exec npx playwright test "$@"' e2e "$@"

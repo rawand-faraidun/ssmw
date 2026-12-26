@@ -37,7 +37,7 @@ fmt: ## Format everything (cargo xtask fmt)
 e2e: ## Browser tests, against an SSMW of their own and the dev SQL Server (not while `cargo xtask dev` runs)
 	@status=0; for browser in chromium webkit; do \
 		$(COMPOSE) up -d --wait --force-recreate e2e || exit 1; \
-		E2E_NETWORK=ssmw-dev_default BASE_URL=http://e2e:8080 tests/e2e/run.sh --project $$browser || status=1; \
+		E2E_NETWORK=ssmw-dev_default BASE_URL=http://e2e:8080 tests/e2e/run.sh --project=$$browser || status=1; \
 	done; $(COMPOSE) rm -sf e2e; exit $$status
 
 shell: ## A shell in the dev image

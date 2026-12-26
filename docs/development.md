@@ -133,4 +133,6 @@ the first.
   themselves when unset.
 - Browser tests: `make e2e` starts an SSMW for them, with sign-in on and the dev SQL Server, and runs Playwright in its
   image, in Chromium and in WebKit (a fresh SSMW for each: settings are kept on the server). `tests/e2e/run.sh` runs them against any SSMW; its first lines say what to set.
+  `tests/e2e/modes.sh` tests what needs an SSMW started in another way, with an image that is there: the first
+  administrator, a sign-in proxy, read-only.
 - CI runs SQL Server 2025 on PRs and 2017/2019/2022/2025 nightly.

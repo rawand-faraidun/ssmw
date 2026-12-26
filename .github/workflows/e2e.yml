@@ -95,7 +95,12 @@ jobs:
           BASE_URL: http://localhost:8080
           SSMW_E2E_SQL_SERVER: localhost,1433
           BROWSER: ${{ matrix.browser }}
-        run: tests/e2e/run.sh --project "$BROWSER"
+        run: tests/e2e/run.sh "--project=$BROWSER"
+      - name: Playwright, ways to sign in
+        env:
+          BROWSERS: ${{ matrix.browser }}
+          IMAGE: ssmw:e2e
+        run: tests/e2e/modes.sh
       - name: SSMW log
         if: failure()
         run: docker logs ssmw

@@ -328,10 +328,11 @@ const mouse = {
 		mouse.held = null
 	}
 }
-// What a page copies outside a real click goes nowhere, and the clipboard is the user's: tell the test, copy nothing.
+// These clicks aren't real ones, so a page may not copy, and on a Mac the clipboard is the user's: tell the test, copy
+// nothing. The smoke test copies with real keys.
 const reallyCopy = Document.prototype.execCommand
 Document.prototype.execCommand = function (command, ...more) {
-	if (command !== 'copy' || !mac()) return reallyCopy.call(this, command, ...more)
+	if (command !== 'copy') return reallyCopy.call(this, command, ...more)
 	const event = new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: new DataTransfer() })
 	active()?.dispatchEvent(event)
 	return true

@@ -18,13 +18,18 @@ export const inApp = process.env.SSMW_E2E_APP === '1'
 export const withShare = !inApp || process.env.SSMW_E2E_SHARE === '1'
 
 export async function signIn(page: Page) {
-	await page.goto('/')
 	if (inApp) {
+		await page.goto('/')
 		await expect(page.locator('.statusbar')).toContainText('Ready', { timeout: 15_000 })
 		return
 	}
-	await page.getByLabel('User name').fill(admin.user)
-	await page.getByLabel('Password').fill(admin.password)
+	await signInAs(page, admin.user, admin.password)
+}
+
+export async function signInAs(page: Page, user: string, password: string) {
+	await page.goto('/')
+	await page.getByLabel('User name').fill(user)
+	await page.getByLabel('Password').fill(password)
 	await page.getByRole('button', { name: 'Sign in' }).click()
 	await expect(page.locator('.statusbar')).toContainText('Ready', { timeout: 15_000 })
 }
