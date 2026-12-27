@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 use ssmw_domain::RegistrationId;
-use ssmw_domain::connection::{OwnUser, ServerGroup, ServerRegistration};
+use ssmw_domain::connection::{Offers, ServerGroup, ServerRegistration};
 use ssmw_domain::objects::ObjectNode;
 use ssmw_domain::query::{ExecSummary, HistoryEntry, QueryEvent};
 use ssmw_domain::server::ServerInfo as SqlServerInfo;
@@ -90,8 +90,8 @@ pub enum ServerFrame {
 pub struct ServerInfo {
 	pub version: String,
 	pub build: String,
-	/// Set when SSMW can sign in to SQL Server as the user of the computer it runs on.
-	pub own_user: Option<OwnUser>,
+	/// How this one can sign in to SQL Server.
+	pub offers: Offers,
 }
 
 /// Identifies an open SQL Server connection within one browser tab.
@@ -175,6 +175,11 @@ pub enum Reply {
 	TestFailed {
 		stage: ssmw_domain::connection::ConnectStage,
 		message: String,
+	},
+	/// What the user does to sign in to Microsoft Entra; [`CatalogCall::EntraWait`] says when they did.
+	EntraPrompt {
+		id: u32,
+		prompt: ssmw_domain::entra::Prompt,
 	},
 	/// Find object's matches, and whether there were more than shown.
 	Found(Vec<ObjectNode>, bool),
@@ -545,7 +550,10 @@ mod tests {
 			server: ServerInfo {
 				version: "0.0.0".into(),
 				build: "dev".into(),
-				own_user: Some(OwnUser::Kerberos),
+				offers: Offers {
+					own_user: Some(ssmw_domain::connection::OwnUser::Kerberos),
+					managed_identity: true,
+				},
 			},
 			resume: "token".into(),
 			resumed: false,

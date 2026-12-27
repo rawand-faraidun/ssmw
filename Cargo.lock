@@ -2372,6 +2372,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyper-tls"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "70206fc6890eaca9fde8a0bf71caa2ddfc9fe045ac9e5c70df101a7dbde866e0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "native-tls",
+ "tokio",
+ "tokio-native-tls",
+ "tower-service",
+]
+
+[[package]]
 name = "hyper-util"
 version = "0.1.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4390,9 +4406,11 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-rustls",
+ "hyper-tls",
  "hyper-util",
  "js-sys",
  "log",
+ "native-tls",
  "percent-encoding",
  "pin-project-lite",
  "rustls",
@@ -4400,8 +4418,10 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
+ "tokio-native-tls",
  "tokio-rustls",
  "tokio-util",
  "tower",
@@ -5184,6 +5204,21 @@ dependencies = [
 [[package]]
 name = "ssmw-adapter-entra"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "getrandom 0.4.3",
+ "openssl",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "ssmw-application",
+ "ssmw-domain",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "ssmw-adapter-http"
@@ -5197,6 +5232,7 @@ dependencies = [
  "rustix",
  "serde",
  "ssmw-adapter-crypto",
+ "ssmw-adapter-entra",
  "ssmw-adapter-mssql",
  "ssmw-adapter-sqlite",
  "ssmw-application",
@@ -5309,6 +5345,7 @@ dependencies = [
  "brotli",
  "sha2 0.11.1",
  "ssmw-adapter-crypto",
+ "ssmw-adapter-entra",
  "ssmw-adapter-http",
  "ssmw-adapter-mssql",
  "ssmw-adapter-sqlite",

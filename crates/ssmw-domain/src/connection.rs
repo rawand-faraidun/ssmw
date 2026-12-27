@@ -84,7 +84,7 @@ pub enum AuthMethod {
 	Windows { user: String },
 	/// Microsoft Entra ID with user name and password.
 	EntraPassword { user: String },
-	/// Microsoft Entra ID interactive sign-in with MFA, through the device-code flow.
+	/// The user signs in to Microsoft Entra ID themselves (with MFA): in the browser, or anywhere with a code.
 	EntraInteractive {
 		user_hint: Option<String>,
 		tenant: Option<String>,
@@ -100,14 +100,25 @@ pub enum AuthMethod {
 	WindowsUser,
 }
 
-/// How SQL Server recognizes the user of the computer SSMW runs on. Only where SSMW is that user's own program: a
-/// server that many people use would sign everybody in as the account it runs under.
+/// How SQL Server recognizes the user of the computer SSMW runs on. Only where SSMW is that user's own program, or was
+/// told to: a server that many people use signs everybody in as one account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OwnUser {
 	/// The Windows account. Local databases and named pipes can be reached too.
 	Windows,
 	/// The Kerberos ticket the user got (`kinit`), on macOS and Linux.
 	Kerberos,
+	/// The account a shared SSMW was given (a Kerberos keytab): everybody who uses it signs in as that.
+	Service,
+}
+
+/// The ways to sign in to SQL Server that not every SSMW has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offers {
+	/// As the user of the computer SSMW runs on.
+	pub own_user: Option<OwnUser>,
+	/// As the computer itself, with its managed identity.
+	pub managed_identity: bool,
 }
 
 impl AuthMethod {
@@ -119,9 +130,19 @@ impl AuthMethod {
 		)
 	}
 
-	/// Whether a secret for this method may be remembered.
+	/// Whether something secret of this method may be remembered: what the user typed, or that they are signed in to
+	/// Microsoft Entra.
 	pub const fn can_remember_secret(&self) -> bool {
-		self.needs_secret() && !matches!(self, Self::EntraAccessToken)
+		matches!(self, Self::EntraInteractive { .. }) || (self.needs_secret() && !matches!(self, Self::EntraAccessToken))
+	}
+
+	/// Whether a secret kept for `self` is of use to `other` as well. It must never go where it wasn't meant for: a
+	/// password to Microsoft Entra, or what Entra gave to a SQL Server.
+	pub fn shares_secret_with(&self, other: &Self) -> bool {
+		if matches!(self, Self::EntraInteractive { .. }) {
+			return self == other;
+		}
+		std::mem::discriminant(self) == std::mem::discriminant(other)
 	}
 
 	/// The user name shown on tiles and status bars.
@@ -392,6 +413,15 @@ mod tests {
 		assert!(AuthMethod::EntraAccessToken.needs_secret());
 		assert!(!AuthMethod::EntraAccessToken.can_remember_secret());
 		assert!(!AuthMethod::WindowsUser.needs_secret());
+		let entra = |hint: &str| AuthMethod::EntraInteractive {
+			user_hint: Some(hint.to_owned()),
+			tenant: None,
+		};
+		assert!(entra("a@b.c").can_remember_secret());
+		let sql = |user: &str| AuthMethod::SqlServer { user: user.to_owned() };
+		assert!(sql("sa").shares_secret_with(&sql("app")));
+		assert!(!sql("sa").shares_secret_with(&entra("a@b.c")));
+		assert!(!entra("a@b.c").shares_secret_with(&entra("d@b.c")));
 		assert!(
 			!AuthMethod::EntraInteractive {
 				user_hint: None,

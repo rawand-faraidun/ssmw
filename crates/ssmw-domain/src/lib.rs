@@ -16,6 +16,7 @@ pub mod database;
 pub mod database_user;
 pub mod design;
 pub mod edit;
+pub mod entra;
 pub mod governor;
 mod id;
 pub mod identity;

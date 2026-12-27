@@ -15,6 +15,8 @@ use std::time::Duration;
 pub use crate::key::KEY_FILE;
 pub use axum::http::HeaderName;
 use ssmw_adapter_crypto::{Argon2Hasher, KeySource, OsIds, PassphraseBundle, SystemClock, Vault};
+use ssmw_adapter_entra::EntraClient;
+pub use ssmw_adapter_entra::EntraOptions;
 use ssmw_adapter_http::{Door, HttpConfig, Services, Stop, router};
 use ssmw_adapter_mssql::{MssqlBrowser, MssqlFactory, in_container};
 use ssmw_adapter_sqlite::SqliteStore;
@@ -26,6 +28,7 @@ use ssmw_application::backups::Backups;
 use ssmw_application::catalog::Catalog;
 use ssmw_application::connections::Connections;
 use ssmw_application::diagnostics::Diagnostics;
+use ssmw_application::entra::{Entra, WithTokens};
 use ssmw_application::explorer::Explorer;
 use ssmw_application::ports::{IdGenerator as _, QueryHistory, SecretVault, SqlSessionFactory};
 use ssmw_application::queries::{HistoryOff, QueryDeps, QueryLimits, QueryService};
@@ -37,6 +40,7 @@ use ssmw_application::targets::{Cidr, TargetPolicy};
 use ssmw_application::transfer::Transfer;
 use ssmw_domain::Secret;
 use ssmw_domain::audit::AuditLevel;
+use ssmw_domain::connection::{Offers, OwnUser};
 use ssmw_domain::identity::Role;
 use ssmw_protocol::ServerInfo;
 use tokio::net::TcpListener;
@@ -129,6 +133,7 @@ impl SignIn {
 
 /// Everything a product decides about its SSMW.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools, reason = "settings, each on its own")]
 pub struct HostConfig {
 	/// SSMW's own data (SQLite file, key file, lock). Made when missing, closed to other users of the computer.
 	pub data_dir: PathBuf,
@@ -158,6 +163,12 @@ pub struct HostConfig {
 	pub query_timeout: Option<Duration>,
 	/// How long a page's connections wait for it to come back.
 	pub session_grace: Duration,
+	/// How people sign in to Microsoft Entra.
+	pub entra: EntraOptions,
+	/// Whether every login may sign in as the computer SSMW runs on (Azure's managed identity).
+	pub managed_identity: bool,
+	/// Whether every login may sign in as SSMW's own Windows account (Kerberos, from a keytab).
+	pub kerberos: bool,
 }
 
 impl HostConfig {
@@ -180,6 +191,9 @@ impl HostConfig {
 			max_rows: 10_000_000,
 			query_timeout: None,
 			session_grace: Duration::from_secs(300),
+			entra: EntraOptions::default(),
+			managed_identity: false,
+			kerberos: false,
 		}
 	}
 }
@@ -248,6 +262,9 @@ const LAST_CALLS: Duration = Duration::from_secs(5);
 
 /// Opens the data folder and serves SSMW on `listener`.
 pub async fn start(listener: TcpListener, config: HostConfig) -> Result<Running, String> {
+	if config.kerberos && cfg!(target_env = "musl") {
+		return Err("SSMW_KERBEROS needs the image with Kerberos in it (its tags end in `-kerberos`)".into());
+	}
 	let addr = listener.local_addr().map_err(|e| e.to_string())?;
 	make_private(&config.data_dir)?;
 	let hold = key::hold(&config.data_dir)?;
@@ -270,7 +287,14 @@ pub async fn start(listener: TcpListener, config: HostConfig) -> Result<Running,
 			server_info: ServerInfo {
 				version: VERSION.to_owned(),
 				build: BUILD.to_owned(),
-				own_user: door.is_some().then(ssmw_adapter_mssql::own_user),
+				offers: Offers {
+					own_user: if door.is_some() {
+						Some(ssmw_adapter_mssql::own_user())
+					} else {
+						config.kerberos.then_some(OwnUser::Service)
+					},
+					managed_identity: config.managed_identity,
+				},
 			},
 			assets: &embedded::ASSETS,
 			csp_script_hashes: embedded::CSP_SCRIPT_HASHES,
@@ -389,8 +413,20 @@ async fn prepare(config: &HostConfig) -> Result<(Services, Bootstrap), String> {
 	let factory = MssqlFactory::new(config.targets.clone(), config.loopback_alias.clone());
 	// Only an app of one person signs in as that person.
 	let own_user = matches!(config.sign_in, SignIn::OwnWindows);
-	let factory: Arc<dyn SqlSessionFactory> = Arc::new(if own_user { factory.for_own_user() } else { factory });
-	let connections = Arc::new(Connections::new(Arc::clone(&catalog), Arc::clone(&factory)));
+	let factory = match (own_user, config.kerberos) {
+		(true, _) => factory.for_own_user(),
+		(false, true) => factory.for_service_account(),
+		(false, false) => factory,
+	};
+	let service = EntraClient::new(config.entra.clone()).map_err(|e| format!("Microsoft Entra: {e}"))?;
+	// Its page comes back to this computer, so the browser has to be on it.
+	let entra = Arc::new(Entra::new(Arc::new(service), own_user, config.managed_identity));
+	let factory: Arc<dyn SqlSessionFactory> = Arc::new(WithTokens::new(Arc::clone(&entra), Arc::new(factory)));
+	let connections = Arc::new(Connections::new(
+		Arc::clone(&catalog),
+		Arc::clone(&factory),
+		Arc::clone(&entra),
+	));
 	let history: Arc<dyn QueryHistory> = if config.query_history {
 		store.clone()
 	} else {
@@ -423,7 +459,8 @@ async fn prepare(config: &HostConfig) -> Result<(Services, Bootstrap), String> {
 		.await
 		.map_err(|e| format!("bootstrap: {e}"))?;
 
-	let transfer = Arc::new(Transfer::new(Arc::clone(&catalog), Arc::new(PassphraseBundle)).for_own_user(own_user));
+	let transfer =
+		Arc::new(Transfer::new(Arc::clone(&catalog), Arc::new(PassphraseBundle)).for_own_user(own_user || config.kerberos));
 	let settings = Arc::new(Settings::new(store.clone(), Arc::new(SystemClock)));
 	let scripts = Arc::new(Scripts::new(store, vault, Arc::new(SystemClock), Arc::new(OsIds)));
 	// One adapter answers every SQL Server port.
@@ -433,6 +470,7 @@ async fn prepare(config: &HostConfig) -> Result<(Services, Bootstrap), String> {
 			auth,
 			catalog,
 			connections,
+			entra,
 			explorer: Arc::new(Explorer::new(sql_server.clone())),
 			backups: Arc::new(Backups::new(sql_server.clone())),
 			diagnostics: Arc::new(Diagnostics::new(sql_server.clone())),

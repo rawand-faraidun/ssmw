@@ -7,15 +7,16 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use ssmw_domain::connection::{
 	ApplicationIntent, AuthMethod, ConnectStage, ConnectionOptions, EncryptMode, EnvironmentKind, EnvironmentTag,
-	LoginProfile, OwnUser, Rgb, ServerGroup, ServerRegistration,
+	LoginProfile, Offers, Rgb, ServerGroup, ServerRegistration,
 };
 use ssmw_domain::server::ServerInfo;
 use ssmw_domain::{GroupId, Id, LoginProfileId, Name, RegistrationId, Secret, ServerAddress, connection_string};
 use ssmw_protocol::{CatalogCall, Reply};
 use ssmw_ui_kit::{icon, takes_focus};
 
+use super::entra::{self, AskEntra, EntraAsk};
 use super::sign_in;
-use crate::connection::{own_user, use_link};
+use crate::connection::{offers, use_link};
 use crate::workspace::{environment_badge, environment_class};
 
 /// What the editor needs from the page it is on.
@@ -34,6 +35,7 @@ struct LoginDraft {
 	label: String,
 	method: String,
 	user: String,
+	directory: String,
 	/// A sign-in this form has no fields for (saved by an import): kept as it is while `method` is `other`.
 	kept: Option<AuthMethod>,
 	password: String,
@@ -43,13 +45,14 @@ struct LoginDraft {
 }
 
 impl LoginDraft {
-	fn from_profile(l: &LoginProfile, own_user: Option<OwnUser>) -> Self {
-		let (method, user) = sign_in::method_of(&l.auth, own_user);
+	fn from_profile(l: &LoginProfile, offers: Offers) -> Self {
+		let (method, user, directory) = sign_in::method_of(&l.auth, offers);
 		Self {
 			id: l.id,
 			label: l.label.to_string(),
 			method: method.into(),
 			user,
+			directory,
 			kept: (method == sign_in::OTHER).then(|| l.auth.clone()),
 			password: String::new(),
 			remember: l.remember_secret,
@@ -58,12 +61,13 @@ impl LoginDraft {
 		}
 	}
 
-	fn blank(own_user: Option<OwnUser>) -> Self {
+	fn blank(offers: Offers) -> Self {
 		Self {
 			id: LoginProfileId(Id::from_u128(0)),
 			label: String::new(),
-			method: sign_in::usual(own_user).into(),
+			method: sign_in::usual(offers).into(),
 			user: String::new(),
+			directory: String::new(),
 			kept: None,
 			password: String::new(),
 			remember: true,
@@ -75,10 +79,10 @@ impl LoginDraft {
 	fn to_profile(&self) -> Result<LoginProfile, String> {
 		let auth = match self.method.as_str() {
 			sign_in::OTHER => self.kept.clone().ok_or(t!("choose how to sign in"))?,
-			method => sign_in::auth_of(method, &self.user),
+			method => sign_in::auth_of(method, &self.user, &self.directory),
 		};
-		if sign_in::has_name(&self.method) && self.user.trim().is_empty() {
-			return Err(t!("every login needs a user name").into());
+		if let Some(missing) = sign_in::missing(&self.method, &self.user, &self.directory) {
+			return Err(missing.into());
 		}
 		let label = if self.label.trim().is_empty() {
 			auth.display_user()
@@ -134,7 +138,7 @@ pub(crate) fn ServerEditor(
 	place: EditorPlace,
 ) -> impl IntoView {
 	let link = use_link();
-	let own_user = own_user();
+	let offers = offers();
 	let base_id = existing.as_ref().map_or(RegistrationId(Id::from_u128(0)), |b| b.id);
 	let o = existing.as_ref().map(|s| s.options.clone()).unwrap_or_default();
 	let name = RwSignal::new(existing.as_ref().map(|s| s.name.to_string()).unwrap_or_default());
@@ -180,8 +184,8 @@ pub(crate) fn ServerEditor(
 	let read_only = RwSignal::new(matches!(o.application_intent, ApplicationIntent::ReadOnly));
 	let msf = RwSignal::new(o.multi_subnet_failover);
 	let logins = RwSignal::new(existing.as_ref().map_or_else(
-		|| vec![LoginDraft::blank(own_user)],
-		|s| s.logins.iter().map(|l| LoginDraft::from_profile(l, own_user)).collect(),
+		|| vec![LoginDraft::blank(offers)],
+		|s| s.logins.iter().map(|l| LoginDraft::from_profile(l, offers)).collect(),
 	));
 	let default_login = RwSignal::new(
 		existing
@@ -264,7 +268,7 @@ pub(crate) fn ServerEditor(
 		let secrets = drafts
 			.iter()
 			.enumerate()
-			.filter(|(_, d)| !d.password.is_empty())
+			.filter(|(_, d)| !d.password.is_empty() && sign_in::has_secret(&d.method))
 			.map(|(i, d)| (u32::try_from(i).unwrap_or_default(), Secret(d.password.clone())))
 			.collect();
 		let default = profiles.get(default_login.get_untracked()).map(|l| l.id);
@@ -307,6 +311,8 @@ pub(crate) fn ServerEditor(
 			let _ = saving.try_set(false);
 		});
 	};
+	let ask_entra = use_context::<AskEntra>();
+	let again = StoredValue::new(None::<Callback<()>>);
 	let test = move || {
 		let (server, secrets) = match build() {
 			Ok(v) => v,
@@ -320,6 +326,7 @@ pub(crate) fn ServerEditor(
 		error.set(None);
 		test_run.set(Test::Running);
 		spawn_local(async move {
+			let (address, auth) = (server.address.clone(), login.auth.clone());
 			let call = CatalogCall::TestConnection {
 				address: server.address,
 				options: server.options,
@@ -327,6 +334,17 @@ pub(crate) fn ServerEditor(
 				secret,
 			};
 			let found = match link.call(call).await {
+				Err(e) if entra::needed(&e.message) => {
+					if let Some(AskEntra(ask)) = ask_entra {
+						let then = Callback::new(move |()| {
+							if let Some(test) = again.try_get_value().flatten() {
+								test.run(());
+							}
+						});
+						ask.run(EntraAsk { address, auth, then });
+					}
+					Test::None
+				}
 				Ok(Reply::Tested(info)) => Test::Worked(Box::new(info)),
 				Ok(Reply::TestFailed { stage, message }) => Test::Failed(stage, message),
 				Ok(_) => Test::None,
@@ -335,6 +353,7 @@ pub(crate) fn ServerEditor(
 			let _ = test_run.try_set(found);
 		});
 	};
+	again.set_value(Some(Callback::new(move |()| test())));
 	// A pasted connection string fills in what it says.
 	let fill_in = move |text: String| {
 		let parsed = connection_string::interpret(&text);
@@ -352,7 +371,7 @@ pub(crate) fn ServerEditor(
 		app_name.set(o.application_name);
 		read_only.set(matches!(o.application_intent, ApplicationIntent::ReadOnly));
 		msf.set(o.multi_subnet_failover);
-		let (method, user) = sign_in::method_of(&parsed.auth, own_user);
+		let (method, user, directory) = sign_in::method_of(&parsed.auth, offers);
 		test_run.set(Test::None);
 		// Its secret belongs to another kind of sign-in: never sent as a SQL Server password.
 		if method == sign_in::OTHER {
@@ -364,6 +383,7 @@ pub(crate) fn ServerEditor(
 			if let Some(d) = l.get_mut(default_login.get_untracked()) {
 				d.method = method.into();
 				d.user = user;
+				d.directory = directory;
 				d.password = parsed.password.map(Secret::into_inner).unwrap_or_default();
 				d.database = parsed.database.unwrap_or_default();
 			}
@@ -398,11 +418,12 @@ pub(crate) fn ServerEditor(
 	let current = move || {
 		logins
 			.with(|l| l.get(default_login.get()).cloned())
-			.unwrap_or_else(|| LoginDraft::blank(own_user))
+			.unwrap_or_else(|| LoginDraft::blank(offers))
 	};
 	let shown_login = move || match current() {
 		d if d.method == sign_in::ENTRA_TOKEN => t!("Entra token").to_owned(),
 		d if d.method == sign_in::OWN_USER => t!("Windows account").to_owned(),
+		d if d.user.trim().is_empty() && d.method.starts_with("entra") => t!("Microsoft Entra").to_owned(),
 		d if d.user.trim().is_empty() => t!("Login").to_owned(),
 		d => d.user,
 	};
@@ -635,7 +656,7 @@ pub(crate) fn ServerEditor(
 						<For each=others key=|i| *i let:i>
 							<LoginRow index=i logins=logins default_login=default_login />
 						</For>
-						<button type="button" on:click=move |_| logins.update(|l| l.push(LoginDraft::blank(own_user)))>
+						<button type="button" on:click=move |_| logins.update(|l| l.push(LoginDraft::blank(offers)))>
 							{icon("user-plus")}
 							{t!("Add another login")}
 						</button>
@@ -853,23 +874,34 @@ fn set(
 
 /// How a login signs in, as whom and with what.
 fn login_fields(index: usize, logins: RwSignal<Vec<LoginDraft>>) -> impl IntoView {
-	let own_user = own_user();
+	let offers = offers();
 	let method = field(logins, index, |d| &d.method);
 	let has_secret = move || logins.with(|l| l.get(index).is_some_and(|d| d.has_secret));
 	let visible = RwSignal::new(false);
 	view! {
 		<label class="wide-4">
-			{t!("Sign in with")} <select prop:value=method on:change=set(logins, index, |d, v| d.method = v)>
-				{sign_in::options(own_user)}
+			{t!("Sign in with")}
+			<select
+				prop:value=method
+				on:change=set(
+					logins,
+					index,
+					|d, v| {
+						d.method = v;
+						d.password.clear();
+					},
+				)
+			>
+				{sign_in::options(offers)}
 				<Show when=move || method() == sign_in::OTHER>
 					<option value=sign_in::OTHER>{t!("As saved (not available here)")}</option>
 				</Show>
 			</select>
 		</label>
 		<label class="wide-4">
-			{t!("Login")}
+			{move || sign_in::name_label(&method())}
 			<input
-				placeholder=move || if method() == sign_in::OWN_USER { t!("Whoever is signed in") } else { t!("Login name") }
+				placeholder=move || sign_in::name_hint(&method())
 				autocomplete="off"
 				spellcheck="false"
 				disabled=move || !sign_in::has_name(&method())
@@ -877,9 +909,19 @@ fn login_fields(index: usize, logins: RwSignal<Vec<LoginDraft>>) -> impl IntoVie
 				on:input=set(logins, index, |d, v| d.user = v)
 			/>
 		</label>
-		<div class="wide-4 secret-field">
+		<label class="wide-4" hidden=move || !sign_in::has_directory(&method())>
+			{t!("Directory (tenant)")}
+			<input
+				placeholder=move || sign_in::directory_hint(&method())
+				autocomplete="off"
+				spellcheck="false"
+				prop:value=field(logins, index, |d| &d.directory)
+				on:input=set(logins, index, |d, v| d.directory = v)
+			/>
+		</label>
+		<div class="wide-4 secret-field" hidden=move || method() == sign_in::ENTRA_USER>
 			<label>
-				{move || if method() == sign_in::ENTRA_TOKEN { t!("Token") } else { t!("Password") }}
+				{move || sign_in::secret_label(&method())}
 				<input
 					type=move || if visible.get() { "text" } else { "password" }
 					autocomplete="new-password"
@@ -917,12 +959,9 @@ fn database_field(index: usize, logins: RwSignal<Vec<LoginDraft>>) -> impl IntoV
 }
 
 fn remember_check(index: usize, logins: RwSignal<Vec<LoginDraft>>) -> impl IntoView {
+	let label = move || logins.with(|l| l.get(index).and_then(|d| sign_in::remember_label(&d.method)));
 	view! {
-		<label
-			class="check"
-			title=t!("Kept encrypted on the SSMW server")
-			hidden=move || logins.with(|l| l.get(index).is_some_and(|d| !sign_in::has_name(&d.method)))
-		>
+		<label class="check" title=t!("Kept encrypted on the SSMW server") hidden=move || label().is_none()>
 			<input
 				type="checkbox"
 				prop:checked=move || logins.with(|l| l.get(index).is_some_and(|d| d.remember))
@@ -936,7 +975,7 @@ fn remember_check(index: usize, logins: RwSignal<Vec<LoginDraft>>) -> impl IntoV
 						});
 				}
 			/>
-			{t!("Remember the password")}
+			{label}
 		</label>
 	}
 }

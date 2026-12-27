@@ -8,7 +8,8 @@ use std::time::Duration;
 use ssmw_application::shares::{Share, Shares};
 use ssmw_application::targets::TargetPolicy;
 use ssmw_domain::audit::AuditLevel;
-use ssmw_host::HostConfig;
+use ssmw_domain::entra::is_client_id;
+use ssmw_host::{EntraOptions, HostConfig};
 use tauri::{AppHandle, State, WebviewWindow};
 
 use crate::closing::Then;
@@ -26,6 +27,8 @@ pub(crate) struct Options {
 	/// Seconds a script may run; 0: no limit.
 	query_timeout: u64,
 	allowed_targets: String,
+	/// Empty: Microsoft's own for tools.
+	entra_client_id: String,
 	shares: Vec<Folder>,
 }
 
@@ -48,6 +51,7 @@ impl Default for Options {
 			max_rows: host.max_rows,
 			query_timeout: 0,
 			allowed_targets: "*".to_owned(),
+			entra_client_id: String::new(),
 			shares: Vec::new(),
 		}
 	}
@@ -72,6 +76,10 @@ impl Options {
 		if self.max_rows == 0 {
 			return Err("at least one row is kept".to_owned());
 		}
+		let client_id = self.entra_client_id.trim();
+		if !client_id.is_empty() && !is_client_id(client_id) {
+			return Err(format!("`{client_id}` is not a client ID: that is a GUID"));
+		}
 		Ok((targets, audit))
 	}
 
@@ -86,6 +94,10 @@ impl Options {
 			query_timeout: (self.query_timeout > 0).then(|| Duration::from_secs(self.query_timeout)),
 			targets,
 			shares: self.shares()?,
+			entra: EntraOptions {
+				client_id: Some(self.entra_client_id.clone()),
+				authority: None,
+			},
 			..config
 		})
 	}
@@ -246,6 +258,7 @@ mod tests {
 		assert!(refused(|o| "some".clone_into(&mut o.audit)));
 		assert!(refused(|o| o.max_rows = 0));
 		assert!(refused(|o| o.allowed_targets = "10.0.0.0/99".into()));
+		assert!(refused(|o| o.entra_client_id = "mine".into()));
 		assert!(
 			refused(|o| {
 				o.shares = vec![Folder {

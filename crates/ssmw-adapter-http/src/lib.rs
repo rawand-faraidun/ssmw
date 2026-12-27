@@ -27,6 +27,7 @@ use ssmw_application::backups::Backups;
 use ssmw_application::catalog::Catalog;
 use ssmw_application::connections::Connections;
 use ssmw_application::diagnostics::Diagnostics;
+use ssmw_application::entra::Entra;
 use ssmw_application::explorer::Explorer;
 use ssmw_application::queries::QueryService;
 use ssmw_application::scripts::Scripts;
@@ -79,6 +80,7 @@ pub struct Services {
 	pub auth: Arc<Auth>,
 	pub catalog: Arc<Catalog>,
 	pub connections: Arc<Connections>,
+	pub entra: Arc<Entra>,
 	pub explorer: Arc<Explorer>,
 	pub backups: Arc<Backups>,
 	pub diagnostics: Arc<Diagnostics>,
@@ -100,6 +102,7 @@ pub struct AppState {
 	pub(crate) auth: Arc<Auth>,
 	pub(crate) catalog: Arc<Catalog>,
 	pub(crate) connections: Arc<Connections>,
+	pub(crate) entra: Arc<Entra>,
 	pub(crate) explorer: Arc<Explorer>,
 	pub(crate) backups: Arc<Backups>,
 	pub(crate) diagnostics: Arc<Diagnostics>,
@@ -126,6 +129,7 @@ pub fn router(config: HttpConfig, services: Services) -> Router {
 		auth,
 		catalog,
 		connections,
+		entra,
 		explorer,
 		backups,
 		diagnostics,
@@ -145,6 +149,7 @@ pub fn router(config: HttpConfig, services: Services) -> Router {
 		auth,
 		catalog,
 		connections,
+		entra,
 		explorer,
 		backups,
 		diagnostics,

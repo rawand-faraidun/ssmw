@@ -68,6 +68,13 @@ impl MssqlFactory {
 		self
 	}
 
+	/// Signs in as the account this SSMW was given (Kerberos), for everybody who uses it.
+	#[must_use]
+	pub const fn for_service_account(mut self) -> Self {
+		self.own_user = Some(OwnUser::Service);
+		self
+	}
+
 	/// The host actually dialled for an address.
 	fn dial_host<'a>(&'a self, address: &'a ServerAddress) -> &'a str {
 		match &self.loopback_alias {
@@ -222,6 +229,8 @@ fn context(request: &ConnectRequest) -> Result<ClientContext> {
 			ctx.tds_authentication_method = TdsAuthenticationMethod::AccessToken;
 			ctx.access_token = Some(token.clone());
 		}
+		// `ssmw_application::entra::WithTokens` stands before this factory.
+		SqlCredential::Entra(_) => return Err(Error::Internal("a sign-in without its token".into())),
 		SqlCredential::OwnUser => ctx.tds_authentication_method = TdsAuthenticationMethod::SSPI,
 		SqlCredential::Windows { .. } => {
 			return Err(Error::Invalid(
@@ -239,8 +248,8 @@ impl SqlSessionFactory for MssqlFactory {
 	async fn open(&self, request: ConnectRequest) -> Result<Box<dyn SqlSession>> {
 		if matches!(request.credential, SqlCredential::OwnUser) && self.own_user.is_none() {
 			return Err(Error::Invalid(
-				"SSMW signs in with a Windows account only on that user's own computer, as the desktop app; \
-				 use SQL Server or Microsoft Entra authentication"
+				"SSMW signs in with a Windows account only on that user's own computer, as the desktop app, or with one \
+				 of its own (SSMW_KERBEROS); use SQL Server or Microsoft Entra authentication"
 					.into(),
 			));
 		}

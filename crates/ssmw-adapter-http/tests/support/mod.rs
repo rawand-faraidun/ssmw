@@ -4,11 +4,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use ssmw_adapter_crypto::{Argon2Hasher, OsIds, PassphraseBundle, SystemClock, Vault};
+use ssmw_adapter_entra::{EntraClient, EntraOptions};
 use ssmw_adapter_http::{Asset, HttpConfig, Keepalive, Services, router};
 use ssmw_adapter_sqlite::SqliteStore;
 use ssmw_application::auth::{Auth, AuthDeps, AuthMode, SessionPolicy};
 use ssmw_application::catalog::Catalog;
 use ssmw_application::connections::Connections;
+use ssmw_application::entra::{Entra, WithTokens};
 use ssmw_application::explorer::Explorer;
 use ssmw_application::ports::{ConnectRequest, SqlSession, SqlSessionFactory};
 use ssmw_application::transfer::Transfer;
@@ -64,6 +66,14 @@ fn shares() -> Vec<ssmw_application::shares::Share> {
 	}]
 }
 
+/// Microsoft Entra, which no test here asks for anything.
+fn with_entra(factory: Arc<dyn SqlSessionFactory>) -> (Arc<Entra>, Arc<dyn SqlSessionFactory>) {
+	let client = EntraClient::new(EntraOptions::default()).expect("client");
+	let entra = Arc::new(Entra::new(Arc::new(client), false, false));
+	let factory = Arc::new(WithTokens::new(Arc::clone(&entra), factory));
+	(entra, factory)
+}
+
 async fn app_with(
 	mode: AuthMode,
 	assets: &'static [Asset],
@@ -90,7 +100,12 @@ async fn app_with(
 		Arc::new(SystemClock),
 		Arc::new(OsIds),
 	));
-	let connections = Arc::new(Connections::new(Arc::clone(&catalog), Arc::clone(&factory)));
+	let (entra, factory) = with_entra(factory);
+	let connections = Arc::new(Connections::new(
+		Arc::clone(&catalog),
+		Arc::clone(&factory),
+		Arc::clone(&entra),
+	));
 	let queries = Arc::new(ssmw_application::queries::QueryService::new(
 		factory,
 		ssmw_application::queries::QueryDeps {
@@ -100,7 +115,6 @@ async fn app_with(
 			ids: Arc::new(OsIds),
 		},
 	));
-	let catalog_for_transfer = Arc::clone(&catalog);
 	let scripts = Arc::new(ssmw_application::scripts::Scripts::new(
 		store.clone(),
 		Arc::new(Vault::from_key(&[1; 32])),
@@ -119,7 +133,7 @@ async fn app_with(
 			server_info: ServerInfo {
 				version: "9.9.9".into(),
 				build: "test".into(),
-				own_user: None,
+				offers: ssmw_domain::connection::Offers::default(),
 			},
 			assets,
 			csp_script_hashes: csp,
@@ -138,8 +152,9 @@ async fn app_with(
 		},
 		Services {
 			auth,
-			catalog,
+			catalog: Arc::clone(&catalog),
 			connections,
+			entra,
 			explorer: Arc::new(Explorer::new(sql_server.clone())),
 			backups: Arc::new(ssmw_application::backups::Backups::new(sql_server.clone())),
 			diagnostics: Arc::new(ssmw_application::diagnostics::Diagnostics::new(sql_server.clone())),
@@ -149,10 +164,7 @@ async fn app_with(
 				sql_server.clone(),
 				sql_server,
 			)),
-			transfer: Arc::new(Transfer::new(
-				Arc::clone(&catalog_for_transfer),
-				Arc::new(PassphraseBundle),
-			)),
+			transfer: Arc::new(Transfer::new(catalog, Arc::new(PassphraseBundle))),
 			queries,
 			scripts,
 			settings,

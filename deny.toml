@@ -59,8 +59,16 @@ highlight = "all"
 deny = [
 	# TLS for SQL Server comes from mssql-tds (native-tls). OpenSSL is linked statically (vendored) on Linux so the
 	# image stays a static binary; nothing else may pull these in.
-	{ crate = "native-tls", wrappers = ["mssql-tds", "tokio-native-tls"], reason = "only mssql-tds may use native-tls" },
-	{ crate = "openssl-sys", wrappers = ["openssl", "native-tls"], reason = "only via mssql-tds / vendored openssl" },
+	{ crate = "native-tls", wrappers = [
+		"mssql-tds",
+		"tokio-native-tls",
+		"hyper-tls",
+		"reqwest",
+	], reason = "only mssql-tds and the Entra client may use native-tls" },
+	{ crate = "openssl-sys", wrappers = [
+		"openssl",
+		"native-tls",
+	], reason = "only via mssql-tds / vendored openssl" },
 	# Direct use of size-heavy crates in wasm crates is checked by `cargo xtask arch-check`;
 	# transitive dead code is stripped by LTO and caught by the size budget.
 ]

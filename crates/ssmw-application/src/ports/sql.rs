@@ -8,6 +8,7 @@ pub use ssmw_domain::query::Value;
 use ssmw_domain::server::ServerInfo;
 use tokio_util::sync::CancellationToken;
 
+use super::EntraLogin;
 use crate::Result;
 
 /// Secret material for one connection attempt. Never logged, never sent to the browser.
@@ -23,6 +24,9 @@ pub enum SqlCredential {
 	},
 	/// Microsoft Entra ID access token for `https://database.windows.net/`.
 	AccessToken(String),
+	/// A sign-in to Microsoft Entra ID, which gives a token for each new connection. Made into
+	/// [`AccessToken`](Self::AccessToken) before an adapter sees it.
+	Entra(EntraLogin),
 	/// Whoever is signed in to the computer SSMW runs on: SSMW never sees a secret.
 	OwnUser,
 }
@@ -33,7 +37,8 @@ impl Drop for SqlCredential {
 		match self {
 			Self::SqlServer { password, .. } | Self::Windows { password, .. } => password.zeroize(),
 			Self::AccessToken(token) => token.zeroize(),
-			Self::OwnUser => {}
+			// Its secrets wipe themselves.
+			Self::OwnUser | Self::Entra(_) => {}
 		}
 	}
 }
@@ -44,6 +49,7 @@ impl std::fmt::Debug for SqlCredential {
 			Self::SqlServer { user, .. } => write!(f, "SqlServer({user})"),
 			Self::Windows { user, .. } => write!(f, "Windows({user})"),
 			Self::AccessToken(_) => f.write_str("AccessToken(..)"),
+			Self::Entra(login) => write!(f, "{login:?}"),
 			Self::OwnUser => f.write_str("OwnUser"),
 		}
 	}

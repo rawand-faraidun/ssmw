@@ -46,6 +46,19 @@ pub enum CatalogCall {
 		login: LoginProfile,
 		secret: Option<Secret>,
 	},
+	/// Sign in to Microsoft Entra, for a login that needs it (an error with
+	/// [`SIGN_IN_NEEDED`](ssmw_domain::entra::SIGN_IN_NEEDED) said so) →
+	/// [`Reply::EntraPrompt`](crate::Reply::EntraPrompt).
+	EntraStart {
+		address: ServerAddress,
+		auth: ssmw_domain::connection::AuthMethod,
+		/// With a code, also where the browser of this computer could be used.
+		with_code: bool,
+	},
+	/// Until the user has signed in → [`Reply::Done`](crate::Reply::Done). Cancelled, the sign-in is over.
+	EntraWait {
+		id: u32,
+	},
 	/// Open a connection to a saved server → [`Reply::Connected`](crate::Reply::Connected).
 	Connect {
 		server: RegistrationId,
@@ -79,7 +92,10 @@ pub enum CatalogCall {
 impl CatalogCall {
 	/// See [`Call::read_only`].
 	pub const fn read_only(&self) -> bool {
-		matches!(self, Self::Home | Self::Reach { .. } | Self::Settings)
+		matches!(
+			self,
+			Self::Home | Self::Reach { .. } | Self::Settings | Self::EntraWait { .. }
+		)
 	}
 }
 

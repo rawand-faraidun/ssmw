@@ -65,8 +65,8 @@ server's version, its largest databases by name (sizes are in the server and dat
   - *Logins*: add as many as you need (e.g. `sa`, a read-only user, an Entra access token). Tick **Remember
     password** to store it encrypted on the SSMW server; otherwise you're asked when connecting. The **Default**
     login is used by a plain double-click.
-  - *Sign in with*: a SQL Server login, a Microsoft Entra access token you paste, or, in the desktop app, your
-    **Windows account**. See [below](#sign-in-with-your-windows-account).
+  - *Sign in with*: a SQL Server login, [Microsoft Entra](#sign-in-with-microsoft-entra), or, in the desktop app, your
+    [Windows account](#sign-in-with-your-windows-account).
   - *Advanced*: encryption (Mandatory, Strict/TDS 8.0, Optional), trust server certificate (test servers only),
     certificate host name, timeout, application name, read-only intent, multi-subnet failover.
   - **Test** connects once and shows the version and login.
@@ -245,10 +245,32 @@ When the administrator has set up a backup share (`SSMW_BACKUP_SHARES`, see [con
   reads its backup sets. A file of the same name already there is never replaced.
 - In the server file browser, a file inside the share has a **Download** button.
 
+### Sign in with Microsoft Entra
+
+For Azure SQL Database, Azure SQL Managed Instance, and SQL Server 2022 or later set up for Entra. **Sign in with** has:
+
+- **Microsoft Entra, with MFA**: you sign in yourself, with whatever your company asks for. The desktop app opens the
+  page of Microsoft Entra in your browser and goes on when you are back; **Use a code instead** signs in on another
+  device. The web version always shows a code: open the page it names in any browser and type it there. *Account* fills in
+  your name on that page. *Directory (tenant)* is only needed where you are a guest. With **Stay signed in**, SSMW keeps
+  that you are signed in, encrypted, and asks again only when your company wants it.
+- **Microsoft Entra service principal**: an application with its client ID, its directory and a client secret.
+- **Microsoft Entra managed identity**: the identity Azure gave the computer, container or cluster SSMW runs on. Only
+  where `SSMW_MANAGED_IDENTITY` is on ([configuration](configuration.md)), because everybody who uses that SSMW gets it.
+- **Microsoft Entra access token**: one you got elsewhere, such as with
+  `az account get-access-token --resource https://database.windows.net/`. It lasts about an hour, and SSMW doesn't keep it.
+
+A token of Entra lasts about an hour. SSMW fetches the next one by itself, so new windows open for as long as you stay
+signed in. Microsoft's page may call SSMW *Microsoft Azure CLI*: that is the application Microsoft's own libraries use for
+tools like this. Your company can use its own (`SSMW_ENTRA_CLIENT_ID`; in the app **Settings → Limits**). Servers in Azure
+Government and Azure in China use the sign-in service there. Signing in with only the name and password of an Entra
+account isn't offered: Microsoft is ending it.
+
 ### Sign in with your Windows account
 
-The desktop app can sign in to SQL Server as the person who started it, without a password. It is not in the web
-version: there, SSMW runs on another computer, under an account that is not yours.
+The desktop app can sign in to SQL Server as the person who started it, without a password. The web version can't: there,
+SSMW runs on another computer, under an account that is not yours. It can have
+[a Windows account of its own](configuration.md#a-windows-account-for-ssmw), shared by everybody who uses it.
 
 - **Windows**: choose **Windows account**. Nothing else is needed; new servers start with it.
 - **macOS and Linux**: choose **Windows account (Kerberos ticket)**. SSMW uses the Kerberos ticket you have: get one
@@ -965,5 +987,4 @@ a query window is there too, with its text under **Script**. What is recorded an
 
 - Not covered yet: Policy-Based Management, Maintenance Plans, Data Collection, Distributed Transaction Coordinator
   and replication setup; Azure SQL Database's database-scoped Extended Events sessions.
-- Windows accounts sign in from the desktop app only, never with a typed Windows password; Microsoft Entra sign-in
-  supports access tokens only for now.
+- Windows accounts sign in from the desktop app only, never with a typed Windows password.

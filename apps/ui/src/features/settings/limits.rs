@@ -187,6 +187,21 @@ fn fields(limits: Limits) -> impl IntoView {
 			},
 		)}
 		{row(
+			t!("Microsoft Entra application"),
+			t!("The client ID of your own; empty: Microsoft's for tools like this"),
+			view! {
+				<input
+					type="text"
+					class="grow"
+					dir="ltr"
+					spellcheck="false"
+					aria-label=t!("Microsoft Entra application")
+					prop:value=move || limits.text("entraClientId")
+					on:change=move |ev| limits.set("entraClientId", event_target_value(&ev).into())
+				/>
+			},
+		)}
+		{row(
 			t!("Query history"),
 			t!("Encrypted, on this computer"),
 			switch("queryHistory", t!("Keep every script that ran; off deletes what was kept")),

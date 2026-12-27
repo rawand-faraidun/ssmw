@@ -186,6 +186,18 @@ async fn catalog_call(state: &AppState, scope: &CallScope<'_>, call: CatalogCall
 			Err(ssmw_application::Error::Connect { stage, message }) => Reply::TestFailed { stage, message },
 			Err(e) => return Err(e),
 		},
+		CatalogCall::EntraStart {
+			address,
+			auth,
+			with_code,
+		} => {
+			let (id, prompt) = state.entra.start(user, &address, &auth, with_code).await?;
+			Reply::EntraPrompt { id, prompt }
+		}
+		CatalogCall::EntraWait { id } => {
+			state.entra.wait(user, id, scope.cancel).await?;
+			Reply::Done
+		}
 		CatalogCall::Connect { server, login, secret } => {
 			let conn = state.connections.connect(workspace, server, login, secret).await?;
 			Reply::Connected {

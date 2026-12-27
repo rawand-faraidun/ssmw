@@ -1990,6 +1990,35 @@
 		padding-inline: 0.2rem;
 	}
 
+	.entra-steps {
+		display: grid;
+		gap: 0.14rem;
+		margin: 0;
+		padding-inline-start: 0.2rem;
+	}
+
+	.entra-steps a {
+		display: block;
+		direction: ltr;
+		overflow-wrap: anywhere;
+	}
+
+	.entra-code {
+		display: flex;
+		align-items: center;
+		gap: 0.12rem;
+		margin-top: 0.06rem;
+	}
+
+	.entra-code output {
+		direction: ltr;
+		font-family: var(--font-mono);
+		font-size: 0.2rem;
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		user-select: all;
+	}
+
 	.confirm-backdrop {
 		z-index: 30;
 	}

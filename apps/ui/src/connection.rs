@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use futures_channel::oneshot;
 use leptos::prelude::*;
-use ssmw_domain::connection::OwnUser;
+use ssmw_domain::connection::Offers;
 use ssmw_domain::query::QueryEvent;
 use ssmw_protocol::{
 	ApiError, Call, CallId, ClientFrame, ErrorKind, PROTOCOL_VERSION, Reply, ServerFrame, ServerInfo, decode, encode,
@@ -77,8 +77,8 @@ pub(crate) struct Link {
 	lost: RwSignal<u32>,
 	/// Counts reconnects that got them back: ids are valid, but a window may have missed what its script did.
 	resumed: RwSignal<u32>,
-	/// How SQL Server recognizes the user of the computer SSMW runs on, where it can sign in as them.
-	own_user: RwSignal<Option<OwnUser>>,
+	/// The ways to sign in to SQL Server that not every SSMW has.
+	offers: RwSignal<Offers>,
 	inner: Rc<RefCell<Inner>>,
 }
 
@@ -164,10 +164,10 @@ pub(crate) fn use_link() -> Api {
 	api
 }
 
-/// Set when SSMW can sign in to SQL Server as the user of the computer it runs on.
-pub(crate) fn own_user() -> Option<OwnUser> {
+/// The ways to sign in to SQL Server that not every SSMW has.
+pub(crate) fn offers() -> Offers {
 	let api = use_context::<Api>().expect("link provided by the shell");
-	api.link.with_value(|link| link.own_user.get_untracked())
+	api.link.with_value(|link| link.offers.get_untracked())
 }
 
 /// Session-storage key remembering when this tab last reloaded itself.
@@ -225,7 +225,7 @@ impl Link {
 			set_state,
 			lost: RwSignal::new(0),
 			resumed: RwSignal::new(0),
-			own_user: RwSignal::new(None),
+			offers: RwSignal::new(Offers::default()),
 			inner: Rc::new(RefCell::new(inner)),
 		};
 		link.connect();
@@ -474,7 +474,7 @@ impl Link {
 					}
 				}
 				drop(inner);
-				self.own_user.set(server.own_user);
+				self.offers.set(server.offers);
 				self.set_state.set(LinkState::Connected(server));
 				if reconnect && resumed {
 					self.resumed.update(|n| *n += 1);

@@ -6,6 +6,7 @@ pub(crate) mod add_login;
 mod card;
 pub(crate) mod drafts;
 mod editor;
+mod entra;
 mod folder;
 mod panel;
 mod prompt;
@@ -24,6 +25,7 @@ use ssmw_ui_kit::{Mark, Menu, MenuItem, icon, tr};
 
 use self::card::ServerCard;
 pub(crate) use self::editor::{EditorPlace, ServerEditor};
+use self::entra::{AskEntra, EntraAsk, EntraSignIn};
 use self::panel::OpenPanel;
 use self::prompt::PasswordPrompt;
 use self::summary::Summary;
@@ -41,6 +43,8 @@ pub(crate) enum HomeDialog {
 	Folder(ServerGroup, Vec<ServerGroup>, Callback<bool>),
 	/// A password that isn't saved: submit, cancel.
 	Password(Box<ConnectRequest>, Callback<ConnectRequest>, Callback<()>),
+	/// A sign-in to Microsoft Entra, and when it is closed.
+	Entra(EntraAsk, Callback<()>),
 }
 
 pub(crate) fn dialog(ask: HomeDialog) -> AnyView {
@@ -52,6 +56,7 @@ pub(crate) fn dialog(ask: HomeDialog) -> AnyView {
 		HomeDialog::Password(request, submit, cancel) => {
 			view! { <PasswordPrompt request=*request on_submit=submit on_cancel=cancel /> }.into_any()
 		}
+		HomeDialog::Entra(ask, close) => view! { <EntraSignIn ask=ask on_close=close /> }.into_any(),
 	}
 }
 
@@ -106,12 +111,13 @@ struct CardActions {
 }
 
 /// Which modal is open.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 enum Modal {
 	None,
 	Transfer(TransferMode),
 	Folder(ServerGroup),
 	Password(Box<ConnectRequest>),
+	Entra(EntraAsk),
 }
 
 /// The filter chips: environments in order of care, with their name.
@@ -205,6 +211,9 @@ pub(crate) fn Home() -> impl IntoView {
 	}
 
 	let can_write = use_context::<ssmw_domain::identity::Role>().is_some_and(ssmw_domain::identity::Role::can_write);
+	provide_context(AskEntra(Callback::new(move |ask| modal.set(Modal::Entra(ask)))));
+	// After a sign-in it goes on where it stopped.
+	let this = StoredValue::new(None::<Callback<ConnectRequest>>);
 	let connect = Callback::new(move |request: ConnectRequest| {
 		notice.set(None);
 		let ConnectRequest {
@@ -287,10 +296,37 @@ pub(crate) fn Home() -> impl IntoView {
 						database,
 					})));
 				}
+				Err(e) if entra::needed(&e.message) => {
+					let Some(profile) = login
+						.and_then(|l| server.logins.iter().find(|p| p.id == l))
+						.or_else(|| server.quick_login())
+					else {
+						return;
+					};
+					let (address, auth) = (server.address.clone(), profile.auth.clone());
+					let again = StoredValue::new(Some(ConnectRequest {
+						server,
+						login,
+						secret: None,
+						remember: false,
+						database,
+					}));
+					let then = Callback::new(move |()| {
+						if let Some(request) = again.try_update_value(Option::take).flatten() {
+							this.with_value(|connect: &Option<Callback<ConnectRequest>>| {
+								if let Some(connect) = connect {
+									connect.run(request);
+								}
+							});
+						}
+					});
+					modal.set(Modal::Entra(EntraAsk { address, auth, then }));
+				}
 				Err(e) => notice.set(Some(format!("{}: {}", server.name, e.message))),
 			}
 		});
 	});
+	this.set_value(Some(connect));
 
 	let confirm = ssmw_ui_kit::use_confirm();
 	let delete = Callback::new(move |server: ServerRegistration| {
@@ -646,6 +682,10 @@ pub(crate) fn Home() -> impl IntoView {
 			});
 			let cancel = Callback::new(move |()| modal.set(Modal::None));
 			crate::lazy::home_dialog(HomeDialog::Password(request, submit, cancel)).into_any()
+		}
+		Modal::Entra(ask) => {
+			let close = Callback::new(move |()| modal.set(Modal::None));
+			crate::lazy::home_dialog(HomeDialog::Entra(ask, close)).into_any()
 		}
 	};
 

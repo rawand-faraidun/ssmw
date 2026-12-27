@@ -33,6 +33,7 @@ async-trait = { workspace = true }
 futures-util = { workspace = true }
 serde = { workspace = true }
 ssmw-adapter-crypto = { workspace = true }
+ssmw-adapter-entra = { workspace = true }
 ssmw-adapter-mssql = { workspace = true }
 ssmw-adapter-sqlite = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

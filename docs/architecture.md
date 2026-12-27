@@ -31,7 +31,7 @@ browser reuses them (protocol types, T-SQL lexer/completion, plan parser).
 | `ssmw-adapter-mssql` | SQL Server via Microsoft `mssql-tds`: sessions, streaming execution, version-gated catalog queries. |
 | `ssmw-adapter-sqlite` | SSMW's own store: users, saved connections and logins, history, settings. |
 | `ssmw-adapter-crypto` | Credential vault (XChaCha20-Poly1305) and password hashing (Argon2id). |
-| `ssmw-adapter-entra` | Placeholder (empty). Planned: Microsoft Entra ID tokens for Azure SQL. Access tokens you paste already work through `ssmw-adapter-mssql`. |
+| `ssmw-adapter-entra` | Microsoft Entra ID: tokens for SQL Server, for a person (browser with PKCE, or a code), a service principal or a managed identity ([ADR-0012](adr/0012-entra.md)). |
 | `ssmw-adapter-http` | Axum router: health, `/ws` protocol endpoint, embedded UI, security headers, and the door of the desktop app. |
 | `ssmw-ui-kit` | Shared Leptos components: the confirm dialog (`Confirm`, `ConfirmHost`), menus, icons, focus handling and sortable table headers (`SortHead`, `sort_rows`); and the texts' language (`t!`, `tn!`, see [languages.md](languages.md)). Knows nothing about SQL Server or the protocol. |
 | `ssmw-host` | Starts SSMW for either product: `start(listener, HostConfig)` opens the data folder, wires the use cases and serves the embedded screens (`build.rs`) until its handle stops it. Reads no options and no environment. |
@@ -48,7 +48,7 @@ Each context has a service in `ssmw-application` and a port the SQL Server adapt
 |---|---|---|---|
 | Identity & Access | `auth::Auth` | `UserStore`, `SessionStore`, `PasswordHasher` | SSMW's own sign-in and sessions |
 | User settings | `settings::Settings` | `SettingsStore` | Each user's theme, panes and default query options (`CatalogCall::Settings`) |
-| Connection Catalog | `catalog::Catalog`, `connections::Connections`, `transfer::Transfer` | `ConnectionCatalog`, `SecretVault`, `SqlSessionFactory` | Saved servers and logins, opening connections, import/export |
+| Connection Catalog | `catalog::Catalog`, `connections::Connections`, `entra::Entra`, `transfer::Transfer` | `ConnectionCatalog`, `SecretVault`, `SqlSessionFactory`, `EntraService` | Saved servers and logins, opening connections, who is signed in to Microsoft Entra, import/export |
 | Query Execution | `queries::QueryService`, `scripts::Scripts`, `templates` | `SqlSession`, `QueryHistory`, `ScriptStore` | Query windows, streaming, cancel, history, saved scripts, built-in templates (`crates/ssmw-application/templates/`) |
 | Metadata | `explorer::Explorer` | `ObjectBrowser` | The tree, properties, definitions, completion metadata, rows to edit, Script As composed on the server (logins, users, roles, schemas, synonyms, sequences, alias types, Agent jobs; INSERT / UPDATE / DELETE / EXECUTE) |
 | Backup & Restore | `backups::Backups` | `BackupCatalog` | History, backup media, running operations, credentials and certificates |

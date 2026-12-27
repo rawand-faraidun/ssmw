@@ -97,6 +97,7 @@ impl Default for Command {
 }
 
 #[derive(Debug, Clone, Args)]
+#[allow(clippy::struct_excessive_bools, reason = "each one is a setting of its own")]
 pub(crate) struct ServeArgs {
 	/// Address to listen on.
 	#[arg(long, env = "SSMW_BIND", default_value = "127.0.0.1:8080")]
@@ -145,6 +146,25 @@ pub(crate) struct ServeArgs {
 	/// (so `localhost` means your machine, not the container), otherwise unchanged. Set to `off` to disable.
 	#[arg(long, env = "SSMW_LOOPBACK_HOST")]
 	pub(crate) loopback_host: Option<String>,
+
+	/// The Microsoft Entra application people sign in to for SQL Server (its client id). Default: the one Microsoft's
+	/// own libraries use for tools.
+	#[arg(long, env = "SSMW_ENTRA_CLIENT_ID")]
+	pub(crate) entra_client_id: Option<String>,
+
+	/// Another Microsoft Entra sign-in service, for a private Azure (`https://login.example.com`).
+	#[arg(long, env = "SSMW_ENTRA_AUTHORITY")]
+	pub(crate) entra_authority: Option<String>,
+
+	/// Let logins sign in to SQL Server with the managed identity of the Azure computer SSMW runs on. Everybody who
+	/// uses this SSMW can then do what that identity may.
+	#[arg(long, env = "SSMW_MANAGED_IDENTITY", default_value = "false", action = clap::ArgAction::Set, value_parser = clap::builder::BoolishValueParser::new())]
+	pub(crate) managed_identity: bool,
+
+	/// Let logins sign in to SQL Server with SSMW's own Windows account: Kerberos, from the keytab in
+	/// `KRB5_CLIENT_KTNAME`. Everybody who uses this SSMW can then do what that account may.
+	#[arg(long, env = "SSMW_KERBEROS", default_value = "false", action = clap::ArgAction::Set, value_parser = clap::builder::BoolishValueParser::new())]
+	pub(crate) kerberos: bool,
 
 	/// What the audit trail records: `off`, `admin` (sign-ins, account changes, secrets used, sessions killed, files
 	/// moved…) or `all` (also every script run, with its text).

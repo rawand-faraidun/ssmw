@@ -3,6 +3,7 @@
 mod audit;
 mod browse;
 mod catalog;
+mod entra;
 mod history;
 #[cfg(test)]
 pub(crate) mod no_answers;
@@ -19,6 +20,7 @@ pub use browse::{
 	AgentJobs, BackupCatalog, ObjectBrowser, ServerDiagnostics, ServerFiles, ServerManagement, ServerSecurity,
 };
 pub use catalog::ConnectionCatalog;
+pub use entra::{EntraLogin, EntraPlace, EntraService, EntraToken, EntraWay, StartedSignIn};
 pub use history::{HISTORY_LIMIT, QueryHistory, StoredHistory};
 pub use scripts::{ScriptQuota, ScriptStore, StoredScript};
 pub use sessions::{Session, SessionStore, TokenHash};

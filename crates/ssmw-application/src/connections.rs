@@ -11,6 +11,7 @@ use ssmw_domain::{LoginProfileId, RegistrationId, Secret, ServerAddress};
 use tokio::sync::Mutex;
 
 use crate::catalog::Catalog;
+use crate::entra::Entra;
 use crate::pool::SessionPool;
 use crate::ports::{ConnectRequest, SqlCredential, SqlSession, SqlSessionFactory};
 use crate::{Error, Result};
@@ -144,7 +145,9 @@ fn credential(login: &LoginProfile, secret: Option<Secret>) -> Result<SqlCredent
 		| AuthMethod::EntraServicePrincipal { .. }
 		| AuthMethod::EntraManagedIdentity { .. } => {
 			return Err(Error::Invalid(
-				"this Microsoft Entra sign-in method isn't available yet; use an access token or SQL authentication".into(),
+				"Microsoft is ending sign-in with only the name and password of an Entra account, and SSMW doesn't do it; \
+				 sign in to Microsoft Entra with MFA instead"
+					.into(),
 			));
 		}
 	})
@@ -157,6 +160,7 @@ const MAX_REACH: usize = 200;
 pub struct Connections {
 	catalog: Arc<Catalog>,
 	factory: Arc<dyn SqlSessionFactory>,
+	entra: Arc<Entra>,
 }
 
 impl std::fmt::Debug for Connections {
@@ -166,8 +170,43 @@ impl std::fmt::Debug for Connections {
 }
 
 impl Connections {
-	pub fn new(catalog: Arc<Catalog>, factory: Arc<dyn SqlSessionFactory>) -> Self {
-		Self { catalog, factory }
+	/// `factory` has to know the tokens of `entra` ([`WithTokens`](crate::entra::WithTokens)).
+	pub fn new(catalog: Arc<Catalog>, factory: Arc<dyn SqlSessionFactory>, entra: Arc<Entra>) -> Self {
+		Self {
+			catalog,
+			factory,
+			entra,
+		}
+	}
+
+	/// Turns a login into what a connection is opened with. `given` overrides what the login remembers, for the ways to
+	/// sign in that have a password: one that was typed by mistake never goes to Entra.
+	async fn credential(
+		&self,
+		user: &User,
+		address: &ServerAddress,
+		login: &LoginProfile,
+		given: Option<Secret>,
+	) -> Result<SqlCredential> {
+		let secret = match given.filter(|_| login.auth.needs_secret()) {
+			Some(s) => Some(s),
+			None if login.has_secret => self.catalog.stored_secret(user, login.id).await?,
+			None => None,
+		};
+		if matches!(login.auth, AuthMethod::EntraInteractive { .. }) {
+			let person = self
+				.entra
+				.login(user, address, &login.auth, None)?
+				.ok_or(Error::NotFound)?;
+			if let Some(refresh) = secret {
+				self.entra.restore(&person, refresh).await;
+			}
+			return Ok(SqlCredential::Entra(person));
+		}
+		match self.entra.login(user, address, &login.auth, secret.clone())? {
+			Some(entra) => Ok(SqlCredential::Entra(entra)),
+			None => credential(login, secret),
+		}
 	}
 
 	fn effective_options(user: &User, options: &ConnectionOptions) -> ConnectionOptions {
@@ -187,15 +226,11 @@ impl Connections {
 		login: &LoginProfile,
 		secret: Option<Secret>,
 	) -> Result<ServerInfo> {
-		let secret = match secret {
-			Some(s) => Some(s),
-			None if login.has_secret => self.catalog.stored_secret(user, login.id).await?,
-			None => None,
-		};
+		let credential = self.credential(user, &address, login, secret).await?;
 		let request = ConnectRequest {
 			address,
 			options: Self::effective_options(user, options),
-			credential: credential(login, secret)?,
+			credential,
 			database: login.default_database.clone(),
 		};
 		let mut session = self.factory.open(request).await?;
@@ -256,15 +291,10 @@ impl Connections {
 				.quick_login()
 				.ok_or_else(|| Error::Invalid("this server has no saved login".into()))?,
 		};
-		let secret = match secret {
-			Some(s) => Some(s),
-			None if profile.auth.needs_secret() => self.catalog.stored_secret(user, profile.id).await?,
-			None => None,
-		};
 		let request = ConnectRequest {
 			address: reg.address.clone(),
 			options: Self::effective_options(user, &reg.options),
-			credential: credential(profile, secret)?,
+			credential: self.credential(user, &reg.address, profile, secret).await?,
 			database: profile.default_database.clone(),
 		};
 		let mut session = self.factory.open(request.clone()).await?;
@@ -276,6 +306,13 @@ impl Connections {
 			}
 		};
 		self.catalog.touch(user, reg.id).await?;
+		// Entra gives a new one now and then: the latest is what signs in next time.
+		if let SqlCredential::Entra(login) = &request.credential
+			&& profile.remember_secret
+			&& let Some(signed_in) = self.entra.to_remember(login).await
+		{
+			self.catalog.keep_secret(user, profile.id, &signed_in).await?;
+		}
 		workspace
 			.add(reg.id, info, session, request, Arc::clone(&self.factory))
 			.await
@@ -290,7 +327,8 @@ mod tests {
 
 	use super::*;
 	use crate::catalog::NEW;
-	use crate::testing::{FakeFactory, FakeVault, MemCatalog, SeqIds, TestClock};
+	use crate::entra::WithTokens;
+	use crate::testing::{FakeEntra, FakeFactory, FakeVault, MemCatalog, SeqIds, TestClock};
 
 	fn user(n: u128, role: Role) -> User {
 		User {
@@ -328,6 +366,8 @@ mod tests {
 		catalog: Arc<Catalog>,
 		connections: Connections,
 		factory: Arc<FakeFactory>,
+		service: Arc<FakeEntra>,
+		entra: Arc<Entra>,
 	}
 
 	fn harness() -> H {
@@ -338,11 +378,16 @@ mod tests {
 			Arc::new(SeqIds::default()),
 		));
 		let factory = Arc::new(FakeFactory::default());
-		let connections = Connections::new(Arc::clone(&catalog), factory.clone());
+		let service = Arc::new(FakeEntra::default());
+		let entra = Arc::new(Entra::new(service.clone(), false, false));
+		let tokens = Arc::new(WithTokens::new(Arc::clone(&entra), factory.clone()));
+		let connections = Connections::new(Arc::clone(&catalog), tokens, Arc::clone(&entra));
 		H {
 			catalog,
 			connections,
 			factory,
+			service,
+			entra,
 		}
 	}
 
@@ -453,5 +498,129 @@ mod tests {
 			h.connections.connect(&ws, saved.id, None, None).await,
 			Err(Error::NotFound)
 		));
+	}
+
+	fn entra_server(auth: AuthMethod, remember: bool) -> ServerRegistration {
+		let mut server = new_server(remember);
+		server.logins[0].auth = auth;
+		server
+	}
+
+	fn person(account: &str) -> AuthMethod {
+		AuthMethod::EntraInteractive {
+			user_hint: Some(account.to_owned()),
+			tenant: None,
+		}
+	}
+
+	#[tokio::test]
+	async fn a_person_signs_in_once_and_is_remembered() {
+		let h = harness();
+		let alice = user(1, Role::Operator);
+		let auth = person("Alice@Contoso.com");
+		let server = entra_server(auth.clone(), true);
+		let saved = h.catalog.save_server(&alice, server, vec![]).await.expect("save");
+		let ws = Workspace::new(alice.clone());
+		let connect = async |ws: &Workspace| h.connections.connect(ws, saved.id, None, None).await;
+		assert!(matches!(connect(&ws).await, Err(Error::EntraSignIn)));
+		let (options, login) = (ConnectionOptions::default(), &saved.logins[0]);
+		let typed = Secret("a password".into());
+		let tried = h
+			.connections
+			.test(&alice, saved.address.clone(), &options, login, Some(typed.clone()))
+			.await;
+		assert!(matches!(tried, Err(Error::EntraSignIn)));
+		h.catalog
+			.save_server(&alice, saved.clone(), vec![(0, typed)])
+			.await
+			.expect("save");
+		assert!(matches!(connect(&ws).await, Err(Error::EntraSignIn)));
+		assert!(
+			h.service.asked.lock().expect("lock").is_empty(),
+			"a password never goes to Entra"
+		);
+
+		let (id, prompt) = h
+			.entra
+			.start(&alice, &saved.address, &auth, false)
+			.await
+			.expect("start");
+		assert!(
+			matches!(prompt, ssmw_domain::entra::Prompt::Code { .. }),
+			"no browser of theirs here"
+		);
+		h.service.signs_in.add_permits(1);
+		let cancel = tokio_util::sync::CancellationToken::new();
+		assert!(
+			h.entra.wait(&user(2, Role::Admin), id, &cancel).await.is_err(),
+			"only who started it"
+		);
+		h.entra.wait(&alice, id, &cancel).await.expect("signed in");
+		connect(&ws).await.expect("connect");
+		let token = h.factory.0.lock().expect("lock")[0].credential.clone();
+		assert!(matches!(&token, SqlCredential::AccessToken(t) if t == "access 1"));
+
+		// What it remembers signs in after a restart, without asking.
+		let kept = h.catalog.stored_secret(&alice, saved.logins[0].id).await.expect("open");
+		assert_eq!(kept, Some(Secret("refresh 1".into())));
+		let entra = Arc::new(Entra::new(h.service.clone(), false, false));
+		let tokens = Arc::new(WithTokens::new(Arc::clone(&entra), h.factory.clone()));
+		let later = Connections::new(Arc::clone(&h.catalog), tokens, entra);
+		later.connect(&ws, saved.id, None, None).await.expect("connect again");
+		assert_eq!(
+			h.service.asked.lock().expect("lock").last().expect("one"),
+			"refresh refresh 1"
+		);
+		let kept = h.catalog.stored_secret(&alice, saved.logins[0].id).await.expect("open");
+		assert_eq!(kept, Some(Secret("refresh 2".into())), "the latest");
+	}
+
+	#[tokio::test]
+	async fn a_kept_secret_goes_nowhere_else() {
+		let h = harness();
+		let alice = user(1, Role::Operator);
+		let secret = vec![(0, Secret("pw".into()))];
+		let mut saved = h
+			.catalog
+			.save_server(&alice, new_server(true), secret)
+			.await
+			.expect("save");
+		saved.logins[0].auth = person("a@b.c");
+		let saved = h.catalog.save_server(&alice, saved, vec![]).await.expect("save");
+		assert!(!saved.logins[0].has_secret, "a password isn't sent to Entra");
+	}
+
+	#[tokio::test]
+	async fn programs_and_machines() {
+		let h = harness();
+		let alice = user(1, Role::Operator);
+		let id = "04B07795-8ddb-461a-bbee-02f9e1bf7b46";
+		let program = |tenant: &str| AuthMethod::EntraServicePrincipal {
+			client_id: id.into(),
+			tenant: tenant.into(),
+		};
+		let test = async |auth: AuthMethod, secret: Option<&str>| {
+			let server = entra_server(auth, false);
+			h.connections
+				.test(
+					&alice,
+					server.address,
+					&server.options,
+					&server.logins[0],
+					secret.map(|s| Secret(s.into())),
+				)
+				.await
+		};
+		test(program("contoso.com"), Some("s3cret")).await.expect("program");
+		assert_eq!(
+			h.service.asked.lock().expect("lock")[0],
+			format!("{} s3cret contoso.com", id.to_lowercase())
+		);
+		assert!(test(program("contoso.com"), None).await.is_err(), "no secret");
+		assert!(test(program("a/../b"), Some("s3cret")).await.is_err());
+		assert!(test(program(""), Some("s3cret")).await.is_err());
+		// Everybody would be the same computer.
+		let machine = AuthMethod::EntraManagedIdentity { client_id: None };
+		assert!(matches!(test(machine, None).await, Err(Error::Invalid(m)) if m.contains("SSMW_MANAGED_IDENTITY")));
 	}
 }

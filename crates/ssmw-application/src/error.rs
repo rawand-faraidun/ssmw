@@ -33,6 +33,9 @@ pub enum Error {
 		stage: ssmw_domain::connection::ConnectStage,
 		message: String,
 	},
+	/// Nobody is signed in to Microsoft Entra for this login (any more).
+	#[error("{}", ssmw_domain::entra::SIGN_IN_NEEDED)]
+	EntraSignIn,
 	/// The user cancelled the operation.
 	#[error("cancelled")]
 	Cancelled,

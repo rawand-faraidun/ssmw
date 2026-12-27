@@ -93,6 +93,18 @@ impl Catalog {
 			registration.default_login = Some(registration.logins[i].id);
 		}
 		registration.validate().map_err(|e| Error::Invalid(e.to_string()))?;
+		// Another way to sign in: what was kept for the old one goes first.
+		if let Some(was) = self.store.get_registration(user.id, registration.id).await? {
+			for login in &registration.logins {
+				let changed = was
+					.logins
+					.iter()
+					.any(|l| l.id == login.id && !l.auth.shares_secret_with(&login.auth));
+				if changed {
+					self.store.delete_secret(user.id, login.id).await?;
+				}
+			}
+		}
 		self
 			.store
 			.save_registration(user.id, &registration, self.clock.now())
@@ -102,7 +114,9 @@ impl Catalog {
 				.logins
 				.get(index)
 				.ok_or_else(|| Error::Invalid("secret for unknown login".into()))?;
-			if !login.remember_secret || !login.auth.can_remember_secret() {
+			// Nothing is typed for the ways without a password: a left over one must not take the place of what keeps
+			// a person signed in, which goes to Entra.
+			if !login.remember_secret || !login.auth.can_remember_secret() || !login.auth.needs_secret() {
 				continue;
 			}
 			let sealed = self.vault.seal(secret.expose(), &context(user.id, login.id))?;
@@ -153,6 +167,12 @@ impl Catalog {
 			.vault
 			.open(&sealed, &context(user.id, login))
 			.map(|s| Some(Secret(s)))
+	}
+
+	/// Keeps a secret of a login that is saved already.
+	pub(crate) async fn keep_secret(&self, user: &User, login: LoginProfileId, secret: &Secret) -> Result<()> {
+		let sealed = self.vault.seal(secret.expose(), &context(user.id, login))?;
+		self.store.store_secret(user.id, login, &sealed).await
 	}
 
 	pub(crate) async fn touch(&self, user: &User, id: RegistrationId) -> Result<()> {

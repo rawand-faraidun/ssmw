@@ -22,6 +22,10 @@ The desktop app reads none of them. What applies to it is in its **Settings → 
 | `SSMW_SECRET_KEY` | generated `<data dir>/secret.key` | same | Master key for saved credentials (base64 of 32 bytes). Keep it with your backups |
 | `SSMW_ALLOWED_TARGETS` | `*` | `*` | SQL Servers SSMW may connect to: `*`, host names, `*.suffix`, IPs, CIDRs (comma separated). Link-local / cloud metadata addresses are refused unless listed explicitly as IP/CIDR |
 | `SSMW_LOOPBACK_HOST` | unchanged | `host.docker.internal` | Where `localhost`/`127.0.0.1` connections go. In a container loopback would be the container itself, so SSMW sends them to your machine. `off` disables |
+| `SSMW_ENTRA_CLIENT_ID` | – | – | The Microsoft Entra application people sign in to for SQL Server, by its client id. Without it SSMW uses the one Microsoft's own libraries use for developer tools, which Entra's page shows as Microsoft Azure CLI. For your own: register an application, allow public client flows, add the redirect address `http://localhost` as *Mobile and desktop applications* and the delegated permission *Azure SQL Database → user_impersonation* |
+| `SSMW_ENTRA_AUTHORITY` | – | – | Another sign-in service, for a private Azure (`https://login.example.com`). Azure Government and Azure in China are found by the server's name |
+| `SSMW_MANAGED_IDENTITY` | `false` | `false` | Offer the managed identity of the Azure computer, container or cluster SSMW runs on as a way to sign in to SQL Server. Everybody who uses this SSMW can then do on every server what that identity may |
+| `SSMW_KERBEROS` | `false` | `false` (`true` in the `-kerberos` images) | Offer SSMW's own Windows account as a way to sign in to SQL Server: see [A Windows account for SSMW](#a-windows-account-for-ssmw) |
 | `SSMW_QUERY_HISTORY` | `on` | `on` | Keep each user's query history in SSMW's database (encrypted with the vault key). `off` keeps none and deletes what was stored |
 | `SSMW_MAX_ROWS` | `10000000` | `10000000` | Most rows a query window keeps per result set, whatever its Query Options ask for (it says when rows were left out). Lower it to protect SSMW's and the browser's memory |
 | `SSMW_QUERY_TIMEOUT` | `0` | `0` | Seconds a script in a query window may run before it is stopped as if the user cancelled it (attention, then `KILL` of that session); the window says why. `0`: no limit |
@@ -43,6 +47,7 @@ The desktop app reads none of them. What applies to it is in its **Settings → 
 | Time limit | `queryTimeout` | `SSMW_QUERY_TIMEOUT` |
 | Most rows kept | `maxRows` | `SSMW_MAX_ROWS` |
 | Allowed servers | `allowedTargets` | `SSMW_ALLOWED_TARGETS` |
+| Microsoft Entra application | `entraClientId` | `SSMW_ENTRA_CLIENT_ID` |
 | Query history | `queryHistory` | `SSMW_QUERY_HISTORY` |
 | Audit, days kept | `audit`, `auditKeepDays` | `SSMW_AUDIT`, `SSMW_AUDIT_KEEP_DAYS` |
 | Backup folders | `shares`, a list of `{ "server": …, "local": … }` | `SSMW_BACKUP_SHARES`; a folder that isn't there is left out until the next start |
@@ -151,6 +156,47 @@ settings.
 SSMW_AUTH_MODE=proxy SSMW_TRUSTED_PROXIES=172.30.0.10 SSMW_PUBLIC_URL=https://ssmw.example.com \
   SSMW_PROXY_USER_HEADER=X-Forwarded-Email SSMW_ADMIN_USER=ana@example.com ssmw
 ```
+
+## A Windows account for SSMW
+
+For companies whose SQL Servers take Windows accounts only. SSMW signs in to them with one account of its own, by
+Kerberos: **every user of that SSMW can do what that account may**, and SQL Server sees that account, not the person
+(SSMW's audit trail has the person). Give it an account with few rights, and turn sign-in on. The desktop app doesn't need
+this: it signs in as the person who started it.
+
+It needs an image of its own, because the usual one has no Kerberos library: the same tags with `-kerberos` at the end.
+
+1. In the domain, make an account, such as `ssmw`, and a keytab for it. On Windows:
+
+   ```bat
+   ktpass /princ ssmw@COMPANY.EXAMPLE /mapuser ssmw@COMPANY.EXAMPLE /crypto AES256-SHA1 /ptype KRB5_NT_PRINCIPAL ^
+     /pass * /out ssmw.keytab
+   ```
+
+2. Write a `krb5.conf`:
+
+   ```ini
+   [libdefaults]
+   default_realm = COMPANY.EXAMPLE
+   rdns = false
+   ```
+
+3. Start SSMW with both. The keytab is a password: only uid 65532 (SSMW) should be able to read it.
+
+   ```sh
+   docker run -d --name ssmw -p 127.0.0.1:8080:8080 -v ssmw-data:/data -e SSMW_AUTH_MODE=local \
+     -v "$PWD/krb5.conf:/etc/krb5.conf:ro" -v "$PWD/ssmw.keytab:/run/secrets/ssmw.keytab:ro" \
+     rawandfaraidun/ssmw:latest-kerberos
+   ```
+
+4. In SQL Server: `CREATE LOGIN [COMPANY\ssmw] FROM WINDOWS`, with the roles it needs.
+5. Add the server by its full name (`sql1.company.example`) and choose **SSMW's own Windows account**.
+
+The container has to find the domain controllers and SQL Servers by name: with Docker, `--dns` names the domain's DNS
+server. SQL Server needs its service principal name (`setspn -L <its account>` shows `MSSQLSvc/…`). SSMW gets the tickets
+and new ones by itself; they stay in memory. `KRB5_CLIENT_KTNAME` names another place for the keytab, `KRB5_TRACE=/dev/stderr`
+writes to the log what Kerberos does. A binary you run yourself on Linux does the same with `SSMW_KERBEROS=true` when it
+wasn't built for musl.
 
 ## Backup shares
 

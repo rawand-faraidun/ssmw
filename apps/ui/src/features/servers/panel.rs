@@ -8,6 +8,7 @@ use ssmw_domain::connection::{EnvironmentKind, ServerRegistration};
 use ssmw_protocol::{CatalogCall, Reply};
 use ssmw_ui_kit::icon;
 
+use super::entra::{self, AskEntra, EntraAsk};
 use super::summary::Summary;
 use super::{CardActions, ConnectRequest};
 use crate::connection::use_link;
@@ -142,7 +143,9 @@ pub(super) fn OpenPanel(
 		});
 		password.set(String::new());
 	};
-	let test = move |_| {
+	let ask_entra = use_context::<AskEntra>();
+	let again = StoredValue::new(None::<Callback<()>>);
+	let test = move || {
 		let Some(profile) = untrack(profile) else { return };
 		busy.set(true);
 		tested.set(None);
@@ -151,10 +154,25 @@ pub(super) fn OpenPanel(
 			let call = CatalogCall::TestConnection {
 				address,
 				options,
-				login: profile,
+				login: profile.clone(),
 				secret: secret(),
 			};
 			let found = match link.call(call).await {
+				Err(e) if entra::needed(&e.message) => {
+					let _ = busy.try_set(false);
+					if let Some(AskEntra(ask)) = ask_entra {
+						ask.run(EntraAsk {
+							address: it.with_value(|s| s.address.clone()),
+							auth: profile.auth,
+							then: Callback::new(move |()| {
+								if let Some(test) = again.try_get_value().flatten() {
+									test.run(());
+								}
+							}),
+						});
+					}
+					return;
+				}
 				Ok(Reply::Tested(info)) => (
 					true,
 					t!(
@@ -171,12 +189,16 @@ pub(super) fn OpenPanel(
 			let _ = busy.try_set(false);
 		});
 	};
+	again.set_value(Some(Callback::new(move |()| test())));
 	let rows = server
 		.logins
 		.iter()
 		.map(|l| {
 			let id = l.id;
-			let note = if l.has_secret {
+			let entra = matches!(l.auth, ssmw_domain::connection::AuthMethod::EntraInteractive { .. });
+			let note = if l.has_secret && entra {
+				t!("Stays signed in")
+			} else if l.has_secret {
 				t!("Password saved")
 			} else if l.auth.needs_secret() {
 				t!("Asks for the password")
@@ -265,7 +287,7 @@ pub(super) fn OpenPanel(
 					{connect_text}
 				</button>
 				<div class="open-more">
-					<button type="button" disabled=move || busy.get() || login.get().is_none() on:click=test>
+					<button type="button" disabled=move || busy.get() || login.get().is_none() on:click=move |_| test()>
 						{move || if busy.get() { t!("Testing…") } else { t!("Test") }}
 					</button>
 					<button type="button" on:click=move |_| actions.edit.run(it.get_value())>

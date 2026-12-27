@@ -329,14 +329,15 @@ impl PasswordHasher for PlainHasher {
 }
 
 use ssmw_domain::connection::{ServerGroup, ServerRegistration};
+use ssmw_domain::entra::{Cloud, Prompt};
 use ssmw_domain::server::{Engine, ServerInfo};
-use ssmw_domain::{GroupId, LoginProfileId, RegistrationId};
+use ssmw_domain::{GroupId, LoginProfileId, RegistrationId, Secret};
 
 use tokio_util::sync::CancellationToken;
 
 use crate::ports::{
-	BatchOutcome, ConnectRequest, ConnectionCatalog, QuerySink, Rows, SealedSecret, SecretVault, ServerSession, SqlParam,
-	SqlSession, SqlSessionFactory,
+	BatchOutcome, ConnectRequest, ConnectionCatalog, EntraPlace, EntraService, EntraToken, EntraWay, QuerySink, Rows,
+	SealedSecret, SecretVault, ServerSession, SqlParam, SqlSession, SqlSessionFactory, StartedSignIn,
 };
 
 #[derive(Default)]
@@ -473,6 +474,73 @@ impl SecretVault for FakeVault {
 			.and_then(|r| r.strip_prefix(b"|"))
 			.ok_or(Error::Crypto)?;
 		String::from_utf8(rest.to_vec()).map_err(|_| Error::Crypto)
+	}
+}
+
+/// Microsoft Entra: numbers its tokens and says who asked. A refresh token `gone` doesn't count any more.
+pub(crate) struct FakeEntra {
+	pub(crate) asked: Mutex<Vec<String>>,
+	/// A permit lets one person in.
+	pub(crate) signs_in: std::sync::Arc<tokio::sync::Semaphore>,
+	pub(crate) down: std::sync::atomic::AtomicBool,
+}
+
+impl Default for FakeEntra {
+	fn default() -> Self {
+		Self {
+			asked: Mutex::default(),
+			signs_in: std::sync::Arc::new(tokio::sync::Semaphore::new(0)),
+			down: std::sync::atomic::AtomicBool::default(),
+		}
+	}
+}
+
+impl FakeEntra {
+	fn token(&self, who: String, refresh: Option<&str>) -> Result<EntraToken> {
+		if self.down.load(Ordering::Relaxed) {
+			return Err(Error::Connection("no answer".into()));
+		}
+		let mut asked = self.asked.lock().expect("lock");
+		asked.push(who);
+		Ok(EntraToken {
+			access: Secret(format!("access {}", asked.len())),
+			lasts: std::time::Duration::from_hours(1),
+			refresh: refresh.map(|r| Secret(r.to_owned())),
+		})
+	}
+}
+
+#[async_trait]
+impl EntraService for FakeEntra {
+	async fn program(&self, place: &EntraPlace, client_id: &str, secret: &Secret) -> Result<EntraToken> {
+		self.token(format!("{client_id} {} {}", secret.expose(), place.directory), None)
+	}
+
+	async fn machine(&self, _cloud: Cloud, client_id: Option<&str>) -> Result<EntraToken> {
+		self.token(format!("machine {client_id:?}"), None)
+	}
+
+	async fn refresh(&self, _place: &EntraPlace, refresh: &Secret) -> Result<EntraToken> {
+		if refresh.expose() == "gone" {
+			return Err(Error::EntraSignIn);
+		}
+		self.token(format!("refresh {}", refresh.expose()), Some("refresh 2"))
+	}
+
+	async fn start(&self, _place: &EntraPlace, account: &str, _way: EntraWay) -> Result<StartedSignIn> {
+		let token = self.token(format!("start {account}"), Some("refresh 1"));
+		let signs_in = std::sync::Arc::clone(&self.signs_in);
+		Ok(StartedSignIn {
+			prompt: Prompt::Code {
+				code: "ABCD".into(),
+				url: "https://microsoft.com/devicelogin".into(),
+				minutes: 15,
+			},
+			token: Box::pin(async move {
+				signs_in.acquire().await.expect("open").forget();
+				token
+			}),
+		})
 	}
 }
 

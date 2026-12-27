@@ -17,7 +17,9 @@ use ssmw_application::shares::{Shares, parse_shares};
 use ssmw_application::targets::{Cidr, TargetPolicy};
 use ssmw_domain::Secret;
 use ssmw_domain::identity::Role;
-use ssmw_host::{BUILD, Bootstrap, HeaderName, HostConfig, SignIn, VERSION, VaultKey, audit, key, logging};
+use ssmw_host::{
+	BUILD, Bootstrap, EntraOptions, HeaderName, HostConfig, SignIn, VERSION, VaultKey, audit, key, logging,
+};
 use tokio::net::TcpListener;
 use zeroize::Zeroizing;
 
@@ -276,6 +278,12 @@ fn host_config(args: &ServeArgs) -> Result<HostConfig, String> {
 		max_rows: args.max_rows,
 		query_timeout: (args.query_timeout > 0).then(|| Duration::from_secs(args.query_timeout)),
 		session_grace: Duration::from_secs(args.session_grace),
+		entra: EntraOptions {
+			client_id: args.entra_client_id.clone(),
+			authority: args.entra_authority.clone(),
+		},
+		managed_identity: args.managed_identity,
+		kerberos: args.kerberos,
 	})
 }
 

@@ -9,7 +9,7 @@ use ssmw_protocol::{CatalogCall, Reply};
 use ssmw_ui_kit::{icon, takes_focus};
 
 use super::sign_in;
-use crate::connection::{own_user, use_link};
+use crate::connection::{offers, use_link};
 
 /// A login added to a server: the server as saved, the new login and how to go on.
 #[derive(Debug, Clone)]
@@ -42,15 +42,15 @@ pub(crate) fn AddLogin(server: ServerRegistration, on_done: Callback<Option<Adde
 	let link = use_link();
 	let docs = crate::documents::use_documents();
 	let it = StoredValue::new(server.clone());
-	let own_user = own_user();
-	let method = RwSignal::new(sign_in::usual(own_user).to_owned());
+	let offers = offers();
+	let method = RwSignal::new(sign_in::usual(offers).to_owned());
 	let user = RwSignal::new(String::new());
+	let directory = RwSignal::new(String::new());
 	let password = RwSignal::new(String::new());
 	let remember = RwSignal::new(true);
 	let shown = RwSignal::new(false);
 	let busy = RwSignal::new(false);
 	let failed = RwSignal::new(None::<String>);
-	let token = move || method.get() == sign_in::ENTRA_TOKEN;
 	let no_name = move || !sign_in::has_name(&method.get());
 	let no_secret = move || !sign_in::has_secret(&method.get());
 	let login_field = NodeRef::<leptos::html::Input>::new();
@@ -74,7 +74,12 @@ pub(crate) fn AddLogin(server: ServerRegistration, on_done: Callback<Option<Adde
 		if busy.get_untracked() {
 			return;
 		}
-		let auth = sign_in::auth_of(&method.get_untracked(), &user.get_untracked());
+		let (how, name, place) = (method.get_untracked(), user.get_untracked(), directory.get_untracked());
+		if let Some(p) = sign_in::missing(&how, &name, &place) {
+			complain(p.to_owned());
+			return;
+		}
+		let auth = sign_in::auth_of(&how, &name, &place);
 		if let Some(p) = it.with_value(|s| problem(s, &auth)) {
 			complain(p.to_owned());
 			return;
@@ -157,12 +162,19 @@ pub(crate) fn AddLogin(server: ServerRegistration, on_done: Callback<Option<Adde
 			<p class="hint">{t!("The address and connection options stay as they are.")}</p>
 			<label>
 				{t!("Sign in with")}
-				<select use:takes_focus prop:value=move || method.get() on:change=move |ev| method.set(event_target_value(&ev))>
-					{sign_in::options(own_user)}
+				<select
+					use:takes_focus
+					prop:value=move || method.get()
+					on:change=move |ev| {
+						method.set(event_target_value(&ev));
+						password.set(String::new());
+					}
+				>
+					{sign_in::options(offers)}
 				</select>
 			</label>
 			<label hidden=no_name>
-				{t!("Login")}
+				{move || sign_in::name_label(&method.get())}
 				<input
 					node_ref=login_field
 					type="text"
@@ -170,14 +182,27 @@ pub(crate) fn AddLogin(server: ServerRegistration, on_done: Callback<Option<Adde
 					aria-describedby="add-login-problem"
 					autocomplete="off"
 					spellcheck="false"
-					placeholder=t!("Login name")
+					placeholder=move || sign_in::name_hint(&method.get())
 					prop:value=move || user.get()
 					on:input=move |ev| user.set(event_target_value(&ev))
 				/>
 			</label>
+			<label hidden=move || {
+				!sign_in::has_directory(&method.get())
+			}>
+				{t!("Directory (tenant)")}
+				<input
+					type="text"
+					autocomplete="off"
+					spellcheck="false"
+					placeholder=move || sign_in::directory_hint(&method.get())
+					prop:value=move || directory.get()
+					on:input=move |ev| directory.set(event_target_value(&ev))
+				/>
+			</label>
 			<div class="secret-field" hidden=no_secret>
 				<label>
-					{move || if token() { t!("Token") } else { t!("Password") }}
+					{move || sign_in::secret_label(&method.get())}
 					<input
 						type=move || if shown.get() { "text" } else { "password" }
 						autocomplete="new-password"
@@ -196,9 +221,13 @@ pub(crate) fn AddLogin(server: ServerRegistration, on_done: Callback<Option<Adde
 					{icon("eye")}
 				</button>
 			</div>
-			<label class="check" hidden=no_name title=t!("Kept encrypted on the SSMW server")>
+			<label
+				class="check"
+				hidden=move || sign_in::remember_label(&method.get()).is_none()
+				title=t!("Kept encrypted on the SSMW server")
+			>
 				<input type="checkbox" bind:checked=remember />
-				{t!("Remember the password")}
+				{move || sign_in::remember_label(&method.get())}
 			</label>
 			<p class="auth-error" id="add-login-problem" role="alert">
 				{move || failed.get()}
@@ -247,10 +276,10 @@ mod tests {
 			default_login: None,
 			notes: String::new(),
 		};
-		assert!(problem(&server, &sign_in::auth_of("sql", "SA")).is_some());
-		assert!(problem(&server, &sign_in::auth_of("sql", "")).is_some());
+		assert!(problem(&server, &sign_in::auth_of("sql", "SA", "")).is_some());
+		assert!(problem(&server, &sign_in::auth_of("sql", "", "")).is_some());
 		assert!(problem(&server, &AuthMethod::WindowsUser).is_none());
-		assert!(problem(&server, &sign_in::auth_of("sql", "app")).is_none());
-		assert!(problem(&server, &sign_in::auth_of("entra-token", "")).is_none());
+		assert!(problem(&server, &sign_in::auth_of("sql", "app", "")).is_none());
+		assert!(problem(&server, &sign_in::auth_of("entra-token", "", "")).is_none());
 	}
 }

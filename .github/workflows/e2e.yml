@@ -62,7 +62,8 @@ jobs:
           load: true
           tags: ssmw:e2e
           build-args: SSMW_BUILD=${{ github.sha }}
-          cache-from: type=gha
+          target: ssmw
+          cache-from: type=gha,scope=ssmw
       - name: Install go-sqlcmd (pinned + checksum-verified)
         run: sudo .devcontainer/install-tool.sh sqlcmd /usr/local/bin
       - name: Wait for SQL Server and seed fixtures
@@ -86,7 +87,7 @@ jobs:
             -v /tmp/ssmw-backups:/tmp/ssmw-backups \
             -e SSMW_AUTH_MODE=local -e SSMW_ADMIN_USER=admin -e SSMW_ADMIN_PASSWORD=ssmw-dev-password \
             -e SSMW_BACKUP_SHARES=/var/opt/mssql/backup=/tmp/ssmw-backups -e SSMW_LOOPBACK_HOST=off \
-            -e SSMW_BIND=127.0.0.1:8080 \
+            -e SSMW_BIND=127.0.0.1:8080 -e SSMW_ENTRA_AUTHORITY=http://127.0.0.1:9099 \
             ssmw:e2e
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8080/readyz && exit 0; sleep 1; done
           docker logs ssmw; exit 1
@@ -94,6 +95,7 @@ jobs:
         env:
           BASE_URL: http://localhost:8080
           SSMW_E2E_SQL_SERVER: localhost,1433
+          SSMW_E2E_ENTRA_PORT: "9099"
           BROWSER: ${{ matrix.browser }}
         run: tests/e2e/run.sh "--project=$BROWSER"
       - name: Playwright, ways to sign in

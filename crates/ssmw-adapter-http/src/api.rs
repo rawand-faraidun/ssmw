@@ -66,7 +66,8 @@ impl From<Error> for HttpError {
 	fn from(err: Error) -> Self {
 		let (status, kind) = match &err {
 			Error::NotFound => (StatusCode::NOT_FOUND, ErrorKind::NotFound),
-			Error::Invalid(_) => (StatusCode::BAD_REQUEST, ErrorKind::BadRequest),
+			// The second one the page asks for, and calls again.
+			Error::Invalid(_) | Error::EntraSignIn => (StatusCode::BAD_REQUEST, ErrorKind::BadRequest),
 			Error::Conflict(_) => (StatusCode::CONFLICT, ErrorKind::BadRequest),
 			Error::Forbidden | Error::TargetNotAllowed(_) => (StatusCode::FORBIDDEN, ErrorKind::Forbidden),
 			Error::Unauthorized => (StatusCode::UNAUTHORIZED, ErrorKind::Unauthorized),

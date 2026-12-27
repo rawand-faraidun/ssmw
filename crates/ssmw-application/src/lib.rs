@@ -9,6 +9,7 @@ pub mod backups;
 pub mod catalog;
 pub mod connections;
 pub mod diagnostics;
+pub mod entra;
 mod error;
 pub mod explorer;
 mod paths;

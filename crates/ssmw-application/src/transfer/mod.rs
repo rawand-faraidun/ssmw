@@ -102,7 +102,12 @@ impl Transfer {
 		for server in home.servers {
 			let mut secrets = Vec::new();
 			if passphrase.is_some() {
-				for login in server.logins.iter().filter(|l| l.has_secret) {
+				for login in server
+					.logins
+					.iter()
+					// Being signed in to Microsoft Entra stays here: whoever opens the file signs in themselves.
+					.filter(|l| l.has_secret && l.auth.needs_secret())
+				{
 					if let Some(s) = self.catalog.stored_secret(user, login.id).await? {
 						secrets.push((login.id, s.into_inner()));
 					}
