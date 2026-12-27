@@ -8,7 +8,7 @@ use ssmw_domain::data_security::{
 	PredicateFunction, PredicateKind, SecurityPolicy, UnmaskGrant, UnmaskScope,
 };
 
-use super::{Plan, Row, run_in_database};
+use super::{Plan, Row, read_in_database};
 
 /// Columns and table columns listed (the queries stop there too).
 const MAX_LISTED: usize = 5_000;
@@ -30,7 +30,7 @@ pub(super) async fn masking_form(session: &mut dyn SqlSession, database: &str) -
 		declare: "",
 		params: Vec::new(),
 	};
-	let sets = run_in_database(session, database, &plan, MAX_LISTED).await?;
+	let sets = read_in_database(session, database, &plan, MAX_LISTED).await?;
 	let masked = rows(&sets, 0)
 		.map(|r| MaskedColumn {
 			schema: text(r, "schema"),
@@ -90,7 +90,7 @@ pub(super) async fn policy_form(session: &mut dyn SqlSession, database: &str) ->
 		declare: "",
 		params: Vec::new(),
 	};
-	let sets = run_in_database(session, database, &plan, MAX_LISTED).await?;
+	let sets = read_in_database(session, database, &plan, MAX_LISTED).await?;
 	let mut policies: Vec<SecurityPolicy> = rows(&sets, 0)
 		.map(|r| SecurityPolicy {
 			schema: text(r, "schema"),

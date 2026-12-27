@@ -25,7 +25,7 @@ use ssmw_scripting::schema::{move_script, schema_script};
 use ssmw_scripting::user::user_script;
 use ssmw_tsql::quote_ident;
 
-use super::{MssqlBrowser, Plan, Row, first_row, int32, login_row, run_in_database, user_row};
+use super::{MssqlBrowser, Plan, Row, first_row, int32, login_row, read_in_database, run_in_database, user_row};
 
 /// Databases, languages or credentials listed.
 const MAX_LISTED: usize = 5_000;
@@ -371,7 +371,7 @@ impl ServerSecurity for MssqlBrowser {
 			declare: "@name sysname",
 			params: vec![("name", name)],
 		};
-		let sets = run_in_database(session, database, &plan, MAX_LISTED).await?;
+		let sets = read_in_database(session, database, &plan, MAX_LISTED).await?;
 		Ok(UserForm {
 			user: first_row(&sets).and_then(user_row),
 			logins: names(sets.get(1)),
@@ -462,7 +462,7 @@ impl ServerSecurity for MssqlBrowser {
 					declare: "@name sysname",
 					params: vec![("name", name)],
 				};
-				run_in_database(session, db, &plan, MAX_LISTED).await?
+				read_in_database(session, db, &plan, MAX_LISTED).await?
 			}
 		};
 		Ok(RoleForm {
@@ -563,7 +563,7 @@ impl ServerSecurity for MssqlBrowser {
 			declare: "@name sysname",
 			params: vec![("name", name)],
 		};
-		let sets = run_in_database(session, database, &plan, MAX_LISTED).await?;
+		let sets = read_in_database(session, database, &plan, MAX_LISTED).await?;
 		let count = |column: &str| {
 			sets
 				.get(2)
@@ -638,7 +638,7 @@ impl ServerSecurity for MssqlBrowser {
 				("name", text(on.and_then(|s| s.name.as_ref()))),
 			],
 		};
-		let sets = run_in_database(session, database.unwrap_or("master"), &plan, MAX_CONTENTS).await?;
+		let sets = read_in_database(session, database.unwrap_or("master"), &plan, MAX_CONTENTS).await?;
 		permissions_form(&sets)
 	}
 
@@ -680,7 +680,7 @@ impl ServerSecurity for MssqlBrowser {
 				("name", text(securable.name.as_ref())),
 			],
 		};
-		let sets = run_in_database(session, database.unwrap_or("master"), &plan, MAX_LISTED).await?;
+		let sets = read_in_database(session, database.unwrap_or("master"), &plan, MAX_LISTED).await?;
 		let Some(head) = sets.get(1).and_then(|rows| rows.rows.first().map(|r| Row(rows, r))) else {
 			return Err(Error::NotFound);
 		};
@@ -724,7 +724,7 @@ impl ServerSecurity for MssqlBrowser {
 			declare: "@schema sysname",
 			params: vec![("schema", SqlParam::Text(schema.to_owned()))],
 		};
-		let sets = run_in_database(session, database, &plan, MAX_CONTENTS).await?;
+		let sets = read_in_database(session, database, &plan, MAX_CONTENTS).await?;
 		let schemas = names(sets.get(1));
 		// Every database has other schemas: none to go to means this one isn't there.
 		if schemas.is_empty() {
@@ -789,7 +789,7 @@ impl ServerSecurity for MssqlBrowser {
 					declare: "@name sysname",
 					params: vec![("name", name)],
 				};
-				run_in_database(session, db, &plan, MAX_LISTED).await?
+				read_in_database(session, db, &plan, MAX_LISTED).await?
 			}
 			None => {
 				session
@@ -930,7 +930,7 @@ impl ServerSecurity for MssqlBrowser {
 			declare: "@kind int, @name sysname",
 			params: vec![("kind", SqlParam::Int(code)), ("name", SqlParam::Text(name.to_owned()))],
 		};
-		let sets = run_in_database(session, database, &plan, MAX_LISTED).await?;
+		let sets = read_in_database(session, database, &plan, MAX_LISTED).await?;
 		let encrypted_by = sets
 			.get(1)
 			.map(|rows| {
@@ -1005,7 +1005,7 @@ impl ServerSecurity for MssqlBrowser {
 			declare: "",
 			params: Vec::new(),
 		};
-		let sets = run_in_database(session, database, &plan, MAX_LISTED).await?;
+		let sets = read_in_database(session, database, &plan, MAX_LISTED).await?;
 		let Some(r) = first_row(&sets) else {
 			return Err(Error::NotFound);
 		};
