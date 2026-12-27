@@ -204,8 +204,9 @@ fn unpack(archive: &Path, store: &Path, place: &Path) -> Result<()> {
 		"{} has links or special files",
 		archive.display()
 	);
+	// With today's date (`-m`): a cache of `target/` drops files as old as the ones in a package.
 	Cmd::new("tar")
-		.arg("-xzf")
+		.arg("-xzmf")
 		.arg(archive)
 		.arg("-C")
 		.arg(&new)
@@ -214,6 +215,11 @@ fn unpack(archive: &Path, store: &Path, place: &Path) -> Result<()> {
 		.run()?;
 	std::fs::create_dir_all(place.parent().context("no place")?)?;
 	if std::fs::rename(&new, place).is_err() {
+		// Folders without files are what such a cache left of a package. A complete one is another run's.
+		if !place.join("package.json").is_file() {
+			let _ = std::fs::remove_dir_all(place);
+			let _ = std::fs::rename(&new, place);
+		}
 		let _ = std::fs::remove_dir_all(&new);
 		ensure!(place.join("package.json").is_file(), "can't write {}", place.display());
 	}
@@ -329,5 +335,33 @@ mod tests {
 		assert!(package(&[super::os()], &["glibc"]).fits());
 		assert!(!package(&["aix"], &[]).fits());
 		assert!(!package(&[], &["musl"]).fits());
+	}
+
+	#[test]
+	fn a_package_without_its_files_is_unpacked_again() {
+		let store = std::env::temp_dir().join(format!("ssmw-npm-test-{}", std::process::id()));
+		let package = store.join("package");
+		std::fs::create_dir_all(&package).unwrap();
+		std::fs::write(package.join("package.json"), "{}").unwrap();
+		let archive = store.join("a.tgz");
+		Cmd::new("tar")
+			.arg("-czf")
+			.arg(&archive)
+			.arg("-C")
+			.arg(&store)
+			.arg("package")
+			.quiet()
+			.run()
+			.unwrap();
+		// What a cache leaves: the folders.
+		let place = store.join("node_modules").join("a");
+		std::fs::create_dir_all(place.join("dist")).unwrap();
+		unpack(&archive, &store, &place).unwrap();
+		assert!(place.join("package.json").is_file());
+		// And a complete one stays.
+		std::fs::write(place.join("mark"), "").unwrap();
+		unpack(&archive, &store, &place).unwrap();
+		assert!(place.join("mark").is_file());
+		std::fs::remove_dir_all(&store).unwrap();
 	}
 }
