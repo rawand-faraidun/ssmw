@@ -25,6 +25,9 @@ chmod 644 /krb/mssql.keytab
 
 samba-tool user create ana "$PERSON_PASSWORD" >/dev/null
 (umask 077 && printf %s "$PERSON_PASSWORD" >/krb/ana)
+# For an SSMW that signs in with an account of its own; uid 65532 reads it in the image.
+samba-tool domain exportkeytab /krb/ana.keytab --principal=ana >/dev/null
+chmod 644 /krb/ana.keytab
 cat >/krb/krb5.conf <<'CONF'
 [libdefaults]
 default_realm = SSMW.TEST

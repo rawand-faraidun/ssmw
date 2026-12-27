@@ -13,6 +13,7 @@ Open <http://localhost:8080>. Sign-in is off by default (keep the port on `127.0
 
 - Multi-arch: `linux/amd64`, `linux/arm64`; `FROM scratch`, non-root (uid 65532), static binary.
 - Tags: `latest`, `X.Y.Z`, `X.Y`, `edge` (main), `sha-<short>`.
+- The same tags with `-kerberos` at the end: SSMW signs in to SQL Server with a Windows account of its own, from a keytab.
 - Signed with cosign (keyless) and shipped with SBOM and provenance attestations.
 - Data (SQLite store, vault key) lives in `/data` — back it up.
 

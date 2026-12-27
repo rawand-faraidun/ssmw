@@ -5,6 +5,7 @@
 #
 #   tests/kerberos/run.sh            the test
 #   tests/kerberos/run.sh COMMAND    this command instead, in the development image with a ticket
+#   IMAGE=ssmw:kerberos tests/kerberos/run.sh   the web product: that image with the person's keytab, in the browser
 #   DOCKER_OPTIONS                   more options for its `docker run`
 #   KEEP=1                           leaves the domain running: `NEW=0` uses it again (not after a restart of it)
 set -euo pipefail
@@ -50,6 +51,16 @@ start() {
 }
 [ -n "${KEEP:-}" ] || trap clean EXIT INT TERM
 [ "${NEW:-1}" = 0 ] || start
+if [ -n "${IMAGE:-}" ]; then
+	docker run -d --name ssmw-kerberos --network $net --dns-search ssmw.test --read-only --tmpfs /data:uid=65532,gid=65532 \
+		-v ssmw-kerberos:/krb:ro -e KRB5_CONFIG=/krb/krb5.conf -e KRB5_CLIENT_KTNAME=/krb/ana.keytab \
+		-e SSMW_AUTH_MODE=local -e SSMW_ADMIN_USER=admin -e SSMW_ADMIN_PASSWORD=ssmw-dev-password \
+		-e SSMW_PUBLIC_URL=http://ssmw-kerberos:8080 "$IMAGE" >/dev/null
+	sleep 3
+	E2E_NETWORK=$net BASE_URL=http://ssmw-kerberos:8080 SSMW_TEST_KERBEROS_SERVER=sql.ssmw.test \
+		tests/e2e/run.sh kerberos || { docker logs --tail 30 ssmw-kerberos >&2; exit 1; }
+	exit
+fi
 command=${1:-cargo test -p ssmw-adapter-mssql --test own_user}
 # shellcheck disable=SC2086
 docker run --rm -i -u root --network $net --dns-search ssmw.test -e SSMW_TEST_KERBEROS_SERVER=sql.ssmw.test \

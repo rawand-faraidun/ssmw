@@ -3,6 +3,7 @@ name: Docker
 # Builds the multi-arch image and publishes it to Docker Hub and GHCR.
 # - push to main      → `edge` + `sha-<short>`
 # - called by release → `X.Y.Z`, `X.Y`, (`X` from 1.0), `latest`, Docker Hub description sync
+# The image with Kerberos in it has the same tags with `-kerberos` at the end.
 on:
   push:
     branches: [main]
@@ -42,6 +43,10 @@ concurrency:
 jobs:
   build-check:
     if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ssmw, kerberos]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -54,12 +59,21 @@ jobs:
         with:
           context: .
           file: docker/Dockerfile
+          target: ${{ matrix.target }}
           platforms: linux/amd64
           push: false
-          cache-from: type=gha
+          cache-from: type=gha,scope=${{ matrix.target }}
 
   image:
     if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ssmw
+            suffix: ""
+          - target: kerberos
+            suffix: -kerberos
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -91,7 +105,9 @@ jobs:
           images: |
             ${{ steps.names.outputs.dockerhub }}
             ${{ steps.names.outputs.ghcr }}
-          flavor: latest=false
+          flavor: |
+            latest=false
+            suffix=${{ matrix.suffix }}
           tags: |
             type=semver,pattern={{version}},value=v${{ env.VERSION }},enable=${{ env.VERSION != '' }}
             type=semver,pattern={{major}}.{{minor}},value=v${{ env.VERSION }},enable=${{ env.VERSION != '' }}
@@ -119,6 +135,7 @@ jobs:
         with:
           context: .
           file: docker/Dockerfile
+          target: ${{ matrix.target }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
@@ -128,8 +145,8 @@ jobs:
             SSMW_BUILD=${{ github.sha }}
           provenance: mode=max
           sbom: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
 
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
 
@@ -154,7 +171,7 @@ jobs:
           exit-code: "1"
 
       - name: Sync Docker Hub description
-        if: env.VERSION != ''
+        if: env.VERSION != '' && matrix.target == 'ssmw'
         uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
         with:
           username: ${{ env.DOCKERHUB_USERNAME }}
