@@ -63,17 +63,20 @@ DECLARE @mapped TABLE (
 	database_name sysname NOT NULL, user_name sysname NULL, default_schema sysname NULL, note tinyint NOT NULL
 );
 DECLARE @db sysname, @note tinyint, @proc nvarchar(300);
--- One blocked catalog shouldn't hold the page for long.
-SET LOCK_TIMEOUT 1000;
-DECLARE mapping_databases CURSOR LOCAL FAST_FORWARD FOR
+-- sys.databases waits behind CREATE / RESTORE / ALTER DATABASE, and an error in it would lose the page: read once.
+DECLARE @open TABLE (name sysname NOT NULL, note tinyint NOT NULL);
+SET LOCK_TIMEOUT 5000;
+INSERT @open (name, note)
 	SELECT name, CAST(CASE
 		WHEN user_access = 1 THEN 2
 		WHEN is_read_only = 1 OR is_in_standby = 1 OR source_database_id IS NOT NULL
 			OR DATABASEPROPERTYEX(name, 'Updateability') = 'READ_ONLY' THEN 1
 		ELSE 0 END AS tinyint)
 	FROM sys.databases
-	WHERE state = 0 AND HAS_DBACCESS(name) = 1 AND (@only IS NULL OR CHARINDEX(N'|' + name + N'|', @only) > 0)
-	ORDER BY name;
+	WHERE state = 0 AND HAS_DBACCESS(name) = 1 AND (@only IS NULL OR CHARINDEX(N'|' + name + N'|', @only) > 0);
+-- One blocked catalog shouldn't hold the page for long.
+SET LOCK_TIMEOUT 1000;
+DECLARE mapping_databases CURSOR LOCAL FAST_FORWARD FOR SELECT name, note FROM @open ORDER BY name;
 OPEN mapping_databases;
 FETCH NEXT FROM mapping_databases INTO @db, @note;
 WHILE @@FETCH_STATUS = 0
