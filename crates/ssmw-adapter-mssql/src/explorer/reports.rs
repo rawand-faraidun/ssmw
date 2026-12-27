@@ -162,6 +162,7 @@ pub(super) fn schema_changes(sets: &[Rows]) -> SchemaChanges {
 		supported: flag(s, r, "supported"),
 		enabled: flag(s, r, "enabled"),
 		visible: flag(s, r, "visible"),
+		current_only: first(sets, 2).is_some_and(|(s, r)| flag(s, r, "current_only")),
 		changes: Vec::new(),
 	};
 	if c.supported && c.enabled && c.visible {

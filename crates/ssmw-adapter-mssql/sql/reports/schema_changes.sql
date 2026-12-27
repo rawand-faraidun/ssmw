@@ -7,6 +7,8 @@
 --           time), action ('created' | 'dropped' | 'altered'), database_name, object_name (NULL for a database),
 --           object_type (sys.objects-style code decoded from the trace's ObjectType: 'U', 'P', 'IX', 'DB', …),
 --           login_name, host_name, application_name
+-- result 3 (with result 2): current_only: the older files couldn't be read, so only the current one was (SQL Server starts
+--           a new one each time it starts)
 -- notes: like SSMS's Schema Changes History report, which reads the same trace. The default trace keeps five files of
 --        20 MB: on a busy server that is hours, not weeks. Asking for "log.trc" in the trace's folder reads every file
 --        still kept (oldest first) even though no file has that name; should a server refuse it, the current file is
@@ -98,5 +100,7 @@ SELECT
 	c.application_name
 FROM #ssmw_schema_changes AS c
 ORDER BY c.changed DESC;
+
+SELECT CAST(IIF(@from = @path AND @all <> @path, 1, 0) AS bit) AS current_only;
 
 DROP TABLE #ssmw_schema_changes;

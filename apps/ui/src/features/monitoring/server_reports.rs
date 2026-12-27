@@ -929,6 +929,13 @@ fn SchemaChangesPanel(connection: ConnectionId, server: StoredValue<String>, azu
 					"Objects created, altered and dropped, newest first (at most 1000), as the default trace kept them: it keeps five files of 20 MB, so on a busy server only the last hours. A change takes a few seconds to show. tempdb and statistics are left out."
 				)}
 			</p>
+			<Show when=move || reading.data.with(|c| c.as_ref().is_some_and(|c| c.current_only))>
+				<p class="hint">
+					{t!(
+						"Only changes since SQL Server last started are shown: an older file of the default trace couldn't be read."
+					)}
+				</p>
+			</Show>
 			<p class="hint status-line" role="status">
 				{move || loading.get().then(|| t!("Reading the default trace…"))}
 			</p>

@@ -332,6 +332,10 @@ pub struct BufferUse {
 
 /// What the default trace kept of created, dropped and altered objects (SSMS's Schema Changes History).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[allow(
+	clippy::struct_excessive_bools,
+	reason = "four answers of the server, each on its own"
+)]
 pub struct SchemaChanges {
 	/// False on Azure SQL Database (it has no default trace).
 	pub supported: bool,
@@ -339,6 +343,9 @@ pub struct SchemaChanges {
 	pub enabled: bool,
 	/// The login may read it (ALTER TRACE).
 	pub visible: bool,
+	/// The trace's older files couldn't be read (one was cut short by a crash): only the current one, which starts when
+	/// SQL Server starts.
+	pub current_only: bool,
 	/// Newest first.
 	pub changes: Vec<SchemaChange>,
 }
