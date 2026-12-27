@@ -483,7 +483,17 @@ pub(crate) fn items(top: Top, actions: ShellActions) -> Vec<MenuItem> {
 		}
 		Top::Help => {
 			let palette = actions.palette;
-			vec![
+			let docs = use_documents();
+			let updates = use_context::<crate::updates::Updates>()
+				.filter(|u| u.state.with_untracked(|s| *s != crate::updates::State::Off))
+				.map(|updates| {
+					MenuItem::new("refresh-cw", t!("Look for a newer version…"), move || {
+						updates.asked.set(true);
+						updates.look();
+						docs.open_settings();
+					})
+				});
+			let mut list = vec![
 				MenuItem::new("search", t!("Search everything…"), move || palette.set(true)).keys("F1"),
 				MenuItem::new("external-link", t!("User guide"), move || {
 					let page = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/docs/user-guide.md");
@@ -493,8 +503,10 @@ pub(crate) fn items(top: Top, actions: ShellActions) -> Vec<MenuItem> {
 					crate::platform::open_link(concat!(env!("CARGO_PKG_REPOSITORY"), "/issues"));
 				}),
 				MenuItem::Rule,
-				MenuItem::new("info", concat!("SSMW ", env!("CARGO_PKG_VERSION")), || ()).enabled(false),
-			]
+			];
+			list.extend(updates);
+			list.push(MenuItem::new("info", concat!("SSMW ", env!("CARGO_PKG_VERSION")), || ()).enabled(false));
+			list
 		}
 	}
 }

@@ -1,6 +1,7 @@
 /// Every command the page may call. `src/window.rs` allows them for SSMW's own window and address only.
 const COMMANDS: &[&str] = &[
 	"app_options",
+	"can_update",
 	"cancel_file",
 	"choose_file",
 	"choose_files",
@@ -10,7 +11,9 @@ const COMMANDS: &[&str] = &[
 	"file_changed",
 	"files_to_open",
 	"forget_recent_files",
+	"install_update",
 	"keep",
+	"look_for_update",
 	"notify",
 	"open_link",
 	"piece_of_file",

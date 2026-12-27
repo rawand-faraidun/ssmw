@@ -109,6 +109,8 @@ pub(crate) enum Ask {
 	},
 	/// Web pages the app opened outside, one a line.
 	Opened,
+	/// Of this app.
+	Version,
 	/// The settings of this run (`SSMW_SMOKE_…`).
 	Setting {
 		name: String,
@@ -196,6 +198,7 @@ pub(crate) async fn smoke(
 			let opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
 			return Ok(Some(opened.join("\n")));
 		}
+		Ask::Version => return Ok(Some(app.package_info().version.to_string())),
 		Ask::Setting { name } => return Ok(std::env::var(format!("SSMW_SMOKE_{name}")).ok()),
 	}
 	Ok(None)

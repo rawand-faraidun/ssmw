@@ -8,6 +8,7 @@ use ssmw_ui_kit::{Mark, icon, key_label, rtl, tr};
 
 use crate::platform::{every_key, has_options, menu_of_the_system};
 use crate::settings::{ACCENTS, THEMES, use_settings};
+use crate::updates::{State, Updates};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -101,6 +102,14 @@ pub(crate) fn SettingsPage() -> impl IntoView {
 		.is_some_and(|m| (m.sign_in || m.proxy) && m.user.role == Role::Admin);
 	// The audit trail: administrators, whatever the sign-in.
 	let auditor = me.as_ref().is_some_and(|m| m.user.role.allows(Permission::Administer));
+	if let Some(updates) = use_context::<Updates>() {
+		Effect::new(move |_| {
+			if updates.asked.get() {
+				updates.asked.set(false);
+				page.set(Page::About);
+			}
+		});
+	}
 	let shown = move |p: Page| match p {
 		Page::Limits => has_options(),
 		Page::Account => me.is_some(),
@@ -491,11 +500,83 @@ fn about() -> impl IntoView {
 						{t!("Source, user guide and issues")}
 					</a>
 				</p>
+				<UpdatesCard />
 				<p class="hint">
 					{t!("Icons: Lucide (ISC). Fonts: IBM Plex Sans Arabic and IBM Plex Mono (SIL Open Font License 1.1).")}
 				</p>
 			</div>
 		</div>
+	}
+}
+
+/// The version that runs and the one that is out, where SSMW updates itself.
+#[component]
+fn UpdatesCard() -> impl IntoView {
+	let updates = use_context::<Updates>().expect("provided by the shell");
+	let at_start = RwSignal::new(crate::updates::at_start());
+	let look = move || {
+		view! { <button on:click=move |_| updates.look()>{icon("refresh-cw")} {t!("Look for a newer version")}</button> }
+	};
+	let state = move || match updates.state.get() {
+		State::Off => ().into_any(),
+		State::Quiet => look().into_any(),
+		State::Looking => view! { <p>{t!("Looking for a newer version…")}</p> }.into_any(),
+		State::Newest => view! { <p>{t!("This is the newest version.")} " " {look()}</p> }.into_any(),
+		State::Newer(version) => {
+			let news = format!("{}/releases/tag/v{version}", env!("CARGO_PKG_REPOSITORY"));
+			view! {
+				<p>
+					<strong>{t!("SSMW {0} is out", 0 = version)}</strong>
+					" "
+					<a href=news target="_blank" rel="noopener noreferrer">
+						{t!("What is new")}
+					</a>
+				</p>
+				<button class="primary" on:click=move |_| updates.install()>
+					{icon("download")}
+					{t!("Install and start again")}
+				</button>
+			}
+			.into_any()
+		}
+		State::Fetching(percent) => view! {
+			<label>{t!("Fetching the update… {0}%", 0 = percent)} <progress max="100" value=percent.to_string() /></label>
+		}
+		.into_any(),
+		State::Ready => view! {
+			<p>{t!("The update is ready. It is installed when SSMW starts again.")}</p>
+			<button class="primary" on:click=move |_| updates.install()>
+				{icon("refresh-cw")}
+				{t!("Start again now")}
+			</button>
+		}
+		.into_any(),
+		State::Failed(why) => view! {
+			<p class="warning">{t!("The update didn't work: {0}", 0 = why)}</p>
+			{look()}
+		}
+		.into_any(),
+	};
+	view! {
+		<Show when=move || updates.state.get() != State::Off>
+			<section class="updates" aria-label=t!("Updates")>
+				<div role="status">{state}</div>
+				<label class="inline">
+					<input
+						type="checkbox"
+						role="switch"
+						class="switch"
+						prop:checked=move || at_start.get()
+						on:change=move |ev| {
+							let on = event_target_checked(&ev);
+							at_start.set(on);
+							crate::updates::set_at_start(on);
+						}
+					/>
+					{t!("Look for newer versions when SSMW starts")}
+				</label>
+			</section>
+		</Show>
 	}
 }
 

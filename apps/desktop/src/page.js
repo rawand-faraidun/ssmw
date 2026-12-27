@@ -127,6 +127,11 @@
 		setOptions: options => invoke('set_app_options', { options }),
 		chooseFolder: () => invoke('choose_folder'),
 		restart: () => invoke('restart_app'),
+		canUpdate: () => invoke('can_update'),
+		// The newer version, or null.
+		lookForUpdate: () => invoke('look_for_update'),
+		// The page hears of it as `update`: percent, or what went wrong.
+		installUpdate: () => invoke('install_update'),
 		openLink: url => invoke('open_link', { url }),
 		system,
 		menu: menu => invoke('set_menu', { menu }),

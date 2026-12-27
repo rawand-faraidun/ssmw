@@ -25,7 +25,15 @@ pub(crate) fn run(root: &Path, args: &[String]) -> Result<()> {
 		Some("build") => build(root, rest),
 		Some("smoke") => smoke(root),
 		Some("e2e") => e2e(root, rest),
-		_ => bail!("usage: cargo xtask desktop dev | check | smoke | e2e | build | screens"),
+		Some("update") => {
+			screens(root)?;
+			crate::desktop_update::run(root, &tauri_cli(root)?)
+		}
+		Some("feed") => match rest {
+			[version, folder] => feed(version, Path::new(folder)),
+			_ => bail!("usage: cargo xtask desktop feed <version> <folder with the installers>"),
+		},
+		_ => bail!("usage: cargo xtask desktop dev | check | smoke | e2e | build | screens | feed | update"),
 	}
 }
 
@@ -84,7 +92,7 @@ fn for_scripts(root: &Path) -> Result<PathBuf> {
 }
 
 /// It, with data in `folder`, driven by the scripts in `scripts`, with the SQL Server they may use.
-fn driven(app: &Path, folder: &Path, scripts: &Path) -> Cmd {
+pub(crate) fn driven(app: &Path, folder: &Path, scripts: &Path) -> Cmd {
 	let mut started = Cmd::new(&app.to_string_lossy())
 		.arg("--data-dir")
 		.arg(folder)
@@ -172,6 +180,46 @@ fn build(root: &Path, rest: &[String]) -> Result<()> {
 		// Without it the macOS bundler tells Finder how to lay out the disk image, and macOS asks for permission.
 		.env("CI", "true")
 		.run()
+}
+
+/// What installed apps read to find a newer version (`apps/desktop/src/updates.rs`): for each system the file that
+/// replaces the app, and its signature. The files are named as in a release: `ssmw-desktop-<version>-<system>.<kind>`.
+pub(crate) fn feed(version: &str, folder: &Path) -> Result<()> {
+	const KINDS: [(&str, &[&str]); 7] = [
+		("macos-universal.app.tar.gz", &["darwin-aarch64", "darwin-x86_64"]),
+		("windows-x86_64.exe", &["windows-x86_64"]),
+		("linux-x86_64.AppImage", &["linux-x86_64", "linux-x86_64-appimage"]),
+		("linux-x86_64.deb", &["linux-x86_64-deb"]),
+		("linux-aarch64.AppImage", &["linux-aarch64", "linux-aarch64-appimage"]),
+		("linux-aarch64.deb", &["linux-aarch64-deb"]),
+		// Tried on one kind of Mac only.
+		("macos-aarch64.app.tar.gz", &["darwin-aarch64"]),
+	];
+	let mut platforms = serde_json::Map::new();
+	for (kind, systems) in KINDS {
+		let name = format!("ssmw-desktop-{version}-{kind}");
+		let Ok(signature) = std::fs::read_to_string(folder.join(format!("{name}.sig"))) else {
+			continue;
+		};
+		anyhow::ensure!(folder.join(&name).is_file(), "{name}: a signature without its file");
+		let url = format!("{}/releases/download/v{version}/{name}", env!("CARGO_PKG_REPOSITORY"));
+		for system in systems {
+			platforms.insert(
+				(*system).to_owned(),
+				serde_json::json!({ "url": url, "signature": signature.trim() }),
+			);
+		}
+	}
+	anyhow::ensure!(!platforms.is_empty(), "no signed file in {}", folder.display());
+	let feed = serde_json::json!({ "version": version, "platforms": platforms });
+	let file = folder.join("ssmw-desktop.json");
+	std::fs::write(&file, serde_json::to_string_pretty(&feed)? + "\n")?;
+	println!(
+		"{}: {}",
+		file.display(),
+		platforms.keys().cloned().collect::<Vec<_>>().join(", ")
+	);
+	Ok(())
 }
 
 fn tauri_cli(root: &Path) -> Result<PathBuf> {

@@ -35,6 +35,11 @@ preview beside them. They are kept with your account and follow you to another b
   again in the new language, so it asks first while servers are open.
 - **View › Zoom**: the size of everything, 70% to 200%; 100% is compact (Ctrl+Alt+Plus, Ctrl+Alt+Minus, Ctrl+Alt+0 for normal).
 
+**Newer versions of the desktop app**: it looks for one when it starts and says so; *Help → Look for a newer version…*
+asks at any time. *Settings › About* installs it: SSMW fetches it, checks its signature, asks before it closes what is
+open, and starts again as the new version. Nothing is installed by itself, and looking at the start can be switched off
+there. The web product is updated on its server: a new image, or a new program.
+
 ## Servers
 
 `localhost` means your machine even though SSMW runs in a container (it is sent to `host.docker.internal`; on

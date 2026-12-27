@@ -6449,6 +6449,17 @@
 		margin: 0.04rem 0 0;
 	}
 
+	.updates {
+		display: grid;
+		gap: 0.08rem;
+		margin-block: 0.12rem;
+	}
+
+	.updates progress {
+		width: 100%;
+		accent-color: var(--p1);
+	}
+
 	.settings-preview {
 		overflow: auto;
 		padding: 0.2rem 0.24rem;

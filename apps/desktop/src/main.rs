@@ -18,6 +18,7 @@ mod options;
 mod smoke;
 #[cfg(feature = "smoke")]
 mod smoke_keys;
+mod updates;
 mod vault_key;
 mod window;
 
@@ -104,7 +105,9 @@ fn main() -> ExitCode {
 		.on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()));
 	let app = builder
 		.plugin(tauri_plugin_dialog::init())
+		.plugin(tauri_plugin_updater::Builder::new().build())
 		.invoke_handler(tauri::generate_handler![
+			updates::can_update,
 			commands::cancel_file,
 			commands::choose_file,
 			commands::choose_files,
@@ -113,7 +116,9 @@ fn main() -> ExitCode {
 			commands::file_changed,
 			commands::files_to_open,
 			commands::forget_recent_files,
+			updates::install_update,
 			commands::keep,
+			updates::look_for_update,
 			commands::notify,
 			commands::open_link,
 			options::app_options,
@@ -133,6 +138,7 @@ fn main() -> ExitCode {
 			commands::unsaved,
 		])
 		.manage(Closing::default())
+		.manage(updates::Updates::default())
 		.manage(files)
 		.manage(Folder(folder.clone()))
 		.on_window_event(|window, event| {

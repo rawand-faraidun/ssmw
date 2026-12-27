@@ -92,7 +92,7 @@
 		if (is !== should) throw new Error(`${what}: ${JSON.stringify(is)} instead of ${JSON.stringify(should)}`)
 	}
 
-	const steps = { FIRST: [], SECOND: [], THIRD: [] }
+	const steps = { FIRST: [], SECOND: [], THIRD: [], UPDATE: [] }
 	const step = (run, name, act) => steps[run].push([name, act])
 	window.ssmwSmoke = {
 		ask,

@@ -21,6 +21,7 @@ mod open_files;
 mod ordering;
 mod platform;
 mod settings;
+mod updates;
 mod window_handle;
 mod workspace;
 

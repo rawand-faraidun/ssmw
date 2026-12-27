@@ -14,6 +14,8 @@ pub(crate) enum Then {
 	#[default]
 	End,
 	StartAgain,
+	/// The update takes the place of this SSMW, then it starts.
+	Update,
 }
 
 #[derive(Debug, Default)]
@@ -69,6 +71,7 @@ impl Closing {
 		match self.state(|s| s.then) {
 			Then::End => app.exit(0),
 			Then::StartAgain => app.request_restart(),
+			Then::Update => crate::updates::replace(app),
 		}
 	}
 }

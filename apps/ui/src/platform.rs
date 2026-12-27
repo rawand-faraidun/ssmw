@@ -39,6 +39,12 @@ extern "C" {
 	fn choose_folder(this: &App) -> Promise;
 	#[wasm_bindgen(method)]
 	fn restart(this: &App) -> Promise;
+	#[wasm_bindgen(method, js_name = canUpdate)]
+	fn can_update(this: &App) -> Promise;
+	#[wasm_bindgen(method, js_name = lookForUpdate)]
+	fn look_for_update(this: &App) -> Promise;
+	#[wasm_bindgen(method, js_name = installUpdate)]
+	fn install_update(this: &App) -> Promise;
 	#[wasm_bindgen(method, js_name = openLink)]
 	fn open_link(this: &App, url: &str);
 	#[wasm_bindgen(method)]
@@ -401,6 +407,39 @@ pub(crate) async fn choose_folder() -> Result<Option<String>, String> {
 pub(crate) fn restart() {
 	if let Some(app) = app() {
 		let _ = app.restart();
+	}
+}
+
+/// Whether SSMW updates itself. A build without the key for it doesn't, and in a browser it is the server's matter.
+pub(crate) async fn can_update() -> bool {
+	let Some(app) = app() else {
+		return false;
+	};
+	JsFuture::from(app.can_update()).await.is_ok_and(|yes| yes.is_truthy())
+}
+
+/// The version that is newer than this one, if any.
+pub(crate) async fn look_for_update() -> Result<Option<String>, String> {
+	let app = app().ok_or_else(String::new)?;
+	let found = JsFuture::from(app.look_for_update()).await;
+	found.map(|version| version.as_string()).map_err(|e| reason(&e))
+}
+
+/// Fetches it and puts it in the place of this one when SSMW may close.
+pub(crate) async fn install_update() -> Result<(), String> {
+	let app = app().ok_or_else(String::new)?;
+	JsFuture::from(app.install_update())
+		.await
+		.map(drop)
+		.map_err(|e| reason(&e))
+}
+
+/// Runs `told` with how far the update is (percent), or with what went wrong.
+pub(crate) fn on_update(told: impl Fn(JsValue) + 'static) {
+	if let Some(app) = app() {
+		let told = Closure::<dyn Fn(JsValue)>::new(told);
+		app.listen("update", told.as_ref().unchecked_ref());
+		told.forget();
 	}
 }
 

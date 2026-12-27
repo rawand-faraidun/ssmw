@@ -3,6 +3,13 @@
 	"productName": "SSMW",
 	"identifier": "io.github.rawand-faraidun.ssmw",
 	"build": { "frontendDist": "page" },
+	"plugins": {
+		"updater": {
+			"pubkey": "",
+			"requireSignedVersion": true,
+			"endpoints": ["https://github.com/rawand-faraidun/ssmw/releases/latest/download/ssmw-desktop.json"]
+		}
+	},
 	"app": { "windows": [], "security": { "capabilities": [] } },
 	"bundle": {
 		"active": true,

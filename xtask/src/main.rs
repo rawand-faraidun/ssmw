@@ -4,6 +4,7 @@
 
 mod arch;
 mod desktop;
+mod desktop_update;
 mod icons;
 mod locales;
 mod npm;

@@ -71,6 +71,7 @@ pub(crate) fn Shell(
 	let settings = crate::settings::Settings::start(api, user.id);
 	provide_context(settings);
 	let layout = settings.layout;
+	provide_context(crate::updates::Updates::start());
 
 	// The server of the workspace in front.
 	let current_server = move || {
