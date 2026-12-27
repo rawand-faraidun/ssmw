@@ -12,8 +12,6 @@ pub enum QuoteError {
 	Nul,
 }
 
-/// Quotes an identifier with brackets, exactly like T-SQL `QUOTENAME(name)`: `]` is doubled.
-///
 /// Text safe inside a `-- …` line comment: line breaks (and every other control character, NEL, LINE / PARAGRAPH
 /// SEPARATOR) become spaces. A name in brackets may contain a line break; inside a comment it would end the comment and
 /// the rest of the name would run as T-SQL (or a `GO` line would start a new batch).
@@ -30,6 +28,8 @@ pub fn comment_text(text: &str) -> String {
 		.collect()
 }
 
+/// Quotes an identifier with brackets, exactly like T-SQL `QUOTENAME(name)`: `]` is doubled.
+///
 /// This is the **only** sanctioned way to embed an identifier into SQL text built by SSMW.
 pub fn quote_ident(name: &str) -> Result<String, QuoteError> {
 	if name.is_empty() {
@@ -69,6 +69,27 @@ pub fn quote_string(value: &str) -> String {
 	out
 }
 
+/// A value as an expression that is exactly this text. SQL Server takes a `\` at the end of a line, and the line's end, out
+/// of a literal: such a text is put together from pieces.
+pub fn quote_text(value: &str) -> String {
+	let mut pieces = Vec::new();
+	let mut rest = value;
+	while let Some(at) = rest
+		.match_indices('\\')
+		.map(|(at, _)| at + 1)
+		.find(|at| rest[*at..].starts_with(['\n', '\r']))
+	{
+		pieces.push(quote_string(&rest[..at]));
+		rest = &rest[at..];
+	}
+	if pieces.is_empty() {
+		return quote_string(value);
+	}
+	pieces.push(quote_string(rest));
+	// Without `max`, what is added up is cut after 4,000 characters.
+	format!("(CAST(N'' AS nvarchar(max)) + {})", pieces.join(" + "))
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -102,5 +123,10 @@ mod tests {
 	fn quotes_strings() {
 		assert_eq!(quote_string("O'Brien"), "N'O''Brien'");
 		assert_eq!(quote_string(""), "N''");
+		assert_eq!(quote_text("a\\b\n"), "N'a\\b\n'");
+		assert_eq!(
+			quote_text("a\\\nb\\\r\n'c"),
+			"(CAST(N'' AS nvarchar(max)) + N'a\\' + N'\nb\\' + N'\r\n''c')"
+		);
 	}
 }

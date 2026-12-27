@@ -863,6 +863,7 @@ async fn open_query(ws: &mut Socket, connection: u32) -> u32 {
 		QueryCall::Open {
 			connection,
 			database: None,
+			quiet: false,
 		},
 	)
 	.await

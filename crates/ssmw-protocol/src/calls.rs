@@ -109,9 +109,11 @@ impl From<CatalogCall> for Call {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QueryCall {
 	/// Open a query window's own connection to the server behind `connection` → [`Reply::QueryOpened`](crate::Reply::QueryOpened).
+	/// `quiet`: a page reads with it (the rows for a script, a comparison), so its scripts aren't in the history.
 	Open {
 		connection: ConnectionId,
 		database: Option<String>,
+		quiet: bool,
 	},
 	/// Run a script (batches split in the browser); streams [`ServerFrame::Event`](crate::ServerFrame::Event)s, then [`Reply::Executed`](crate::Reply::Executed).
 	/// Rows beyond `max_rows` per result set are dropped. [`ClientFrame::Cancel`](crate::ClientFrame::Cancel) stops it.
@@ -219,6 +221,10 @@ pub enum ExplorerCall {
 	Metadata { connection: ConnectionId, database: String },
 	/// A table's columns, constraints and indexes (Script As) → [`Reply::TableDefinition`](crate::Reply::TableDefinition).
 	TableDefinition { connection: ConnectionId, node: ObjectRef },
+	/// What there is in a database, and what stands on what → [`Reply::Outline`](crate::Reply::Outline).
+	Outline { connection: ConnectionId, database: String },
+	/// Its tables with their columns and foreign keys → [`Reply::Diagram`](crate::Reply::Diagram).
+	Diagram { connection: ConnectionId, database: String },
 	/// The table designer: a table and everything beside it (`name` `None`: a new one) →
 	/// [`Reply::TableForm`](crate::Reply::TableForm).
 	TableForm {

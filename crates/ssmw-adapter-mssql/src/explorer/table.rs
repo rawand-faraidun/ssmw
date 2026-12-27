@@ -7,7 +7,7 @@ use ssmw_domain::metadata::{
 	TableDefinition, TableIndex, TableType, XmlSchema,
 };
 
-fn text(rows: &Rows, row: &[Value], name: &str) -> String {
+pub(super) fn text(rows: &Rows, row: &[Value], name: &str) -> String {
 	rows
 		.column(name)
 		.and_then(|i| row[i].as_str())
@@ -15,15 +15,15 @@ fn text(rows: &Rows, row: &[Value], name: &str) -> String {
 		.to_owned()
 }
 
-fn opt(rows: &Rows, row: &[Value], name: &str) -> Option<String> {
+pub(super) fn opt(rows: &Rows, row: &[Value], name: &str) -> Option<String> {
 	rows.column(name).and_then(|i| row[i].as_str()).map(str::to_owned)
 }
 
-fn int(rows: &Rows, row: &[Value], name: &str) -> i64 {
+pub(super) fn int(rows: &Rows, row: &[Value], name: &str) -> i64 {
 	rows.column(name).and_then(|i| row[i].as_i64()).unwrap_or_default()
 }
 
-fn flag(rows: &Rows, row: &[Value], name: &str) -> bool {
+pub(super) fn flag(rows: &Rows, row: &[Value], name: &str) -> bool {
 	rows.column(name).and_then(|i| row[i].as_bool()).unwrap_or_default()
 }
 

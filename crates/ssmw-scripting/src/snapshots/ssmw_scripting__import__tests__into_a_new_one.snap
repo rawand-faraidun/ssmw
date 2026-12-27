@@ -1,0 +1,29 @@
+---
+source: crates/ssmw-scripting/src/import.rs
+expression: "format!(\"{}\\n{}\", i.begin().expect(\"names\"), i.finish().expect(\"names\"))"
+---
+SET NOCOUNT ON;
+SET DATEFORMAT ymd;
+DROP TABLE IF EXISTS [#ssmw_import];
+CREATE TABLE [#ssmw_import] (
+	[ssmw line] bigint NOT NULL,
+	[Price] decimal(18, 2) NULL,
+	[Note] nvarchar(50) COLLATE DATABASE_DEFAULT NULL
+);
+
+SET NOCOUNT ON;
+SET XACT_ABORT ON;
+DECLARE @rows bigint;
+BEGIN TRANSACTION;
+CREATE TABLE [dbo].[It's]]] (
+	[Price] decimal(18, 2) NOT NULL,
+	[Note] nvarchar(50) NULL
+);
+INSERT [dbo].[It's]]] ([Price], [Note])
+SELECT [Price], [Note]
+FROM [#ssmw_import]
+ORDER BY [ssmw line];
+SET @rows = ROWCOUNT_BIG();
+COMMIT TRANSACTION;
+DROP TABLE [#ssmw_import];
+SELECT @rows AS imported;

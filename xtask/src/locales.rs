@@ -15,7 +15,7 @@ const LOCALES: &str = "apps/ui/www/locales";
 const SOURCES: [&str; 2] = ["apps/ui/src", "crates/ssmw-ui-kit/src"];
 
 /// Functions of other crates whose strings are shown: the web app translates what they return with `known`.
-const SHOWN: [(&str, &[&str]); 18] = [
+const SHOWN: [(&str, &[&str]); 21] = [
 	("crates/ssmw-domain/src/objects.rs", &["kind_label", "folder_label"]),
 	(
 		"crates/ssmw-domain/src/backup.rs",
@@ -70,6 +70,22 @@ const SHOWN: [(&str, &[&str]); 18] = [
 		&["problems", "sql_problems", "mapping_problems"],
 	),
 	("crates/ssmw-domain/src/xevents.rs", &["problems"]),
+	("crates/ssmw-scripting/src/rows.rs", &["no_rows"]),
+	("crates/ssmw-scripting/src/import.rs", &["made"]),
+	(
+		"crates/ssmw-tabular/src/json.rs",
+		&[
+			"string",
+			"unicode",
+			"word",
+			"pass",
+			"each_key",
+			"each_item",
+			"object",
+			"read",
+			"list",
+		],
+	),
 	("crates/ssmw-showplan/src/lib.rs", &["warning_text"]),
 ];
 /// Queries whose rows are `(order, N'Name', value)`: the names are shown.

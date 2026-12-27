@@ -91,6 +91,8 @@ async fn every_use_case_asks_for_its_permission() {
 		check!(Browse, explorer.properties(&s, c, &node));
 		check!(Browse, explorer.definition(&s, c, &node));
 		check!(Browse, explorer.table_definition(&s, c, &node));
+		check!(Browse, explorer.outline(&s, c, "db"));
+		check!(Browse, explorer.diagram(&s, c, "db"));
 		check!(Browse, explorer.table_form(&s, c, "db", "dbo", None));
 		check!(Browse, explorer.metadata(&s, c, "db"));
 		check!(Browse, explorer.metadata_version(&s, c, "db"));
@@ -229,7 +231,7 @@ async fn every_use_case_asks_for_its_permission() {
 		check!(Operate, security.save_permissions(&s, c, &grants));
 	}
 	// Every public use case of the six services, three times. A new one belongs in the list above.
-	assert_eq!(checked, 93 * 3);
+	assert_eq!(checked, 95 * 3);
 }
 
 /// Invalid input from someone who isn't allowed is refused as "not allowed", not explained: validation messages

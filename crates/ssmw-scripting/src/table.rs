@@ -607,10 +607,17 @@ pub fn drop_table(schema: &str, name: &str, system_versioned: bool) -> Result<St
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 	use super::*;
 
-	fn column(name: &str, type_name: &str) -> TableColumn {
+	pub(crate) fn table(columns: Vec<TableColumn>) -> TableDefinition {
+		TableDefinition {
+			columns,
+			..TableDefinition::new_in("dbo")
+		}
+	}
+
+	pub(crate) fn column(name: &str, type_name: &str) -> TableColumn {
 		TableColumn {
 			name: name.into(),
 			type_schema: "sys".into(),

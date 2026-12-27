@@ -79,6 +79,11 @@ impl Workspace {
 		Ok(())
 	}
 
+	/// The scripts of this query window stay out of the user's history: a page runs them, not the user.
+	pub async fn keep_quiet(&self, id: crate::queries::QueryId) {
+		self.queries.keep_quiet(id).await;
+	}
+
 	/// Whether this tab holds anything on a SQL Server (worth keeping when its socket is lost).
 	pub async fn is_empty(&self) -> bool {
 		self.open.lock().await.is_empty()

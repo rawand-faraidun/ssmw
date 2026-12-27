@@ -29,6 +29,10 @@ pub trait ObjectBrowser: Send + Sync {
 		session: &mut dyn SqlSession,
 		node: &ObjectRef,
 	) -> Result<Option<ssmw_domain::metadata::TableDefinition>>;
+	/// What there is in a database, and what stands on what (Generate Scripts, Compare, diagrams).
+	async fn outline(&self, session: &mut dyn SqlSession, database: &str) -> Result<ssmw_domain::outline::Outline>;
+	/// Its tables with their columns, and the foreign keys between them.
+	async fn diagram(&self, session: &mut dyn SqlSession, database: &str) -> Result<ssmw_domain::diagram::Diagram>;
 	/// The table designer: that table with what is beside it; without a name only what a new table needs.
 	async fn table_form(
 		&self,

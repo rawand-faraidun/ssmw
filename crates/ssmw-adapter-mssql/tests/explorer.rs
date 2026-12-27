@@ -446,6 +446,36 @@ async fn intellisense_metadata_lists_schemas_objects_and_columns() {
 }
 
 #[tokio::test]
+async fn a_diagram_has_the_tables_and_their_keys() {
+	let mut s = session!();
+	let d = MssqlBrowser.diagram(&mut *s, "SsmwFixtures").await.expect("diagram");
+	assert!(!d.truncated);
+	let at = |label: &str| {
+		let place = d.tables.iter().position(|t| t.label() == label);
+		place.unwrap_or_else(|| panic!("no {label}"))
+	};
+	let customer = &d.tables[at("sales.Customer")];
+	let id = &customer.columns[0];
+	assert_eq!((id.name.as_str(), id.type_name.as_str()), ("CustomerId", "int"));
+	assert!(id.primary && !id.nullable);
+	let key = d
+		.relations
+		.iter()
+		.find(|r| r.name == "FK_Order_Customer")
+		.expect("the key");
+	assert_eq!(
+		(key.from as usize, key.to as usize),
+		(at("sales.Order"), at("sales.Customer"))
+	);
+	assert_eq!(key.columns, [(1, 0)]);
+	assert!(!key.one && !key.disabled && !d.is_optional(key));
+	// One row for each line of an order: a key of two columns, neither of them alone.
+	let line = &d.tables[at("sales.OrderLine")];
+	let primary = line.columns.iter().filter(|c| c.primary).count();
+	assert_eq!(primary, 2);
+}
+
+#[tokio::test]
 async fn module_definitions_for_script_as() {
 	let mut s = session!();
 	let node = |kind, name: &str| ObjectRef {
@@ -1348,6 +1378,13 @@ async fn schemas_synonyms_sequences_types_and_roles_script_back() {
 	let schema = format!("ssmw_s{stamp}");
 	let role = format!("ssmw_r{stamp}");
 	let server_role = format!("ssmw_sr{stamp}");
+	// Types of tables have it since SQL Server 2019.
+	let major = "SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int);";
+	let major = s.query(major, &[], 1).await.expect("version")[0].rows[0][0].as_i64();
+	let include = |column: &str| match major {
+		Some(15..) => format!(" INCLUDE ({column})"),
+		_ => String::new(),
+	};
 	run_batches(
 		&mut s,
 		&format!(
@@ -1356,12 +1393,13 @@ async fn schemas_synonyms_sequences_types_and_roles_script_back() {
 			 CREATE TYPE [{schema}].[Rows] AS TABLE (id int IDENTITY(5, 2) NOT NULL PRIMARY KEY CLUSTERED (id DESC) \
 			 WITH (IGNORE_DUP_KEY = ON), g uniqueidentifier ROWGUIDCOL NOT NULL DEFAULT (NEWID()), n nvarchar(20) COLLATE \
 			 Latin1_General_BIN2 NULL CHECK (n <> N''), a int NOT NULL, b [{schema}].[Counter] NULL, c AS (a * 2) \
-			 PERSISTED NOT NULL, UNIQUE NONCLUSTERED (a, g DESC), INDEX [by b] UNIQUE NONCLUSTERED (b DESC) INCLUDE (n) \
+			 PERSISTED NOT NULL, UNIQUE NONCLUSTERED (a, g DESC), INDEX [by b] UNIQUE NONCLUSTERED (b DESC){} \
 			 WHERE b > 1, CHECK (a < 10));\nGO\n\
 			 CREATE SEQUENCE [{schema}].[Seq] AS decimal(12, 0) START WITH 5 INCREMENT BY -2 MINVALUE -100 MAXVALUE 100 CYCLE CACHE 7;\nGO\n\
 			 CREATE SEQUENCE [{schema}].[Plain] AS [{schema}].[Counter];\nGO\n\
 			 CREATE SYNONYM [{schema}].[Far] FOR [SsmwFixtures]..[Customer];\nGO\n\
-			 USE [master];\nGO\nCREATE SERVER ROLE [{server_role}];"
+			 USE [master];\nGO\nCREATE SERVER ROLE [{server_role}];",
+			include("n")
 		),
 	)
 	.await;
@@ -1449,7 +1487,10 @@ async fn schemas_synonyms_sequences_types_and_roles_script_back() {
 		"\t[c] AS ([a]*(2)) PERSISTED NOT NULL,\n".to_owned(),
 		"\tPRIMARY KEY CLUSTERED ([id] DESC) WITH (IGNORE_DUP_KEY = ON),\n".to_owned(),
 		"\tUNIQUE NONCLUSTERED ([a] ASC, [g] DESC),\n".to_owned(),
-		"\tINDEX [by b] UNIQUE NONCLUSTERED ([b] DESC) INCLUDE ([n]) WHERE ([b]>(1)),\n".to_owned(),
+		format!(
+			"\tINDEX [by b] UNIQUE NONCLUSTERED ([b] DESC){} WHERE ([b]>(1)),\n",
+			include("[n]")
+		),
 		"\tCHECK ([n]<>N''),\n\tCHECK ([a]<(10))\n);".to_owned(),
 	] {
 		assert!(script.contains(&part), "{part}\n---\n{script}");

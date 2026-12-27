@@ -241,8 +241,15 @@ async fn query_call(
 ) -> Result<Reply, Error> {
 	let workspace = scope.workspace;
 	Ok(match call {
-		QueryCall::Open { connection, database } => {
+		QueryCall::Open {
+			connection,
+			database,
+			quiet,
+		} => {
 			let opened = state.queries.open(workspace, connection, database).await?;
+			if quiet {
+				workspace.keep_quiet(opened.id).await;
+			}
 			Reply::QueryOpened {
 				query: opened.id,
 				database: opened.database,
@@ -338,6 +345,12 @@ async fn explorer_call(state: &AppState, scope: &CallScope<'_>, call: ExplorerCa
 		} => Reply::ObjectScript(explorer.script_object(scope, connection, &node, action).await?),
 		ExplorerCall::TableDefinition { connection, node } => {
 			Reply::TableDefinition(explorer.table_definition(scope, connection, &node).await?.map(Box::new))
+		}
+		ExplorerCall::Outline { connection, database } => {
+			Reply::Outline(Packed::new(&explorer.outline(scope, connection, &database).await?))
+		}
+		ExplorerCall::Diagram { connection, database } => {
+			Reply::Diagram(Packed::new(&explorer.diagram(scope, connection, &database).await?))
 		}
 		ExplorerCall::TableForm {
 			connection,

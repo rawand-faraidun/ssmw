@@ -231,6 +231,8 @@ pub enum Reply {
 	SuspectPages(Vec<ssmw_domain::backup::SuspectPage>),
 	TableDefinition(Option<Box<ssmw_domain::metadata::TableDefinition>>),
 	TableForm(Packed<ssmw_domain::design::TableForm>),
+	Outline(Packed<ssmw_domain::outline::Outline>),
+	Diagram(Packed<ssmw_domain::diagram::Diagram>),
 	Plan(Box<ssmw_domain::plan::Plan>),
 	Processes(ssmw_domain::activity::Processes),
 	Killed(ssmw_domain::activity::KillOutcome),
@@ -798,6 +800,21 @@ mod tests {
 				..Default::default()
 			},
 			Reply::ServerProperties,
+		);
+		round_trip_packed(
+			&ssmw_domain::outline::Outline {
+				database: "Shop".into(),
+				needs: vec![(1, 0)],
+				..Default::default()
+			},
+			Reply::Outline,
+		);
+		round_trip_packed(
+			&ssmw_domain::diagram::Diagram {
+				truncated: true,
+				..Default::default()
+			},
+			Reply::Diagram,
 		);
 		round_trip_packed(
 			&ssmw_domain::design::TableForm {

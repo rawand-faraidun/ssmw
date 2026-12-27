@@ -17,10 +17,12 @@ mod activity;
 mod agent;
 mod data_security;
 mod databases;
+mod diagram;
 mod edit;
 mod governor;
 mod linked;
 mod mail;
+mod outline;
 mod querystore;
 mod reports;
 mod security;
@@ -995,6 +997,26 @@ impl ObjectBrowser for MssqlBrowser {
 		};
 		let sets = read_in_database(session, database, &plan, TABLE_ROW_CAP).await?;
 		Ok(table::assemble(schema, name.to_owned(), &sets))
+	}
+
+	async fn outline(&self, session: &mut dyn SqlSession, database: &str) -> Result<ssmw_domain::outline::Outline> {
+		let plan = Plan {
+			sql: include_str!("../sql/script/outline.sql"),
+			declare: "",
+			params: Vec::new(),
+		};
+		let sets = read_in_database(session, database, &plan, outline::MAX_PARTS + 1).await?;
+		Ok(outline::assemble(database, &sets))
+	}
+
+	async fn diagram(&self, session: &mut dyn SqlSession, database: &str) -> Result<ssmw_domain::diagram::Diagram> {
+		let plan = Plan {
+			sql: include_str!("../sql/script/diagram.sql"),
+			declare: "",
+			params: Vec::new(),
+		};
+		let sets = read_in_database(session, database, &plan, diagram::MOST + 1).await?;
+		Ok(diagram::assemble(&sets))
 	}
 
 	async fn table_form(

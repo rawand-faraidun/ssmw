@@ -38,6 +38,14 @@ impl ObjectBrowser for NoAnswers {
 		Err(silence())
 	}
 
+	async fn outline(&self, _: &mut dyn SqlSession, _: &str) -> Result<ssmw_domain::outline::Outline> {
+		Err(silence())
+	}
+
+	async fn diagram(&self, _: &mut dyn SqlSession, _: &str) -> Result<ssmw_domain::diagram::Diagram> {
+		Err(silence())
+	}
+
 	async fn table_form(
 		&self,
 		_session: &mut dyn SqlSession,

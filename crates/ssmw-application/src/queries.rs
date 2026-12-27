@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -37,6 +37,9 @@ pub const MAX_QUERY_WINDOWS: usize = 64;
 /// How long a killed request may take to end before the window's connection is abandoned.
 const AFTER_KILL: Duration = Duration::from_secs(10);
 
+/// What the audit trail keeps of a script that a page wrote.
+const MAX_QUIET_TEXT: usize = 2 * 1024;
+
 /// How long a request waits for short work on the same connection (setting the options, `USE`).
 const SHORT_WORK: Duration = Duration::from_secs(10);
 
@@ -60,6 +63,8 @@ pub struct QueryWindow {
 	running: StdMutex<Option<CancellationToken>>,
 	/// `SET` options chosen in the options dialog (re-applied after a reconnect).
 	options: StdMutex<QueryOptions>,
+	/// A page reads with it: nobody typed its scripts, so the history hasn't them. The audit trail has.
+	quiet: AtomicBool,
 }
 
 impl QueryWindow {
@@ -126,6 +131,13 @@ impl Drop for Reservation<'_> {
 impl QueryWindows {
 	async fn get(&self, id: QueryId) -> Result<Arc<QueryWindow>> {
 		self.open.lock().await.get(&id).cloned().ok_or(Error::NotFound)
+	}
+
+	/// Its scripts stay out of the history.
+	pub(crate) async fn keep_quiet(&self, id: QueryId) {
+		if let Ok(window) = self.get(id).await {
+			window.quiet.store(true, Ordering::Relaxed);
+		}
 	}
 
 	async fn remove(&self, id: QueryId) -> Result<Arc<QueryWindow>> {
@@ -350,6 +362,7 @@ impl QueryService {
 			live: Mutex::new(Some(live)),
 			running: StdMutex::new(None),
 			options: StdMutex::new(QueryOptions::default()),
+			quiet: AtomicBool::new(false),
 		});
 		workspace.queries.open.lock().await.insert(opened.id, window);
 		drop(reservation);
@@ -471,6 +484,9 @@ impl QueryService {
 			sink.send(QueryEvent::Message(note)).await;
 		}
 		self.audit_script(workspace, &window, batches, Audited::Ran(&summary));
+		if window.quiet.load(Ordering::Relaxed) {
+			return Ok(summary);
+		}
 		if let Err(err) = self
 			.remember(workspace.user.id, &window, batches, &summary, started_at)
 			.await
@@ -510,7 +526,13 @@ impl QueryService {
 			),
 		};
 		let text = script_text(batches);
-		let (shown, cut) = clip(&text, MAX_HISTORY_TEXT);
+		// What a page wrote is rows for the most part: its beginning says which script that was.
+		let most = if window.quiet.load(Ordering::Relaxed) {
+			MAX_QUIET_TEXT
+		} else {
+			MAX_HISTORY_TEXT
+		};
+		let (shown, cut) = clip(&text, most);
 		if cut {
 			let hash = Sha256::digest(text.as_bytes());
 			let _ = write!(details, " cut=true bytes={} sha256=", text.len());

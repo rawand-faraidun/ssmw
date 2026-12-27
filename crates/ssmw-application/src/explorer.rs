@@ -150,6 +150,28 @@ impl Explorer {
 			.await
 	}
 
+	/// What there is in a database, and what stands on what.
+	pub async fn outline(
+		&self,
+		scope: &CallScope<'_>,
+		connection: ConnectionId,
+		database: &str,
+	) -> Result<ssmw_domain::outline::Outline> {
+		let mut session = scope.session_in(connection, Permission::Browse, Some(database)).await?;
+		scope.run(HEAVY, self.browser.outline(&mut *session, database)).await
+	}
+
+	/// Its tables with their columns, and the foreign keys between them.
+	pub async fn diagram(
+		&self,
+		scope: &CallScope<'_>,
+		connection: ConnectionId,
+		database: &str,
+	) -> Result<ssmw_domain::diagram::Diagram> {
+		let mut session = scope.session_in(connection, Permission::Browse, Some(database)).await?;
+		scope.run(HEAVY, self.browser.diagram(&mut *session, database)).await
+	}
+
 	/// What the table designer needs; `name` `None`: a new table.
 	pub async fn table_form(
 		&self,
