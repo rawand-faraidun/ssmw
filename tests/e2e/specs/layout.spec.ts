@@ -198,8 +198,8 @@ test('another language: from the browser, chosen in the menu, and remembered', a
 	await signIn(page)
 	const html = page.locator('html')
 	await expect(html).toHaveAttribute('lang', 'en')
-	await page.locator('#menu-Language').click()
-	await page.getByRole('menuitemcheckbox', { name: 'کوردی' }).click()
+	await expect(page.locator('.menubar').getByText('English')).toHaveCount(0)
+	await menu(page, 'View', 'Language', 'کوردی')
 	await expect(html).toHaveAttribute('lang', 'ckb')
 	try {
 		await expect(page.getByRole('heading', { name: 'پەیوەستبوون بە سێرڤەر' })).toBeVisible()
@@ -220,7 +220,8 @@ test('another language: from the browser, chosen in the menu, and remembered', a
 		await expect(html).toHaveAttribute('lang', 'ckb')
 	} finally {
 		// The choice is the user's, on the server: the other tests read English.
-		await page.locator('#menu-Language').click()
+		await page.locator('#menu-View').click()
+		await page.getByRole('menuitem', { name: /^(زمان|Language)/ }).click()
 		await page.getByRole('menuitemcheckbox', { name: 'English' }).click()
 		await expect(html).toHaveAttribute('lang', 'en')
 	}

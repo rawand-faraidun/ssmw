@@ -994,13 +994,6 @@
 		width: 0.32rem;
 	}
 
-	.menubar-language {
-		gap: 0.08rem;
-		min-height: 0.28rem;
-		background: transparent;
-		color: inherit;
-	}
-
 	.statusbar,
 	.query-status {
 		display: flex;

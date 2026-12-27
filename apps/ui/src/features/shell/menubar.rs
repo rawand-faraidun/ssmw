@@ -27,7 +27,6 @@ pub(crate) enum Top {
 	/// The theme button's.
 	Theme,
 	/// The language button's.
-	Language,
 	/// All of them, behind one button where there is no room for the names.
 	All,
 }
@@ -124,11 +123,7 @@ pub(crate) fn MenuNames(open: RwSignal<Option<Opened>>) -> impl IntoView {
 					}
 					// With one menu open, the others open as the pointer passes.
 					on:mouseenter=move |ev| {
-						if open
-							.with_untracked(|o| {
-								o.is_some_and(|o| o.top != top && !matches!(o.top, Top::Theme | Top::Language | Top::All))
-							})
-						{
+						if open.with_untracked(|o| { o.is_some_and(|o| o.top != top && !matches!(o.top, Top::Theme | Top::All)) }) {
 							open_under(open, top, ev.current_target());
 						}
 					}
@@ -275,7 +270,6 @@ pub(crate) fn items(top: Top, actions: ShellActions) -> Vec<MenuItem> {
 	let layout = actions.layout;
 	match top {
 		Top::Theme => themes(actions),
-		Top::Language => languages(actions),
 		Top::All => NAMES
 			.into_iter()
 			.map(|(top, name)| MenuItem::sub("", tr(name), items(top, actions)))

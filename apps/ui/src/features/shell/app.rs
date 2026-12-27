@@ -464,22 +464,6 @@ pub(crate) fn Shell(
 					</button>
 				</div>
 				<button
-					id="menu-Language"
-					class="menubar-language"
-					aria-label=t!("Language: {name}", name = crate::language::current().name)
-					aria-haspopup="menu"
-					title=t!("Language")
-					on:click=move |ev| crate::features::shell::menubar::open_under(
-						opened_menu,
-						Top::Language,
-						ev.current_target(),
-					)
-				>
-					{icon("languages")}
-					{crate::language::current().name}
-					{icon("chevron-down")}
-				</button>
-				<button
 					id="menu-Theme"
 					class="icon-only"
 					aria-label=t!("Theme")
