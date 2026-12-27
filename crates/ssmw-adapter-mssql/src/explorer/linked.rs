@@ -95,6 +95,7 @@ pub(super) async fn linked_server_form(session: &mut dyn SqlSession, name: Optio
 		can_alter: head.is_some_and(|h| h.flag("can_alter")),
 		can_map: head.is_some_and(|h| h.flag("can_map")),
 		name_taken: head.is_some_and(|h| h.flag("name_taken")),
+		can_promote: head.is_some_and(|h| h.flag("can_promote")),
 	})
 }
 

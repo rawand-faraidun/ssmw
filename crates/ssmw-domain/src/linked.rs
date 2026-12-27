@@ -82,6 +82,8 @@ pub struct LinkedServerForm {
 	pub can_map: bool,
 	/// The name asked for is already a server here (the instance itself, a remote server or a linked one).
 	pub name_taken: bool,
+	/// `remote proc transaction promotion` can be on: SQL Server 2017 for Linux refuses it (error 7224).
+	pub can_promote: bool,
 }
 
 /// How the linked server is reached (only for a new one: changing it means dropping and making it again).

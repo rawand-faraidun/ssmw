@@ -2098,6 +2098,7 @@
 		"SQL CLR": "SQL CLR",
 		"SQL Server": "SQL Server",
 		"SQL Server (the name is its network name)": "SQL Server (ناوەکە ناوی تۆڕەکەیەتی)",
+		"SQL Server 2017 for Linux doesn't promote remote calls to distributed transactions.": "SQL Server 2017 لەسەر Linux بانگکردنە دوورەکان ناکاتە ترانزاکشنی دابەشکراو.",
 		"SQL Server 2025's provider encrypts by default: a server without a trusted certificate needs TrustServerCertificate=yes (or Encrypt=no) in the provider string.": "providerی SQL Server 2025 بە بنەڕەتی شاردنەوە دەکات: سێرڤەرێک بێ بڕوانامەیەکی متمانەپێکراو پێویستی بە TrustServerCertificate=yes (یان Encrypt=no) لە provider stringدا هەیە.",
 		"SQL Server Agent": "SQL Server Agent",
 		"SQL Server Agent isn't running on this server: no job runs until it is started.": "SQL Server Agent لەسەر ئەم سێرڤەرە کار ناکات: هیچ کارێک ناکرێت تا دەست پێ دەکات.",

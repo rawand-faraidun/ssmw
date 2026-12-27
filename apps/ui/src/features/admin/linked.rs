@@ -153,6 +153,8 @@ pub(crate) fn LinkedServerView(doc: u32, connection: ConnectionId, name: Option<
 				} else {
 					// A new one: nobody signs in there until a mapping says so (SSMS lets every login in as itself).
 					let _ = mappings.try_set(Vec::new());
+					let promote = f.can_promote;
+					let _ = options.try_update(|o| o.promotion = promote);
 					if let Some(first) = f.providers.first() {
 						let _ = provider.try_set(first.clone());
 					}
@@ -631,8 +633,27 @@ pub(crate) fn LinkedServerView(doc: u32, connection: ConnectionId, name: Option<
 					{check(t!("Collation compatible"), |o| o.collation_compatible, |o, v| o.collation_compatible = v)}
 					{check(t!("Use remote collation"), |o| o.use_remote_collation, |o, v| o.use_remote_collation = v)}
 					{check(t!("Lazy schema validation"), |o| o.lazy_schema_validation, |o, v| o.lazy_schema_validation = v)}
-					{check(t!("Promote remote calls to distributed transactions"), |o| o.promotion, |o, v| o.promotion = v)}
+					{if f.can_promote {
+						check(t!("Promote remote calls to distributed transactions"), |o| o.promotion, |o, v| o.promotion = v)
+							.into_any()
+					} else {
+						view! {
+							<label class="check">
+								<input type="checkbox" disabled=true />
+								{t!("Promote remote calls to distributed transactions")}
+							</label>
+						}
+							.into_any()
+					}}
 				</div>
+				{(!f.can_promote)
+					.then(|| {
+						view! {
+							<p class="hint">
+								{t!("SQL Server 2017 for Linux doesn't promote remote calls to distributed transactions.")}
+							</p>
+						}
+					})}
 				<div class="form-grid">
 					<label>
 						{t!("Connect timeout (seconds; 0: the server's)")}

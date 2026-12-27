@@ -10,7 +10,8 @@
 --         3) local logins a mapping can be for: name
 --         4) one row: linux, managed_instance, can_alter (ALTER ANY LINKED SERVER), can_map (ALTER ANY LOGIN),
 --            name_taken (any sys.servers row has the name), native_client (before 2019, whose setup brought
---            MSOLEDBSQL: SQLNCLI is the provider that is always there, and on Linux the only one accepted)
+--            MSOLEDBSQL: SQLNCLI is the provider that is always there, and on Linux the only one accepted),
+--            can_promote (2017 for Linux refuses transaction promotion, error 7224)
 SET NOCOUNT ON;
 SET LOCK_TIMEOUT 5000;
 DECLARE @id int = (SELECT server_id FROM sys.servers WHERE name = @name AND is_linked = 1);
@@ -41,4 +42,6 @@ SELECT CAST(IIF(@@VERSION LIKE N'%Linux%', 1, 0) AS bit) AS linux,
 	CAST(IIF(EXISTS (SELECT 1 FROM sys.servers WHERE name = @name), 1, 0) AS bit) AS name_taken,
 	-- Managed Instance says 12, whatever it runs.
 	CAST(IIF(CAST(SERVERPROPERTY('EngineEdition') AS int) <> 8
-		AND CAST(SERVERPROPERTY('ProductMajorVersion') AS int) < 15, 1, 0) AS bit) AS native_client;
+		AND CAST(SERVERPROPERTY('ProductMajorVersion') AS int) < 15, 1, 0) AS bit) AS native_client,
+	CAST(IIF(@@VERSION LIKE N'%Linux%' AND CAST(SERVERPROPERTY('EngineEdition') AS int) <> 8
+		AND CAST(SERVERPROPERTY('ProductMajorVersion') AS int) < 15, 0, 1) AS bit) AS can_promote;

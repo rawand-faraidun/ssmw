@@ -4566,6 +4566,8 @@ async fn linked_servers_are_added_changed_tested_and_dropped() {
 		}),
 		options: ssmw_domain::linked::LinkedOptions {
 			rpc_out: true,
+			// 2017 for Linux refuses it.
+			promotion: form.can_promote,
 			..ssmw_scripting::linked::default_options()
 		},
 		logins: vec![LinkedLogin {
@@ -4589,6 +4591,7 @@ async fn linked_servers_are_added_changed_tested_and_dropped() {
 		.server
 		.expect("listed");
 	assert!(read.options.rpc_out);
+	assert_eq!(read.options.promotion, form.can_promote);
 	assert_eq!(
 		read.logins,
 		[LinkedLogin {
@@ -4607,7 +4610,7 @@ async fn linked_servers_are_added_changed_tested_and_dropped() {
 	let mut again = change.clone();
 	again.original = Some(name.clone());
 	again.target = None;
-	// From the options as read, like the page: 2017 on Linux turns transaction promotion off by itself.
+	// From the options as read, like the page.
 	again.options = read.options.clone();
 	again.options.rpc_out = false;
 	again.logins = read.logins.clone();

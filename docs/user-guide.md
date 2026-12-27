@@ -329,14 +329,15 @@ Windows authentication only warns that SQL Server logins can't sign in after the
 
 **New Linked Server…** on *Server Objects → Linked Servers* and **Properties** on a linked server open the Linked
 Server page: another SQL Server by its network name, or a provider (SQL Server's own OLE DB provider, `SQLNCLI` before
-SQL Server 2019; on Windows also ODBC's) with its data source, location, catalog and provider string; how local logins sign in there — as themselves,
-as a remote login with a password, or without a security context, for one login or every other login (a new linked
-server starts with no mapping, so nobody signs in until one says so); and the server options (data access, RPC and
-RPC out, collation, timeouts, lazy schema validation, distributed transaction promotion). Saving runs on the server as
-a plain batch: remote passwords, and a provider string (which may hold one), never go through a query window, and
-**Open as script** shows `<password>` in their place; a provider string that holds a password isn't shown back. A
-remote login's stored password stays unless a new one is typed. **Test connection** tries it as your login's mapping
-signs in, and **Delete…** drops it with its mappings. How a linked server is reached doesn't change once it is added.
+SQL Server 2019; on Windows also ODBC's) with its data source, location, catalog and provider string; how local logins
+sign in there — as themselves, as a remote login with a password, or without a security context, for one login or
+every other login (a new linked server starts with no mapping, so nobody signs in until one says so); and the server
+options (data access, RPC and RPC out, collation, timeouts, lazy schema validation, distributed transaction promotion,
+which SQL Server 2017 for Linux doesn't have). Saving runs on the server as a plain batch: remote passwords, and a
+provider string (which may hold one), never go through a query window, and **Open as script** shows `<password>` in
+their place; a provider string that holds a password isn't shown back. A remote login's stored password stays unless a
+new one is typed. **Test connection** tries it as your login's mapping signs in, and **Delete…** drops it with its
+mappings. How a linked server is reached doesn't change once it is added.
 SQL Server 2025's provider encrypts by default, so a remote server without a trusted certificate needs
 `TrustServerCertificate=yes` in the provider string.
 
