@@ -105,7 +105,11 @@
 		write,
 		open: (kinds, many) => invoke('choose_files', { kinds, many }),
 		read: file => invoke('read_file', { file }),
+		// Null, or a text that is another one after each change.
 		changed: file => invoke('file_changed', { file }),
+		recent: () => invoke('recent_files'),
+		forgetRecent: () => invoke('forget_recent_files'),
+		toOpen: () => invoke('files_to_open'),
 		// Asks where, then writes what `url` answers with, however large. Not a download of the web view: on macOS those
 		// go out without the cookie.
 		download: async (url, name) => {

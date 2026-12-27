@@ -21,6 +21,7 @@ mod smoke_keys;
 mod vault_key;
 mod window;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Mutex, PoisonError};
@@ -44,23 +45,38 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 struct Arguments {
 	/// Another data folder: a second, separate SSMW, with its key in a file. For trying things out.
 	data_dir: Option<PathBuf>,
+	/// Scripts and plans to open: what a file manager starts SSMW with.
+	files: Vec<PathBuf>,
 }
 
 impl Arguments {
-	fn read(args: impl Iterator<Item = std::ffi::OsString>) -> Self {
+	/// `folder`: where SSMW was started, for names without one.
+	fn read(args: impl Iterator<Item = OsString>, folder: &Path) -> Self {
 		let mut read = Self::default();
 		let mut args = args.skip(1);
 		while let Some(arg) = args.next() {
 			if arg == "--data-dir" {
 				read.data_dir = args.next().map(PathBuf::from);
+			} else if !arg.is_empty() && !arg.as_encoded_bytes().starts_with(b"-") {
+				read.files.push(folder.join(arg));
 			}
 		}
 		read
 	}
 }
 
+/// Opens these in the window, now or as soon as its page is there.
+fn open_files(app: &AppHandle, files: Vec<PathBuf>) {
+	if files.is_empty() {
+		return;
+	}
+	app.state::<Files>().wanted(files);
+	window::tell(app, "files", &());
+	window::to_front(app);
+}
+
 fn main() -> ExitCode {
-	let arguments = Arguments::read(std::env::args_os());
+	let arguments = Arguments::read(std::env::args_os(), &std::env::current_dir().unwrap_or_default());
 	let Some(folder) = arguments.data_dir.clone().or_else(own_folder) else {
 		eprintln!("SSMW: this user has no folder for programs' data");
 		return ExitCode::FAILURE;
@@ -70,11 +86,15 @@ fn main() -> ExitCode {
 	let mut builder = tauri::Builder::default();
 	if arguments.data_dir.is_none() {
 		// First of all plugins: a second start ends here, and shows the window that is open already.
-		builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+		builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, folder| {
 			window::to_front(app);
+			let arguments = Arguments::read(args.into_iter().map(OsString::from), Path::new(&folder));
+			open_files(app, arguments.files);
 		}));
 	}
 	let separate = arguments.data_dir.is_some();
+	let files = Files::load(&folder);
+	files.wanted(arguments.files);
 	#[cfg(feature = "smoke")]
 	let builder = builder.manage(smoke::Smoke::read());
 	#[cfg(target_os = "macos")]
@@ -91,6 +111,8 @@ fn main() -> ExitCode {
 			commands::close_answer,
 			commands::end_file,
 			commands::file_changed,
+			commands::files_to_open,
+			commands::forget_recent_files,
 			commands::keep,
 			commands::notify,
 			commands::open_link,
@@ -100,6 +122,7 @@ fn main() -> ExitCode {
 			options::set_app_options,
 			commands::piece_of_file,
 			commands::read_file,
+			commands::recent_files,
 			#[cfg(target_os = "macos")]
 			menu::second_key,
 			#[cfg(target_os = "macos")]
@@ -110,7 +133,7 @@ fn main() -> ExitCode {
 			commands::unsaved,
 		])
 		.manage(Closing::default())
-		.manage(Files::default())
+		.manage(files)
 		.manage(Folder(folder.clone()))
 		.on_window_event(|window, event| {
 			if let WindowEvent::CloseRequested { api, .. } = event
@@ -137,10 +160,14 @@ fn main() -> ExitCode {
 			return ExitCode::FAILURE;
 		}
 	};
-	let code = app.run_return(|app, event| {
-		if let RunEvent::Exit = event {
-			close(app);
+	let code = app.run_return(|app, event| match event {
+		RunEvent::Exit => close(app),
+		// macOS names files this way, at the start and later.
+		#[cfg(target_os = "macos")]
+		RunEvent::Opened { urls } => {
+			open_files(app, urls.iter().filter_map(|url| url.to_file_path().ok()).collect());
 		}
+		_ => {}
 	});
 	ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
@@ -231,5 +258,30 @@ fn close(app: &AppHandle) {
 		&& let Err(err) = block_on(running.wait())
 	{
 		tracing::error!("{err}");
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn files_are_named_from_where_ssmw_was_started() {
+		let read = |args: &[&str]| Arguments::read(args.iter().map(OsString::from), Path::new("/work"));
+		let arguments = read(&[
+			"ssmw",
+			"one.sql",
+			"--data-dir",
+			"/tmp/other",
+			"/two.sqlplan",
+			"--unknown",
+			"",
+		]);
+		assert_eq!(arguments.data_dir, Some(PathBuf::from("/tmp/other")));
+		assert_eq!(
+			arguments.files,
+			[PathBuf::from("/work/one.sql"), PathBuf::from("/two.sqlplan")]
+		);
+		assert_eq!(read(&["ssmw"]).files.len(), 0);
 	}
 }

@@ -41,13 +41,31 @@ pub(crate) async fn choose_files(
 	Ok(paths.into_iter().map(|p| files.choose(p)).collect())
 }
 
+/// The scripts and plans used last, newest first.
+#[tauri::command]
+pub(crate) async fn recent_files(files: State<'_, Files>) -> Answer<Vec<Chosen>> {
+	Ok(files.recent())
+}
+
+#[tauri::command]
+pub(crate) async fn forget_recent_files(files: State<'_, Files>) -> Answer<()> {
+	files.forget_recent();
+	Ok(())
+}
+
+/// The files the system wants opened. The page asks at its start, and each time it is told `files`.
+#[tauri::command]
+pub(crate) async fn files_to_open(files: State<'_, Files>) -> Answer<Vec<Chosen>> {
+	Ok(files.to_open())
+}
+
 #[tauri::command]
 pub(crate) async fn read_file(files: State<'_, Files>, file: u32) -> Answer<Response> {
 	files.read(file).map(Response::new)
 }
 
 #[tauri::command]
-pub(crate) async fn file_changed(files: State<'_, Files>, file: u32) -> Answer<bool> {
+pub(crate) async fn file_changed(files: State<'_, Files>, file: u32) -> Answer<Option<String>> {
 	files.changed(file)
 }
 

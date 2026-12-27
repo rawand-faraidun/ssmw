@@ -4,7 +4,7 @@
 
 pub(crate) mod add_login;
 mod card;
-mod drafts;
+pub(crate) mod drafts;
 mod editor;
 mod folder;
 mod panel;
@@ -650,6 +650,7 @@ pub(crate) fn Home() -> impl IntoView {
 	};
 
 	let add = move |_| start_editing(None);
+	let waiting = crate::open_files::use_open_files().waiting;
 	let on_done = Callback::new(move |saved: Option<(ServerRegistration, bool)>| {
 		editing.set(None);
 		if let Some((server, and_connect)) = saved {
@@ -751,6 +752,7 @@ pub(crate) fn Home() -> impl IntoView {
 						<span>{move || notice.get()}</span>
 					</p>
 				</Show>
+				<Show when=move || !waiting.with(Vec::is_empty)>{crate::lazy::waiting_files}</Show>
 				{editor}
 				<Show when=move || nothing_saved.get() && !is_editing.get()>
 					<div class="blank">

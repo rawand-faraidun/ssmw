@@ -16,6 +16,20 @@ extern "C" {
 	#[wasm_bindgen(method)]
 	fn save(this: &App, name: &str, kind: &JsValue, blob: &web_sys::Blob) -> Promise;
 	#[wasm_bindgen(method)]
+	fn write(this: &App, file: u32, blob: &web_sys::Blob) -> Promise;
+	#[wasm_bindgen(method)]
+	fn open(this: &App, kinds: &JsValue, many: bool) -> Promise;
+	#[wasm_bindgen(method)]
+	fn read(this: &App, file: u32) -> Promise;
+	#[wasm_bindgen(method)]
+	fn changed(this: &App, file: u32) -> Promise;
+	#[wasm_bindgen(method)]
+	fn recent(this: &App) -> Promise;
+	#[wasm_bindgen(method, js_name = forgetRecent)]
+	fn forget_recent(this: &App);
+	#[wasm_bindgen(method, js_name = toOpen)]
+	fn to_open(this: &App) -> Promise;
+	#[wasm_bindgen(method)]
 	fn download(this: &App, url: &str, name: &str) -> Promise;
 	#[wasm_bindgen(method)]
 	fn options(this: &App) -> Promise;
@@ -101,27 +115,53 @@ pub(crate) fn forget(key: &str) {
 	}
 }
 
+/// A file on this computer, which the app can read and write again. A browser only gets a copy of what is in one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DiskFile {
+	/// What the app calls it, until it ends.
+	number: u32,
+	pub(crate) name: String,
+	folder: String,
+}
+
+impl DiskFile {
+	/// `{ file, name, folder }`, as the app answers a dialog.
+	fn of(answer: &JsValue) -> Option<Self> {
+		let part = |name: &str| Reflect::get(answer, &name.into()).ok();
+		#[allow(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "the app counts from 1"
+		)]
+		let number = part("file")?.as_f64()? as u32;
+		Some(Self {
+			number,
+			name: part("name")?.as_string()?,
+			folder: part("folder")?.as_string()?,
+		})
+	}
+
+	/// Folder and name, to show.
+	pub(crate) fn place(&self) -> String {
+		let slash = if self.folder.contains('\\') { '\\' } else { '/' };
+		format!("{}{slash}{}", self.folder.trim_end_matches(slash), self.name)
+	}
+}
+
 /// Where a file went.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Saved {
 	/// The browser put it with the downloads.
 	Downloads,
 	/// The user chose this place.
-	At(String),
+	At(DiskFile),
 	/// The user changed their mind.
 	Not,
 }
 
-/// The name of the file a dialog of the app was answered with.
+/// What a dialog of the app was answered with.
 fn chosen(answer: &JsValue) -> Saved {
-	let part = |name: &str| Reflect::get(answer, &name.into()).ok().and_then(|v| v.as_string());
-	match (part("folder"), part("name")) {
-		(Some(folder), Some(name)) => {
-			let slash = if folder.contains('\\') { '\\' } else { '/' };
-			Saved::At(format!("{}{slash}{name}", folder.trim_end_matches(slash)))
-		}
-		_ => Saved::Not,
-	}
+	DiskFile::of(answer).map_or(Saved::Not, Saved::At)
 }
 
 /// What went wrong in a call of the app: its commands fail with a text.
@@ -131,9 +171,7 @@ fn reason(error: &JsValue) -> String {
 
 /// Saves a file made of parts (strings or byte arrays): the browser downloads it, the app asks where to put it.
 pub(crate) async fn save(name: &str, parts: &js_sys::Array) -> Result<Saved, String> {
-	let options = web_sys::BlobPropertyBag::new();
-	options.set_type("application/octet-stream");
-	let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(parts, &options).map_err(|e| format!("{e:?}"))?;
+	let blob = blob_of(parts)?;
 	if let Some(app) = app() {
 		let answer = JsFuture::from(app.save(name, &kind_of(name), &blob)).await;
 		return answer.map(|a| chosen(&a)).map_err(|e| reason(&e));
@@ -144,16 +182,148 @@ pub(crate) async fn save(name: &str, parts: &js_sys::Array) -> Result<Saved, Str
 	Ok(Saved::Downloads)
 }
 
-/// `{ name: "SQL", extensions: ["sql"] }`, for the dialog.
+fn blob_of(parts: &js_sys::Array) -> Result<web_sys::Blob, String> {
+	let options = web_sys::BlobPropertyBag::new();
+	options.set_type("application/octet-stream");
+	web_sys::Blob::new_with_u8_array_sequence_and_options(parts, &options).map_err(|e| format!("{e:?}"))
+}
+
 fn kind_of(name: &str) -> JsValue {
 	let Some((_, extension)) = name.rsplit_once('.') else {
 		return JsValue::NULL;
 	};
+	kind(&extension.to_uppercase(), &[extension])
+}
+
+/// `{ name: "SQL", extensions: ["sql"] }`, for the dialog.
+fn kind(name: &str, extensions: &[&str]) -> JsValue {
 	let kind = js_sys::Object::new();
-	let _ = Reflect::set(&kind, &"name".into(), &extension.to_uppercase().into());
-	let extensions = js_sys::Array::of1(&extension.into());
+	let extensions: js_sys::Array = extensions.iter().map(|e| JsValue::from_str(e)).collect();
+	let _ = Reflect::set(&kind, &"name".into(), &name.into());
 	let _ = Reflect::set(&kind, &"extensions".into(), &extensions);
 	kind.into()
+}
+
+/// Whether a file can be written again where it is, and is there at the next start.
+pub(crate) fn files_stay() -> bool {
+	app().is_some()
+}
+
+/// Writes a file again, in its place.
+pub(crate) async fn write(file: &DiskFile, parts: &js_sys::Array) -> Result<(), String> {
+	let app = app().ok_or_else(String::new)?;
+	let written = JsFuture::from(app.write(file.number, &blob_of(parts)?)).await;
+	written.map(drop).map_err(|e| reason(&e))
+}
+
+pub(crate) async fn read(file: &DiskFile) -> Result<Vec<u8>, String> {
+	let app = app().ok_or_else(String::new)?;
+	let bytes = JsFuture::from(app.read(file.number)).await.map_err(|e| reason(&e))?;
+	Ok(js_sys::Uint8Array::new(&bytes).to_vec())
+}
+
+/// What a file is now, if it isn't what SSMW last read or wrote. The text only tells one change from the next.
+pub(crate) async fn changed(file: &DiskFile) -> Option<String> {
+	JsFuture::from(app()?.changed(file.number)).await.ok()?.as_string()
+}
+
+async fn list(files: Promise) -> Vec<DiskFile> {
+	let files = JsFuture::from(files).await.unwrap_or_default();
+	let files = files.dyn_into::<js_sys::Array>().unwrap_or_default();
+	files.iter().filter_map(|file| DiskFile::of(&file)).collect()
+}
+
+/// The scripts and plans used last, newest first. A browser has none.
+pub(crate) async fn recent() -> Vec<DiskFile> {
+	match app() {
+		Some(app) => list(app.recent()).await,
+		None => Vec::new(),
+	}
+}
+
+pub(crate) fn forget_recent() {
+	if let Some(app) = app() {
+		app.forget_recent();
+	}
+}
+
+/// Runs `open` with files the system wants opened: those SSMW was started with, and later ones.
+pub(crate) fn on_files(open: impl Fn(Vec<DiskFile>) + Clone + 'static) {
+	let Some(app) = app() else {
+		return;
+	};
+	let ask = move || {
+		let open = open.clone();
+		spawn_local(async move {
+			if let Some(app) = self::app() {
+				let files = list(app.to_open()).await;
+				if !files.is_empty() {
+					open(files);
+				}
+			}
+		});
+	};
+	ask();
+	let told = Closure::<dyn Fn()>::new(ask);
+	app.listen("files", told.as_ref().unchecked_ref());
+	told.forget();
+}
+
+/// A file the user picked: its place where files have one, else what is in it.
+pub(crate) enum Picked {
+	Place(DiskFile),
+	Copy(String, Vec<u8>),
+}
+
+/// The hidden file box of a browser's page.
+const PICK: &str = "pick-files";
+
+/// Asks which files to open.
+pub(crate) async fn pick(name: &str, extensions: &[&str]) -> Result<Vec<Picked>, String> {
+	if let Some(app) = app() {
+		let kinds = js_sys::Array::of1(&kind(name, extensions));
+		let files = JsFuture::from(app.open(&kinds, true)).await.map_err(|e| reason(&e))?;
+		let files = files.dyn_into::<js_sys::Array>().unwrap_or_default();
+		return Ok(
+			files
+				.iter()
+				.filter_map(|f| DiskFile::of(&f))
+				.map(Picked::Place)
+				.collect(),
+		);
+	}
+	if let Some(old) = document().get_element_by_id(PICK) {
+		old.remove();
+	}
+	let input = document().create_element("input").ok();
+	let Some(input) = input.and_then(|i| i.dyn_into::<web_sys::HtmlInputElement>().ok()) else {
+		return Ok(Vec::new());
+	};
+	input.set_id(PICK);
+	input.set_type("file");
+	input.set_multiple(true);
+	input.set_hidden(true);
+	input.set_accept(&extensions.iter().map(|e| format!(".{e}")).collect::<Vec<_>>().join(","));
+	if let Some(body) = document().body() {
+		let _ = body.append_child(&input);
+	}
+	let answered = Promise::new(&mut |done, _| {
+		for event in ["change", "cancel"] {
+			let _ = input.add_event_listener_with_callback(event, &done);
+		}
+	});
+	input.click();
+	let _ = JsFuture::from(answered).await;
+	input.remove();
+	let mut picked = Vec::new();
+	let files = input.files();
+	for file in (0..).map_while(|at| files.as_ref()?.get(at)) {
+		let bytes = JsFuture::from(file.array_buffer())
+			.await
+			.map_err(|e| format!("{e:?}"))?;
+		picked.push(Picked::Copy(file.name(), js_sys::Uint8Array::new(&bytes).to_vec()));
+	}
+	Ok(picked)
 }
 
 /// Downloads what `url` answers with, however large: it goes to the disk as it arrives. An empty `name` leaves the
@@ -168,8 +338,12 @@ pub(crate) fn download(url: String, name: String) {
 			.await
 			.map(|answer| chosen(&answer))
 		{
-			Ok(Saved::At(place)) => {
-				crate::notices::tell(crate::notices::Kind::Ok, &t!("{name} was saved", name = name), &place);
+			Ok(Saved::At(file)) => {
+				crate::notices::tell(
+					crate::notices::Kind::Ok,
+					&t!("{name} was saved", name = name),
+					&file.place(),
+				);
 			}
 			Ok(_) => {}
 			Err(error) => not_saved(

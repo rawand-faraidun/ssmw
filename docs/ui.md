@@ -25,6 +25,7 @@ Everything that can take long or fail says so where it happens, and in the notif
 | Estimated / actual plan | Ctrl+L / Ctrl+M |
 | Show / hide the results pane | Ctrl+R |
 | Include Client Statistics | Shift+Alt+S |
+| Open file / save / save as (desktop app) | Ctrl+O / Ctrl+S / Ctrl+Shift+S |
 | Results to grid / text / file (SSMS: Ctrl+T for text, a browser shortcut) | Ctrl+D / Ctrl+Alt+T / Ctrl+Shift+F |
 | New query (SSMS: Ctrl+N, a browser shortcut) | Ctrl+Alt+N |
 | Comment / uncomment | Ctrl+K Ctrl+C / Ctrl+K Ctrl+U |

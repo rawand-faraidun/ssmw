@@ -1,7 +1,11 @@
 //! What the rest of the app can ask of an open query window: the menu bar and the command palette run the same
 //! actions as the window's own toolbar and keys.
 
+use std::sync::Arc;
+
 use leptos::prelude::*;
+
+use crate::open_files::Opened;
 
 /// Results as grids, as text like SSMS's "Results to Text", or written to a `.csv` file as they arrive ("Results to
 /// File").
@@ -18,8 +22,9 @@ pub(crate) enum Action {
 	Parse,
 	EstimatedPlan,
 	Stop,
-	OpenFile,
 	Save,
+	/// Asks for a new place first.
+	SaveAs,
 	SaveToScripts,
 	Format,
 	Options,
@@ -47,4 +52,10 @@ pub(crate) struct WindowHandle {
 	pub(crate) results_hidden: RwSignal<bool>,
 	pub(crate) output: RwSignal<Output>,
 	pub(crate) act: Callback<Action>,
+	/// The editor is there.
+	pub(crate) mounted: Signal<bool>,
+	/// The script's file, as it is on disk.
+	pub(crate) file: Callback<(), Option<Arc<Opened>>>,
+	/// Shows a file here; `false` when the window isn't blank any more.
+	pub(crate) load: Callback<Arc<Opened>, bool>,
 }

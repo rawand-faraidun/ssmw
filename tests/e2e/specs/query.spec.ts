@@ -1,6 +1,18 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import { closeTab, inApp, menu, newQuery, queryWindow, serverTest, write } from './helpers'
+import {
+	closeTab,
+	connectServer,
+	goToServers,
+	inApp,
+	menu,
+	newQuery,
+	openFiles,
+	queryWindow,
+	serverTest,
+	signIn,
+	write
+} from './helpers'
 
 serverTest('a query window follows the database, and offers other connections', async ({ page, tree }) => {
 	const window = await newQuery(page, tree)
@@ -44,7 +56,7 @@ serverTest('values typed over in a result are saved, reverted one by one, and no
 	await window.getByRole('button', { name: /Execute/ }).click()
 	await expect(window.getByRole('status').first()).toContainText('Query executed successfully')
 	const names = window.locator('.vgrid-row .vgrid-cell:nth-child(3)')
-	const before = await names.first().innerText()
+	const before = await names.first().textContent()
 	for (const [row, name] of ['=typed(1)', 'typed 2'].entries()) {
 		await names.nth(row).dblclick()
 		await window.getByLabel('Value of Name').fill(name)
@@ -74,18 +86,45 @@ serverTest('values typed over in a result are saved, reverted one by one, and no
 	await expect(names).toHaveCount(0)
 })
 
-serverTest('a .sql file is opened and saved again', async ({ page, tree }) => {
+serverTest('a .sql file is opened and saved again as it was written', async ({ page, tree }) => {
 	const window = await newQuery(page, tree)
-	await window.locator('input[type=file]').setInputFiles({
-		name: 'hello.sql',
-		mimeType: 'text/plain',
-		buffer: Buffer.from("SELECT 'from file' AS src;")
-	})
+	const bytes = Buffer.from("\uFEFFSELECT 'from file' AS src;\r\nGO\r\n")
+	await openFiles(page, { name: 'hello.sql', mimeType: 'text/plain', buffer: bytes })
 	await expect(page.getByRole('tab', { name: /^hello\.sql/ })).toBeVisible()
 	await expect(window.locator('.cm-content')).toContainText('from file')
 	const savedSql = page.waitForEvent('download')
-	await menu(page, 'File', 'Save as file')
-	expect((await savedSql).suggestedFilename()).toBe('hello.sql')
+	// The app would write to the same file; a browser downloads it again.
+	await menu(page, 'File', inApp ? 'Save as…' : /^Save$/)
+	const saved = await savedSql
+	expect(saved.suggestedFilename()).toBe('hello.sql')
+	expect(readFileSync(await saved.path()).toString()).toBe(bytes.toString())
+})
+
+serverTest('files open beside a script that is there already', async ({ page, tree }) => {
+	const window = await newQuery(page, tree)
+	await write(page, window, 'SELECT 1 AS mine')
+	const mine = (await page.locator('.tab.is-active .tab-name').textContent())?.trim()
+	const sql = (name: string, text: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) })
+	await openFiles(page, sql('one.sql', 'SELECT 1 AS one'), sql('two.sql', 'SELECT 2 AS two'))
+	const tab = (name: string) => page.getByRole('tab', { name: new RegExp(`^${name}`) })
+	await expect(tab('two.sql')).toHaveAttribute('aria-selected', 'true')
+	await expect(queryWindow(page).locator('.cm-content')).toContainText('AS two')
+	await tab('one.sql').click()
+	await expect(queryWindow(page).locator('.cm-content')).toContainText('AS one')
+	await tab(mine).click()
+	await expect(window.locator('.cm-content')).toContainText('AS mine')
+})
+
+test('a file opened before a server waits for one', async ({ page }) => {
+	await signIn(page)
+	await openFiles(page, { name: 'later.sql', mimeType: 'text/plain', buffer: Buffer.from('SELECT 3 AS later') })
+	const note = page.getByText('later.sql opens in the server you open next.')
+	await expect(note).toBeVisible()
+	await connectServer(page, `E2E ${Date.now()}`)
+	await expect(queryWindow(page).locator('.cm-content')).toContainText('AS later')
+	await expect(page.getByRole('tab', { name: /^later\.sql/ })).toHaveAttribute('aria-selected', 'true')
+	await goToServers(page)
+	await expect(note).toBeHidden()
 })
 
 serverTest('an xml cell opens indented', async ({ page, tree }) => {
@@ -102,7 +141,7 @@ serverTest('an xml cell opens indented', async ({ page, tree }) => {
 	await expect(cell).toBeHidden()
 })
 
-serverTest('spatial values are drawn', async ({ page, name, tree }) => {
+serverTest('spatial values are drawn', async ({ page, tree }) => {
 	const window = await newQuery(page, tree)
 	await write(
 		page,
@@ -190,7 +229,7 @@ serverTest('client statistics, hidden results and parsing', async ({ page, tree 
 	await expect(window.getByRole('status')).toContainText('Parse completed successfully')
 })
 
-serverTest('bookmarks, a split editor and sp_help', async ({ page, name, tree }) => {
+serverTest('bookmarks, a split editor and sp_help', async ({ page, tree }) => {
 	const window = await newQuery(page, tree)
 	await write(page, window, 'SELECT 1 AS one;\nSELECT 1/0 AS boom;')
 	await page.keyboard.press('Escape')
@@ -266,7 +305,7 @@ serverTest('closing a window with an open transaction asks first', async ({ page
 	await expect(page.locator('.query-window')).toHaveCount(1)
 })
 
-serverTest('the history keeps what ran, and Scripts keep what is saved', async ({ page, name, tree }) => {
+serverTest('the history keeps what ran, and Scripts keep what is saved', async ({ page, tree }) => {
 	const window = await newQuery(page, tree)
 	await write(page, window, 'SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n;')
 	await window.getByRole('button', { name: /Execute/ }).click()

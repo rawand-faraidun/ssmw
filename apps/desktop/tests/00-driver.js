@@ -8,7 +8,11 @@
 	const sleep = ms => new Promise(done => setTimeout(done, ms))
 
 	const errors = []
-	addEventListener('error', e => errors.push(e.message ?? 'a file did not load'), true)
+	addEventListener(
+		'error',
+		e => errors.push(e.error?.stack ? `${e.message}\n${e.error.stack}` : (e.message ?? 'a file did not load')),
+		true
+	)
 	addEventListener('unhandledrejection', e => errors.push(String(e.reason)))
 	addEventListener('securitypolicyviolation', e => errors.push(`CSP: ${e.violatedDirective} ${e.blockedURI}`))
 	const tell = console.error
@@ -64,12 +68,15 @@
 	const TOPS = ['File', 'Edit', 'View', 'Query', 'Tools', 'Window', 'Help']
 	const menu = async (top, ...path) => {
 		if (window.ssmwApp.system === 'macos') {
-			// The one at the top of the screen, once the page has sent its lists.
+			// The one at the top of the screen, once the page has sent its lists: a number from an old list does nothing.
+			let before
 			const found = await until(`the menu ${[top, ...path].join(' › ')}`, async () => {
 				const bar = JSON.parse(await ask({ do: 'bar' }))
 				const inside = (list, name) => list?.items?.find(item => item && fits(item.name, name))
 				const item = path.reduce(inside, bar?.menus[TOPS.indexOf(top)])
-				return item?.enabled && item
+				const same = item?.enabled && item.number === before
+				before = item?.number
+				return same && item
 			})
 			await ask({ do: 'choose', number: found.number })
 			return

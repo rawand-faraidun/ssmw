@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect } from '@playwright/test'
-import { menu, newQuery, serverTest, write } from './helpers'
+import { menu, newQuery, openFiles, queryWindow, serverTest, write } from './helpers'
 
 serverTest('an estimated plan is drawn, saved as a file and opened again', async ({ page, tree }) => {
 	const window = await newQuery(page, tree)
@@ -27,12 +27,11 @@ serverTest('an estimated plan is drawn, saved as a file and opened again', async
 	expect(planFile.suggestedFilename()).toBe('plan-1.sqlplan')
 	const planXml = readFileSync(await planFile.path())
 	expect(planXml.toString()).toContain('<ShowPlanXML')
-	await window.getByRole('tab', { name: 'Messages' }).click()
-	await window
-		.locator('input[type=file]')
-		.setInputFiles({ name: 'saved.sqlplan', mimeType: 'application/xml', buffer: planXml })
-	await expect(window.getByRole('tab', { name: 'Execution plan' })).toHaveAttribute('aria-selected', 'true')
-	await expect(window.locator('.plan-node').first()).toBeVisible()
+	await openFiles(page, { name: 'saved.sqlplan', mimeType: 'application/xml', buffer: planXml })
+	await expect(page.getByRole('tab', { name: 'saved.sqlplan' })).toHaveAttribute('aria-selected', 'true')
+	const opened = queryWindow(page)
+	await expect(opened.getByRole('tab', { name: 'Execution plan' })).toHaveAttribute('aria-selected', 'true')
+	await expect(opened.locator('.plan-node').first()).toBeVisible()
 })
 
 serverTest('live statistics show the plan while a script runs', async ({ page, tree }) => {

@@ -11,8 +11,8 @@ use tauri::{AppHandle, Manager as _, State, WebviewWindow};
 #[derive(Debug, Default)]
 pub(crate) struct Smoke {
 	script: String,
-	/// What the file dialogs answer, in order; `None`: cancelled.
-	answers: Mutex<Vec<Option<PathBuf>>>,
+	/// What the file dialogs answer, in order; nothing: cancelled.
+	answers: Mutex<Vec<Vec<PathBuf>>>,
 	/// The file name each answered dialog suggested, in order.
 	asked: Mutex<Vec<String>>,
 }
@@ -41,8 +41,7 @@ impl Smoke {
 }
 
 /// The answer the script gave for the next file dialog.
-#[allow(clippy::option_option, reason = "no answer given, or cancelled")]
-pub(crate) fn answer(window: &WebviewWindow, name: &str) -> Option<Option<PathBuf>> {
+pub(crate) fn answer(window: &WebviewWindow, name: &str) -> Option<Vec<PathBuf>> {
 	let smoke = window.state::<Smoke>();
 	let mut answers = smoke.answers.lock().unwrap_or_else(PoisonError::into_inner);
 	if answers.is_empty() {
@@ -71,6 +70,10 @@ pub(crate) enum Ask {
 	Answer {
 		name: Option<String>,
 	},
+	/// The next dialog answers with several files in the data folder.
+	Answers {
+		names: Vec<String>,
+	},
 	/// A file in the data folder, as text; null when it isn't there.
 	Look {
 		name: String,
@@ -83,10 +86,14 @@ pub(crate) enum Ask {
 	Asked {
 		dialog: usize,
 	},
-	/// Writes one, as another program would.
+	/// Writes one, as another program would. Its folder is made.
 	Write {
 		name: String,
 		text: String,
+	},
+	/// As if these files in the data folder were opened from the file manager.
+	Handed {
+		names: Vec<String>,
 	},
 	/// As if the window's close button was pressed.
 	Close,
@@ -154,8 +161,12 @@ pub(crate) async fn smoke(
 		Ask::Answer { name } => {
 			let mut answers = smoke.answers.lock().unwrap_or_else(PoisonError::into_inner);
 			let asked = smoke.asked.lock().unwrap_or_else(PoisonError::into_inner);
-			answers.push(name.map(|n| folder.join(n)));
+			answers.push(name.map(|n| folder.join(n)).into_iter().collect());
 			return Ok(Some((asked.len() + answers.len() - 1).to_string()));
+		}
+		Ask::Answers { names } => {
+			let mut answers = smoke.answers.lock().unwrap_or_else(PoisonError::into_inner);
+			answers.push(names.iter().map(|n| folder.join(n)).collect());
 		}
 		Ask::Bytes { name } => {
 			let bytes = std::fs::read(folder.join(name)).ok();
@@ -166,7 +177,14 @@ pub(crate) async fn smoke(
 			return Ok(asked.get(dialog).cloned());
 		}
 		Ask::Look { name } => return Ok(std::fs::read_to_string(folder.join(name)).ok()),
-		Ask::Write { name, text } => std::fs::write(folder.join(name), text).map_err(|e| e.to_string())?,
+		Ask::Write { name, text } => {
+			let file = folder.join(name);
+			let made = file.parent().map_or(Ok(()), std::fs::create_dir_all);
+			made
+				.and_then(|()| std::fs::write(file, text))
+				.map_err(|e| e.to_string())?;
+		}
+		Ask::Handed { names } => crate::open_files(&app, names.iter().map(|n| folder.join(n)).collect()),
 		Ask::Close => window.close().map_err(|e| e.to_string())?,
 		Ask::Press { keys } => crate::smoke_keys::press(&window, &keys).await?,
 		Ask::Bar => return bar(&app),

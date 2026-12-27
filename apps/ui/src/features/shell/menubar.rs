@@ -12,6 +12,7 @@ use wasm_bindgen::JsCast;
 use crate::documents::use_documents;
 use crate::features::explorer::properties::Selection;
 use crate::features::shell::command_palette::ShellActions;
+use crate::platform::Picked;
 use crate::window_handle::{Action, Output, WindowHandle};
 use crate::workspace::use_open_servers;
 
@@ -26,7 +27,6 @@ pub(crate) enum Top {
 	Help,
 	/// The theme button's.
 	Theme,
-	/// The language button's.
 	/// All of them, behind one button where there is no room for the names.
 	All,
 }
@@ -288,13 +288,31 @@ pub(crate) fn items(top: Top, actions: ShellActions) -> Vec<MenuItem> {
 				MenuItem::Rule,
 			];
 			if can_query {
+				let files = crate::open_files::use_open_files();
 				list.extend([
 					MenuItem::new("file-code", t!("New query"), move || new_query.run(()))
 						.keys("Ctrl Alt N")
 						.enabled(on_server),
-					act("folder-open", t!("Open file…"), Action::OpenFile).keys("Ctrl O"),
-					MenuItem::Rule,
-					act("save", t!("Save as file"), Action::Save).keys("Ctrl S"),
+					MenuItem::new("folder-open", t!("Open file…"), move || files.ask()).keys("Ctrl O"),
+				]);
+				let recent = files.recent.get_untracked();
+				if !recent.is_empty() {
+					let open = recent
+						.into_iter()
+						.map(|file| MenuItem::new("", file.place(), move || files.open(vec![Picked::Place(file.clone())])));
+					let clear = MenuItem::new("eraser", t!("Clear this list"), move || files.forget_recent());
+					list.push(MenuItem::sub(
+						"history",
+						t!("Recent files"),
+						open.chain([MenuItem::Rule, clear]).collect(),
+					));
+				}
+				list.push(MenuItem::Rule);
+				list.push(act("save", t!("Save"), Action::Save).keys("Ctrl S"));
+				if crate::platform::files_stay() {
+					list.push(act("file-pen", t!("Save as…"), Action::SaveAs).keys("Ctrl Shift S"));
+				}
+				list.extend([
 					act("file-stack", t!("Save to Scripts…"), Action::SaveToScripts),
 					MenuItem::Rule,
 				]);

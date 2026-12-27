@@ -114,7 +114,8 @@ system's web view (WKWebView, WebView2, WebKitGTK) through Tauri 2 ([ADR-0011](a
   address. They cover what a web page can't do: file dialogs, notifications, links to the browser, the menu bar of
   macOS, the question before closing. Everything else goes over the WebSocket, as in a browser.
 - **Files are numbers to the page.** It asks for a dialog, gets a number for what the user chose, and reads or writes that
-  one. A file is written beside its target and moved over it when it is complete.
+  one. A file is written beside its target and moved over it when it is complete. Files the system wants opened
+  (started with, *Open with*) and the recent ones (`recent.json`) come to the page the same way.
 - **The web view keeps nothing.** What the page stores is mirrored to `page.json` in the data folder and given back at the
   next start.
 - **The data folder** is the system's: `~/Library/Application Support/SSMW`, `%LOCALAPPDATA%\SSMW`,

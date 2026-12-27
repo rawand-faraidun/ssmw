@@ -11,7 +11,7 @@ use ssmw_domain::objects::{NodeState, ObjectKind, ObjectRef};
 use ssmw_domain::query::{ExecBatch, ExecSummary, QueryEvent, QueryOptions, ServerMessage};
 use ssmw_protocol::{CallId, ConnectionId, DiagnosticsCall, ExplorerCall, QueryCall, QueryId, Reply};
 use ssmw_tsql::{OnError, SplitMode, SplitOptions, split_batches};
-use ssmw_ui_kit::{Dialog, icon};
+use ssmw_ui_kit::{Dialog, Question, icon};
 
 use crate::connection::{OnEvent, use_link};
 use crate::documents::{RunStep, use_documents};
@@ -20,9 +20,10 @@ use crate::features::query::editor::{EditorApi, QueryEditor};
 use crate::features::query::options::{WindowOptions, script};
 use crate::features::query::results::{Grid, ResultActions, ResultGrid, results_text, rows_text, thousands};
 use crate::features::query::steps::Stepping;
-use crate::files::{download, read_file};
-use crate::notices::Kind;
-use crate::platform::Saved;
+use crate::files::parts_of;
+use crate::notices::{self, Kind};
+use crate::open_files::{Opened, use_open_files};
+use crate::platform::{DiskFile, Saved};
 use crate::window_handle::{Action, Output, WindowHandle};
 use crate::workspace::use_open_servers;
 
@@ -32,7 +33,9 @@ pub(crate) struct Start {
 	/// The server's name.
 	pub(crate) server: String,
 	pub(crate) database: Option<String>,
+	/// The script, when it isn't what `file` says.
 	pub(crate) text: Option<String>,
+	pub(crate) file: Option<Arc<Opened>>,
 	/// Run the script once connected.
 	pub(crate) run: bool,
 	/// Run it in these parts, asking before each one after the first.
@@ -209,6 +212,7 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 		server,
 		database,
 		text,
+		file: start_file,
 		run: autorun,
 		steps,
 		reload,
@@ -217,11 +221,22 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 	let explorer = use_context::<crate::features::explorer::tree::ExplorerReload>();
 	// A script run a step at a time (a restore, "ask before each backup set"): how far it got.
 	let stepping = Stepping::new(steps);
-	let initial = text.unwrap_or_default();
-	// The text as last saved (or opened): a window that differs from it is marked on its tab.
-	let saved_text = StoredValue::new(initial.clone());
 	let api = use_link();
 	let docs = use_documents();
+	let start_script = start_file.as_ref().filter(|f| !f.is_plan());
+	let on_disk = start_script.map(|f| f.text.clone());
+	let initial = text.or_else(|| on_disk.clone()).unwrap_or_default();
+	if on_disk.as_ref().is_some_and(|t| *t != initial) {
+		docs.set_unsaved(doc, true);
+	}
+	// The text as last saved (or opened): a window that differs from it is marked on its tab.
+	let saved_text = StoredValue::new(on_disk.unwrap_or_else(|| initial.clone()));
+	// The file it is saved to again, and how that is written.
+	let place = RwSignal::new(start_script.and_then(|f| f.place.clone()));
+	let form = StoredValue::new(start_script.map(|f| f.form).unwrap_or_default());
+	// Another program changed the file: which change, and the one the user knows of.
+	let newer = RwSignal::new(start_script.filter(|f| f.newer).map(|_| String::new()));
+	let known_change = StoredValue::new(None::<String>);
 	let open_servers_for_drafts = use_open_servers();
 	let session = RwSignal::new(Session::Opening);
 	let current_db = RwSignal::new(database.clone().unwrap_or_default());
@@ -316,7 +331,14 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 						.docs
 						.with_untracked(|d| d.iter().find(|x| x.id == doc).map(|x| x.title.clone()))
 						.unwrap_or_default();
-					drafts::save(&key, &registration, &server_name, &title, &text);
+					let about = drafts::About {
+						server: &registration,
+						server_name: &server_name,
+						title: &title,
+						file: &place.with_untracked(|p| p.as_ref().map(DiskFile::place).unwrap_or_default()),
+						base: &saved_text.with_value(|s| drafts::mark(s)),
+					};
+					drafts::save(&key, &about, &text);
 				},
 				std::time::Duration::from_secs(1),
 			);
@@ -382,13 +404,16 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 		}
 	});
 	// File name used by Save (SSMS names new windows SQLQueryN.sql).
-	let file_name = RwSignal::new(
-		docs
-			.docs
-			.with_untracked(|d| d.iter().find(|x| x.id == doc).map(|x| x.title.clone()))
-			.and_then(|t| t.split(" · ").next().map(|n| format!("{n}.sql")))
-			.unwrap_or_else(|| "query.sql".into()),
-	);
+	let file_name = RwSignal::new(start_script.map_or_else(
+		|| {
+			let title = docs
+				.docs
+				.with_untracked(|d| d.iter().find(|x| x.id == doc).map(|x| x.title.clone()))
+				.unwrap_or_else(|| "query".to_owned());
+			format!("{}.sql", title.split(" · ").next().unwrap_or(&title))
+		},
+		|file| file.name.clone(),
+	));
 	let output = RwSignal::new(Output::Grid);
 	// Ctrl+R hides the results pane (the editor takes the window); a run shows it again.
 	let results_hidden = RwSignal::new(false);
@@ -897,11 +922,11 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 								sets = sets,
 								name = name
 							)),
-							Ok(Saved::At(name)) => Line::Info(t!(
+							Ok(Saved::At(file)) => Line::Info(t!(
 								"{rows} of {sets} saved to {name}.",
 								rows = rows,
 								sets = sets,
-								name = name
+								name = file.place()
 							)),
 							Ok(Saved::Not) => Line::Info(t!("The results were not saved.").to_owned()),
 							Err(why) => Line::Error {
@@ -1112,7 +1137,6 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 		});
 	};
 
-	let server_label = server.clone();
 	let server_name = StoredValue::new(server.clone());
 	let open_servers = use_open_servers();
 	let here = Memo::new(move |_| open_servers.with(|o| o.iter().find(|s| s.connection == connection).cloned()));
@@ -1258,17 +1282,11 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 					load_metadata(database);
 				}
 			}
-			// Ctrl+S, Ctrl+O: save as a file, open one.
-			"s" | "S" if !ev.shift_key() => {
+			// Ctrl+S, Ctrl+Shift+S: save to the script's file, or to another one.
+			"s" | "S" => {
 				ev.prevent_default();
 				if let Some(act) = files.get_value() {
-					act.run(Action::Save);
-				}
-			}
-			"o" | "O" if !ev.shift_key() => {
-				ev.prevent_default();
-				if let Some(act) = files.get_value() {
-					act.run(Action::OpenFile);
+					act.run(if ev.shift_key() { Action::SaveAs } else { Action::Save });
 				}
 			}
 			// Ctrl+D: results to grid.
@@ -1343,14 +1361,158 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 		on_cleanup(move || handle.clear());
 	}
 
-	let file_input = NodeRef::<leptos::html::Input>::new();
 	let ready = Signal::derive(move || !busy.get() && matches!(session.get(), Session::Open { .. }));
 	let is_running = Signal::derive(move || running.get().is_some() || detached.get());
 	// Copy in the results bar, for the only result set.
 	let copy_results = Trigger::new();
-	let mark_saved = move || {
-		saved_text.set_value(editor.text());
-		docs.set_unsaved(doc, false);
+	let mark_saved = move |text: String| {
+		docs.set_unsaved(doc, editor.text() != text);
+		saved_text.set_value(text);
+	};
+	let open_files = use_open_files();
+	let show_plan = move |file: Arc<Opened>| {
+		docs.rename(doc, file.name.clone());
+		spawn_local(async move {
+			let xml = file.text.clone();
+			match api.call(QueryCall::ParsePlan { xml }).await {
+				Ok(Reply::Plan(plan)) => {
+					plans.set(vec![*plan]);
+					pane.set(Pane::Plan);
+				}
+				Ok(_) => {}
+				Err(e) => {
+					lines.set(vec![Line::Info(format!("{}: {}", file.name, e.message))]);
+					pane.set(Pane::Messages);
+				}
+			}
+		});
+	};
+	if let Some(plan) = start_file.filter(|f| f.is_plan()) {
+		show_plan(plan);
+	}
+	// The text of a script file that was read goes into the editor.
+	let show_script = move |file: &Opened| {
+		editor.set_text(&file.text);
+		form.set_value(file.form);
+		mark_saved(file.text.clone());
+		newer.set(None);
+		known_change.set_value(None);
+	};
+	let load = Callback::new(move |file: Arc<Opened>| {
+		let blank = editor.text().trim().is_empty()
+			&& place.with_untracked(Option::is_none)
+			&& !busy.get_untracked()
+			&& grids.with_untracked(Vec::is_empty)
+			&& plans.with_untracked(Vec::is_empty);
+		if !blank {
+			return false;
+		}
+		if file.is_plan() {
+			show_plan(file);
+			return true;
+		}
+		show_script(&file);
+		place.set(file.place.clone());
+		docs.rename(doc, file.name.clone());
+		file_name.set(file.name.clone());
+		true
+	});
+	let write_to = move |file: DiskFile| {
+		let text = editor.text();
+		let parts = parts_of(&ssmw_tsql::file::write(&text, form.get_value()));
+		spawn_local(async move {
+			match crate::platform::write(&file, &parts).await {
+				Ok(()) => {
+					mark_saved(text);
+					newer.set(None);
+					known_change.set_value(None);
+					open_files.look_up_recent();
+				}
+				Err(why) => crate::platform::not_saved(&file.name, &why),
+			}
+		});
+	};
+	let save_as = move || {
+		let text = editor.text();
+		let parts = parts_of(&ssmw_tsql::file::write(&text, form.get_value()));
+		let name = file_name.get_untracked();
+		spawn_local(async move {
+			match crate::platform::save(&name, &parts).await {
+				Ok(Saved::Downloads) => mark_saved(text),
+				Ok(Saved::At(file)) => {
+					mark_saved(text);
+					newer.set(None);
+					known_change.set_value(None);
+					docs.rename(doc, file.name.clone());
+					file_name.set(file.name.clone());
+					place.set(Some(file));
+					open_files.look_up_recent();
+				}
+				Ok(Saved::Not) => {}
+				Err(why) => crate::platform::not_saved(&name, &why),
+			}
+		});
+	};
+	// Whether another program changed the file since the window read or wrote it.
+	let look_at_file = move || {
+		let Some(file) = place.get_untracked() else {
+			return;
+		};
+		spawn_local(async move {
+			let change = crate::platform::changed(&file).await;
+			if change.is_some() && known_change.try_get_value().is_some_and(|known| known != change) {
+				let _ = newer.try_set(change);
+			}
+		});
+	};
+	Effect::new(move |_| {
+		if docs.active.get() == doc {
+			look_at_file();
+		}
+	});
+	let back = window_event_listener(leptos::ev::focus, move |_| {
+		if docs.active.get_untracked() == doc {
+			look_at_file();
+		}
+	});
+	on_cleanup(move || back.remove());
+	let confirm = use_context::<ssmw_ui_kit::Confirm>().expect("a confirm dialog in the shell");
+	let save = move || {
+		let Some(file) = place.get_untracked() else {
+			save_as();
+			return;
+		};
+		spawn_local(async move {
+			let change = crate::platform::changed(&file).await;
+			let unknown = change.is_some() && known_change.get_value() != change;
+			if unknown || newer.with_untracked(Option::is_some) {
+				let question = Question::new(
+					&t!(
+						"Replace {name}? Another program changed it since it was opened here. Those changes are lost.",
+						name = file.name
+					),
+					t!("Replace"),
+				);
+				confirm.ask(question.danger(), move || write_to(file));
+			} else {
+				write_to(file);
+			}
+		});
+	};
+	let load_again = move || {
+		let Some(file) = place.get_untracked() else {
+			return;
+		};
+		spawn_local(async move {
+			match crate::platform::read(&file).await {
+				Ok(bytes) => show_script(&Opened::read(file.name.clone(), Some(file), &bytes)),
+				Err(why) => notices::tell(Kind::Bad, &t!("{name} was not opened", name = file.name), &why),
+			}
+		});
+	};
+	let keep_mine = move || {
+		known_change.set_value(newer.get_untracked());
+		newer.set(None);
 	};
 	let parse = move || {
 		parse_next.set_value(true);
@@ -1365,15 +1527,8 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 		Action::Parse => parse(),
 		Action::EstimatedPlan => estimate(),
 		Action::Stop => stop_script(),
-		Action::OpenFile => {
-			if let Some(input) = file_input.get_untracked() {
-				input.click();
-			}
-		}
-		Action::Save => {
-			download(&file_name.get_untracked(), editor.text().as_bytes());
-			mark_saved();
-		}
+		Action::Save => save(),
+		Action::SaveAs => save_as(),
 		Action::SaveToScripts => save_to_scripts.set(true),
 		Action::Format => {
 			let options = ssmw_tsql::format::FormatOptions::default();
@@ -1408,6 +1563,18 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 				results_hidden,
 				output,
 				act,
+				mounted: editor.mounted(),
+				file: Callback::new(move |()| {
+					let place = place.get_untracked()?;
+					Some(Arc::new(Opened {
+						name: place.name.clone(),
+						place: Some(place),
+						text: saved_text.get_value(),
+						form: form.get_value(),
+						newer: newer.with_untracked(Option::is_some),
+					}))
+				}),
+				load,
 			},
 		);
 	});
@@ -1600,43 +1767,6 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 						on:change=move |ev| hold_writes(event_target_checked(&ev))
 					/>
 				</label>
-				<input
-					node_ref=file_input
-					type="file"
-					class="visually-hidden"
-					tabindex="-1"
-					aria-label=t!("Open a .sql file into this window, or a .sqlplan execution plan")
-					accept=".sql,.txt,.sqlplan"
-					on:change=move |ev| {
-						let input: web_sys::HtmlInputElement = event_target(&ev);
-						let server = server_label.clone();
-						spawn_local(async move {
-							let Some((name, bytes)) = read_file(&input).await else {
-								return;
-							};
-							input.set_value("");
-							if !name.to_ascii_lowercase().ends_with(".sqlplan") {
-								editor.set_text(&String::from_utf8_lossy(&bytes));
-								mark_saved();
-								docs.rename(doc, format!("{name} · {server}"));
-								file_name.set(name);
-								return;
-							}
-							let xml = String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_owned();
-							match api.call(QueryCall::ParsePlan { xml }).await {
-								Ok(Reply::Plan(plan)) => {
-									plans.set(vec![*plan]);
-									pane.set(Pane::Plan);
-								}
-								Ok(_) => {}
-								Err(e) => {
-									lines.set(vec![Line::Info(format!("{name}: {}", e.message))]);
-									pane.set(Pane::Messages);
-								}
-							}
-						});
-					}
-				/>
 			</div>
 			<QueryEditor
 				initial=initial
@@ -1652,6 +1782,33 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 			/>
 			// Always a row of the window's grid; empty while nothing is open.
 			<div class="tran-row">
+				<Show when=move || newer.with(Option::is_some)>
+					<div class="tran-bar" role="alert">
+						{icon("triangle-alert")}
+						<div class="grow">
+							<strong>
+								{move || {
+									let name = place.with(|p| p.as_ref().map(|p| p.name.clone()).unwrap_or_default());
+									t!("{name} was changed by another program", name = name)
+								}}
+							</strong>
+							<span class="muted">
+								{move || {
+									if docs.unsaved.with(|u| u.contains(&doc)) {
+										t!("Loading it drops the changes you made here. Undo brings them back.")
+									} else {
+										t!("This window shows it as it was before.")
+									}
+								}}
+							</span>
+						</div>
+						<button on:click=move |_| keep_mine()>{t!("Keep this one")}</button>
+						<button class="primary" on:click=move |_| load_again()>
+							{icon("refresh-cw")}
+							{t!("Load it again")}
+						</button>
+					</div>
+				</Show>
 				<Show when=move || { open_tran() > 0 }>
 					<div class="tran-bar" role="alert">
 						{icon("triangle-alert")}
@@ -1957,7 +2114,7 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 						save_to_scripts,
 						Callback::new(move |()| editor.text()),
 						Callback::new(move |path: ssmw_domain::scripts::ScriptPath| {
-							mark_saved();
+							mark_saved(editor.text());
 							docs.rename(doc, path.name().to_owned());
 							file_name.set(path.name().to_owned());
 						}),

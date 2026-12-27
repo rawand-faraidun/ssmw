@@ -3,15 +3,40 @@
 use leptos::prelude::*;
 use ssmw_ui_kit::icon;
 
-use crate::documents::use_documents;
 use crate::features::query::drafts;
 use crate::files::download;
+use crate::open_files::use_open_files;
 use crate::workspace::use_open_servers;
 
+/// Files that were opened without a server in front: they open in the one that comes next.
 #[component]
-pub(super) fn LeftOpen() -> impl IntoView {
-	let docs = use_documents();
+pub(crate) fn WaitingFiles() -> impl IntoView {
+	let waiting = use_open_files().waiting;
+	let what = move || {
+		waiting.with(|w| match &w[..] {
+			[file] => t!("{0} opens in the server you open next.", 0 = file.name),
+			files => tn!(
+				files.len(),
+				"{n} file opens in the server you open next.",
+				"{n} files open in the server you open next."
+			),
+		})
+	};
+	view! {
+		<p class="home-notice" role="status">
+			{icon("file-code")}
+			<span class="grow">{what}</span>
+			<button class="ghost" on:click=move |_| waiting.set(Vec::new())>
+				{t!("Don't open")}
+			</button>
+		</p>
+	}
+}
+
+#[component]
+pub(crate) fn LeftOpen() -> impl IntoView {
 	let open = use_open_servers();
+	let files = use_open_files();
 	let recovered = RwSignal::new(drafts::recoverable());
 	let forget = move |key: &str| {
 		drafts::remove(key);
@@ -29,8 +54,9 @@ pub(super) fn LeftOpen() -> impl IntoView {
 							open.with(|o| o.iter().find(|s| s.server.to_string() == server).cloned())
 						});
 						let (key_open, key_discard) = (draft.key.clone(), draft.key.clone());
-						let (text_open, text_save) = (draft.text.clone(), draft.text.clone());
-						let file = format!("{}.sql", draft.title.split(" · ").next().unwrap_or("recovered"));
+						let (kept, text_save) = (draft.clone(), draft.text.clone());
+						let title = draft.title.split(" · ").next().unwrap_or("recovered");
+						let file = format!("{}.sql", title.trim_end_matches(".sql"));
 						let server_name = draft.server_name.clone();
 						#[allow(clippy::cast_possible_truncation, reason = "milliseconds since 1970 fit in i64")]
 						let saved = crate::features::query::history::when(draft.saved_at as i64);
@@ -48,7 +74,7 @@ pub(super) fn LeftOpen() -> impl IntoView {
 									}
 									on:click=move |_| {
 										if let Some(s) = target.get() {
-											docs.open_query(s.connection, s.name, None, Some(text_open.clone()));
+											crate::open_files::recover(&files, &s, kept.clone());
 											forget(&key_open);
 										}
 									}

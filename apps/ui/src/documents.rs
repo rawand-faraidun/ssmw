@@ -1,12 +1,16 @@
 //! Workspaces and their document tabs, like MySQL Workbench: the Connections home (saved servers, server editors) and
 //! one workspace per open connection (its query windows, dialogs and reports). Every document belongs to one.
 
+use std::sync::Arc;
+
 use leptos::prelude::*;
 use ssmw_domain::objects::ObjectKind;
 use ssmw_domain::scripts::ScriptPath;
 use ssmw_protocol::ConnectionId;
 use ssmw_ui_kit::{Confirm, Place, Question};
 
+use crate::open_files::Opened;
+use crate::platform::DiskFile;
 use crate::window_handle::WindowHandle;
 
 /// One part of a script that runs a step at a time.
@@ -25,8 +29,10 @@ pub(crate) enum DocKind {
 		connection: ConnectionId,
 		server: String,
 		database: Option<String>,
-		/// Script to start with (e.g. from the query history).
+		/// Script to start with (e.g. from the query history); without one, what is in `file`.
 		text: Option<String>,
+		/// The script's file, or an execution plan.
+		file: Option<Arc<Opened>>,
 		/// Run the script as soon as the window is connected (Select Top N Rows).
 		run: bool,
 		/// Run it in these parts, asking before each one after the first (their texts together are `text`).
@@ -365,6 +371,9 @@ pub(crate) struct Documents {
 	confirm: Confirm,
 }
 
+/// The servers page.
+const HOME: u32 = 1;
+
 /// Adds what happens to values typed over in results, when there are any.
 fn mention_unapplied(question: &mut Question, values: usize) {
 	if values > 0 {
@@ -387,7 +396,7 @@ pub(crate) fn unapplied_text(values: usize) -> String {
 impl Documents {
 	pub(crate) fn new(confirm: Confirm) -> Self {
 		let home = Doc {
-			id: 1,
+			id: HOME,
 			owner: None,
 			title: t!("Servers").into(),
 			kind: DocKind::Home,
@@ -396,7 +405,7 @@ impl Documents {
 		};
 		Self {
 			docs: RwSignal::new(vec![home]),
-			active: RwSignal::new(1),
+			active: RwSignal::new(HOME),
 			current: RwSignal::new(None),
 			remembered: StoredValue::new(Vec::new()),
 			catalog_version: RwSignal::new(0),
@@ -446,6 +455,12 @@ impl Documents {
 			.or_else(|| docs.iter().find(|d| d.owner == owner).map(|d| d.id));
 		self.current.set(owner);
 		self.active.set(target.unwrap_or(0));
+	}
+
+	/// Brings the servers page to the front, whatever was open beside it.
+	pub(crate) fn go_home(self) {
+		self.switch(None);
+		self.active.set(HOME);
 	}
 
 	fn push(self, title: String, kind: DocKind) {
@@ -566,6 +581,7 @@ impl Documents {
 				server,
 				database,
 				text,
+				file: None,
 				run: false,
 				steps: Vec::new(),
 				reload: None,
@@ -1459,6 +1475,7 @@ impl Documents {
 				server,
 				database: None,
 				text: Some(text),
+				file: None,
 				run: false,
 				steps: Vec::new(),
 				reload: None,
@@ -1468,6 +1485,38 @@ impl Documents {
 		self.script_paths.update(|m| {
 			m.insert(id, path);
 		});
+	}
+
+	/// Opens a file in a query window of its own. `text`: the script as it was kept, when it isn't what the file says.
+	pub(crate) fn open_file(self, connection: ConnectionId, server: String, text: Option<String>, file: Arc<Opened>) {
+		self.push(
+			file.name.clone(),
+			DocKind::Query {
+				connection,
+				server,
+				database: None,
+				text,
+				file: Some(file),
+				run: false,
+				steps: Vec::new(),
+				reload: None,
+			},
+		);
+	}
+
+	/// The query window of a server that has this file open.
+	pub(crate) fn window_of(self, connection: ConnectionId, place: &DiskFile) -> Option<u32> {
+		let here = self.docs.with_untracked(|d| {
+			let here = d.iter().filter(|d| d.owner == Some(connection));
+			here.map(|d| d.id).collect::<Vec<_>>()
+		});
+		let has = |id: &u32| {
+			let window = self.windows.with_untracked(|w| w.get(id).copied());
+			window
+				.and_then(|w| w.file.run(()))
+				.is_some_and(|f| f.place.as_ref() == Some(place))
+		};
+		here.into_iter().find(has)
 	}
 
 	/// SSMS's Change Connection for a query window: its script moves to a new window (same title) on another open
@@ -1486,6 +1535,10 @@ impl Documents {
 				m.remove(&id);
 			});
 			let script = self.script_paths.with_untracked(|m| m.get(&id).cloned());
+			let file = self
+				.windows
+				.with_untracked(|w| w.get(&id).map(|w| w.file.run(())))
+				.flatten();
 			self.close(id);
 			self.push(
 				title,
@@ -1494,6 +1547,7 @@ impl Documents {
 					server,
 					database: None,
 					text: Some(text),
+					file,
 					run: false,
 					steps: Vec::new(),
 					reload: None,
@@ -1527,7 +1581,7 @@ impl Documents {
 		self.confirm.ask(question, move_it);
 	}
 
-	/// Closes a tab after the user confirms losing its open transactions and changed values, if any.
+	/// Closes a tab after the user confirms losing its open transactions, changed values and changes to its file, if any.
 	pub(crate) fn request_close(self, id: u32) {
 		let open = self
 			.open_transactions
@@ -1539,11 +1593,25 @@ impl Documents {
 			self.close(id);
 		};
 		let values = self.unapplied_in(&[id]);
-		if open == 0 && values == 0 {
+		// A script without a file was never meant to be kept; one with a file is expected to be in it.
+		let file = self
+			.windows
+			.with_untracked(|w| w.get(&id).copied())
+			.filter(|_| self.unsaved.with_untracked(|u| u.contains(&id)))
+			.and_then(|w| w.file.run(()));
+		if open == 0 && values == 0 && file.is_none() {
 			close();
 			return;
 		}
-		let mut question = if open > 0 {
+		let mut question = if let (0, 0, Some(file)) = (open, values, &file) {
+			Question::new(
+				&t!(
+					"Close {name} without saving? Your changes since it was last saved are lost.",
+					name = file.name
+				),
+				t!("Close window"),
+			)
+		} else if open > 0 {
 			Question::new(
 				&tn!(
 					open,
@@ -1557,6 +1625,12 @@ impl Documents {
 		}
 		.danger();
 		mention_unapplied(&mut question, values);
+		if let (true, Some(file)) = (open > 0 || values > 0, file) {
+			question.detail.push(' ');
+			question
+				.detail
+				.push_str(&t!("Your changes to {name} are not saved.", name = file.name));
+		}
 		self.confirm.ask(question, close);
 	}
 

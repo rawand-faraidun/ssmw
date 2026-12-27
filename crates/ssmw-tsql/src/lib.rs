@@ -6,6 +6,7 @@
 pub mod batch;
 pub mod complete;
 pub mod diagnostics;
+pub mod file;
 pub mod format;
 pub mod lexer;
 mod parameters;

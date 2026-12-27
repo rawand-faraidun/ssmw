@@ -465,16 +465,29 @@ const page = Object.assign(new Locator(() => [document], 'page'), {
 		if (what !== 'download') throw new Error(`waiting for ${what} isn't written`)
 		return download()
 	},
+	/** What the next dialog for files answers. */
+	choose: async files => {
+		const folder = `e2e-${Date.now()}-${answers++}`
+		const names = files.map(file => `${folder}/${file.name}`)
+		for (const [at, name] of names.entries()) {
+			await ask({ do: 'write', name, text: files[at].buffer.toString() })
+		}
+		await ask({ do: 'answers', names })
+	},
 	/** The menu bar of macOS is at the top of the screen, not in the page. The names of the menus are English. */
 	menu: async (top, path) => {
 		if (!mac()) return false
 		const TOPS = ['File', 'Edit', 'View', 'Query', 'Tools', 'Window', 'Help']
 		const end = Date.now() + PATIENCE
+		let before
 		for (;;) {
 			const bar = JSON.parse(await ask({ do: 'bar' }))
 			const inside = (list, name) => list?.items?.find(item => item && fits(squash(item.name), name))
 			const item = path.reduce(inside, bar?.menus[TOPS.indexOf(top)])
-			if (item?.enabled) {
+			// Twice the same: a number from an old list does nothing.
+			const same = item?.enabled && item.number === before
+			before = item?.number
+			if (same) {
 				await ask({ do: 'choose', number: item.number })
 				return true
 			}

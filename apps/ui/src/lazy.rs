@@ -753,6 +753,38 @@ pub(crate) fn system_menu(actions: crate::features::shell::command_palette::Shel
 	Suspend::new(async move { system_menu_lists(actions).await })
 }
 
+/// Reads files the user or the system chose.
+#[lazy]
+fn read_files_now(files: Box<crate::open_files::OpenFiles>, picked: Vec<crate::platform::Picked>) {
+	crate::open_files::read(files, picked);
+}
+
+pub(crate) async fn read_files(files: Box<crate::open_files::OpenFiles>, picked: Vec<crate::platform::Picked>) {
+	read_files_now(files, picked).await;
+}
+
+/// Files that wait for a server.
+#[lazy]
+fn waiting_files_note() -> AnyView {
+	view! { <crate::features::servers::drafts::WaitingFiles /> }.into_any()
+}
+
+/// The lazily loaded note about them.
+pub(crate) fn waiting_files() -> impl IntoView {
+	Suspend::new(async move { waiting_files_note().await })
+}
+
+/// Scripts that were left open.
+#[lazy]
+fn left_open_list() -> AnyView {
+	view! { <crate::features::servers::drafts::LeftOpen /> }.into_any()
+}
+
+/// The lazily loaded list of them.
+pub(crate) fn left_open() -> impl IntoView {
+	Suspend::new(async move { left_open_list().await })
+}
+
 /// Execution plan view (query windows).
 #[lazy]
 fn plan_panel(plans: Signal<Vec<ssmw_domain::plan::Plan>>, on_script: Callback<String>) -> AnyView {

@@ -155,11 +155,16 @@ type Slot = StoredValue<Option<(EditorHandle, Closure<dyn FnMut()>)>, LocalStora
 
 /// Lets the owner of a [`QueryEditor`] read and replace its text (open/save files).
 #[derive(Clone, Copy)]
-pub(crate) struct EditorApi(Slot);
+pub(crate) struct EditorApi(Slot, RwSignal<bool>);
 
 impl EditorApi {
 	pub(crate) fn new() -> Self {
-		Self(StoredValue::new_local(None))
+		Self(StoredValue::new_local(None), RwSignal::new(false))
+	}
+
+	/// Whether the editor is there and takes text.
+	pub(crate) fn mounted(self) -> Signal<bool> {
+		self.1.into()
 	}
 
 	pub(crate) fn text(self) -> String {
@@ -271,7 +276,7 @@ pub(crate) fn QueryEditor(
 	let lint_listener = StoredValue::new_local(None::<Closure<dyn FnMut(String) -> JsValue>>);
 	let change_listener = StoredValue::new_local(None::<Closure<dyn FnMut(String)>>);
 	let host = NodeRef::<html::Div>::new();
-	let handle = api.unwrap_or_else(EditorApi::new).0;
+	let EditorApi(handle, mounted) = api.unwrap_or_else(EditorApi::new);
 	// The page's theme (the user's choice or the system's), followed while the editor lives.
 	let dark = use_context::<crate::settings::Settings>().map(|s| s.dark);
 	if let Some(dark) = dark {
@@ -366,6 +371,7 @@ pub(crate) fn QueryEditor(
 		let _ = js_sys::Reflect::set(&options, &"phrases".into(), &phrases);
 		let editor = create_editor(&el, &options);
 		handle.set_value(Some((editor, execute)));
+		mounted.set(true);
 	});
 	if let Some(execute) = execute {
 		Effect::new(move |first: Option<()>| {

@@ -8,7 +8,6 @@ use ssmw_domain::connection::{EnvironmentKind, ServerRegistration};
 use ssmw_protocol::{CatalogCall, Reply};
 use ssmw_ui_kit::icon;
 
-use super::drafts::LeftOpen;
 use super::summary::Summary;
 use super::{CardActions, ConnectRequest};
 use crate::connection::use_link;
@@ -286,7 +285,7 @@ pub(super) fn OpenPanel(
 						})
 				}}
 			</form>
-			<LeftOpen />
+			{crate::features::query::drafts::left().then(crate::lazy::left_open)}
 		</aside>
 	}
 }

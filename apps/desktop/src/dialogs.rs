@@ -25,7 +25,7 @@ fn path(chosen: FilePath) -> Option<PathBuf> {
 pub(crate) async fn save(window: &WebviewWindow, name: &str, kind: Option<Kind>) -> Option<PathBuf> {
 	#[cfg(feature = "smoke")]
 	if let Some(answer) = crate::smoke::answer(window, name) {
-		return answer;
+		return answer.into_iter().next();
 	}
 	let (tx, rx) = oneshot::channel();
 	dialog(window, kind.as_slice())
@@ -39,7 +39,7 @@ pub(crate) async fn save(window: &WebviewWindow, name: &str, kind: Option<Kind>)
 pub(crate) async fn open(window: &WebviewWindow, kinds: Vec<Kind>, many: bool) -> Vec<PathBuf> {
 	#[cfg(feature = "smoke")]
 	if let Some(answer) = crate::smoke::answer(window, "") {
-		return answer.into_iter().collect();
+		return answer;
 	}
 	let (tx, rx) = oneshot::channel();
 	let dialog = dialog(window, &kinds);
@@ -58,7 +58,7 @@ pub(crate) async fn open(window: &WebviewWindow, kinds: Vec<Kind>, many: bool) -
 pub(crate) async fn folder(window: &WebviewWindow) -> Option<PathBuf> {
 	#[cfg(feature = "smoke")]
 	if let Some(answer) = crate::smoke::answer(window, "folder") {
-		return answer;
+		return answer.into_iter().next();
 	}
 	let (tx, rx) = oneshot::channel();
 	dialog(window, &[]).pick_folder(move |chosen| {

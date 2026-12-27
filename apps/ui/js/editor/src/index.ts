@@ -308,6 +308,7 @@ const splitSheet = (() => {
 export class EditorHandle {
 	/** The window's editor; with the split on, the bottom pane. Owns the undo history of what is typed in it. */
 	readonly #view: EditorView
+	#gone = false
 	/** The top pane while the editor is split (same text, its own scroll position and selection). */
 	#other: EditorView | null = null
 	/** The pane that had focus last: Execute, selection and go-to-line work on it. */
@@ -320,7 +321,8 @@ export class EditorHandle {
 	/** SQLCMD mode: directive lines shaded, `$(variables)` marked. */
 	#sqlcmd = false
 
-	constructor(parent: HTMLElement, options: EditorOptions) {
+	constructor(parent: HTMLElement, given: EditorOptions) {
+		const options = this.#whileThere(given)
 		const execute = () => {
 			options.onExecute?.()
 			return true
@@ -414,7 +416,7 @@ export class EditorHandle {
 			linter(
 				view => {
 					const doc = view.state.doc
-					const found: Diagnostic[] = options.lint ? options.lint(doc.toString()) : []
+					const found: Diagnostic[] = options.lint?.(doc.toString()) ?? []
 					for (const { line, message } of this.#server) {
 						if (line < 1 || line > doc.lines) continue
 						const l = doc.line(line)
@@ -568,7 +570,23 @@ export class EditorHandle {
 		if (view.hasFocus && /[\w.$#@\]]/.test(before)) startCompletion(view)
 	}
 
+	/** Completion and hints ask a moment after the last key; by then the window that answers may be closed. */
+	#whileThere(options: EditorOptions): EditorOptions {
+		const ask =
+			<A extends unknown[], R>(answer?: (...about: A) => R | null) =>
+			(...about: A) =>
+				this.#gone ? null : (answer?.(...about) ?? null)
+		return {
+			...options,
+			...(options.complete && { complete: ask(options.complete) }),
+			...(options.signature && { signature: ask(options.signature) }),
+			...(options.hover && { hover: ask(options.hover) }),
+			lint: text => ask(options.lint)(text) ?? []
+		}
+	}
+
 	destroy(): void {
+		this.#gone = true
 		document.fonts.removeEventListener('loadingdone', this.#measure)
 		this.#other?.destroy()
 		this.#view.destroy()

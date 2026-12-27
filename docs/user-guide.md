@@ -283,18 +283,17 @@ in it), so the other databases of the logical server browse like on SQL Server �
   `NOT FOR REPLICATION`), computed columns, defaults, collation and data masks; primary key, unique and check
   constraints; indexes with their non-default options (also disabled ones), filters, included columns, filegroups or
   partition schemes and compression; foreign keys; lock escalation). Tables SSMW can't script faithfully yet say so
-  instead of producing a different table: memory-optimized, temporal, ledger, graph, FileTable, FILESTREAM and
-  external tables, Always Encrypted, `GENERATED ALWAYS` / hidden and typed xml columns, `ANSI_PADDING OFF` columns,
-  per-partition compression, ordered columnstore — and tables you lack `VIEW DEFINITION` on. DROP and CREATE is only
+  instead of producing a different table: ledger, graph, FileTable, FILESTREAM and external tables,
+  `ANSI_PADDING OFF` columns, per-partition compression, ordered columnstore — and tables you lack `VIEW DEFINITION` on. DROP and CREATE is only
   offered together; a system-versioned table's DROP turns versioning off first. A table's keys, constraints (check
   and default) and indexes script on their own the same way (`ALTER TABLE … ADD CONSTRAINT` / `CREATE INDEX`, and
   `DROP CONSTRAINT IF EXISTS` / `DROP INDEX IF EXISTS`). An index also has **Rebuild**, **Reorganize** and **Disable**,
   each opening its `ALTER INDEX` statement in a query window (Rebuild enables a disabled index again). Logins and database users script as CREATE / DROP / DROP
   and CREATE too, without their password or SID: like SSMS, a SQL login (or a contained user with a password) is
   created with a random password — made up by SQL Server while the script runs, so it is never shown — and a SQL
-  login starts disabled until you give it a password. Schemas, synonyms, sequences, alias types and database / server
-  roles script the same way (roles without their members; built-in schemas and roles, table types and CLR types say
-  why they can't be scripted). SQL Server Agent jobs script with their steps, schedules and notifications as the
+  login starts disabled until you give it a password. Schemas, synonyms, sequences, alias and table types and database /
+  server roles script the same way (roles without their members; built-in schemas and roles and CLR types say why they
+  can't be scripted). SQL Server Agent jobs script with their steps, schedules and notifications as the
   `msdb` procedure calls, in one transaction that rolls back on the first error — DROP and CREATE drops the old job
   inside that transaction, so a failed create keeps it (multiserver jobs aren't scripted; reading a job's definition
   needs sysadmin or db_owner in msdb; Agent tokens such as `$(ESCAPE_SQUOTE(JOBID))` in step commands clash with
@@ -616,7 +615,16 @@ and open transactions belong to the window. New windows get SSMS's default `SET`
 - **Format** tidies the script: keywords in upper case, each clause (`SELECT`, `FROM`, `WHERE`, joins, …) and each
   select-list column on its own line. Only spacing and keyword case change — comments, strings and names stay as
   written; **Ctrl+Z** undoes it.
-- **Open…** loads a `.sql` file into the window (the tab takes its name); **Save** downloads the script.
+- **File › Open file…** (**Ctrl+O**) opens `.sql` scripts and `.sqlplan` execution plans: in this window while nothing
+  is written in it, else each in a window of its own. Opened before you connected, a file waits for the server you open
+  next. **Save** (**Ctrl+S**) writes a script the way its file was written (UTF-8 or UTF-16, line ends).
+  In a browser **Save** is a download. The desktop app writes to the same file, and has more:
+  - **Save as…** (**Ctrl+Shift+S**) and **Recent files**, the last twelve.
+  - When another program changed the file, the window says so and offers to **Load it again**; saving asks before it
+    replaces those changes, and closing a window asks when its file doesn't have your changes yet.
+  - `.sql` and `.sqlplan` files open in SSMW from the file manager (*Open with*) and from a terminal
+    (`ssmw-desktop report.sql`): in the server in front, or in the one you pick next. SSMW doesn't make itself the
+    default program for them.
 - The **database dropdown** switches the window's database (`USE`); `USE` in a script updates it too.
 - **SQLCMD** switches the window to SQLCMD mode: `:setvar name value`, `$(name)` (also `$(SQLCMDSERVER)` and
   `$(SQLCMDDBNAME)`), `:on error exit|ignore`, `:exit`, `:quit`, `:reset`. Commands that would reach files, programs
@@ -703,7 +711,8 @@ and open transactions belong to the window. New windows get SSMS's default `SET`
   inserted as they are — a new query window picks up changes.
 - **Unsaved scripts are kept in this browser** a second after you stop typing (local storage, not encrypted, up
   to 10 scripts) and removed when you close the window. If the page reloads or the browser crashes, Connections
-  offers them back: **Open** (once connected to that server), **Save as .sql** or **Discard**.
+  offers them back: **Open** (once connected to that server), **Save as .sql** or **Discard**. In the desktop app a
+  script that came from a file still belongs to it.
 - Closing a window with open transactions asks first; closing rolls them back.
 - If the connection to the SSMW server drops, open windows can't continue: close them and open a new query.
 

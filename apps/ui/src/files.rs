@@ -39,10 +39,15 @@ pub(crate) fn copy_text(text: &str) {
 	area.remove();
 }
 
+/// Bytes, as [`crate::platform::save`] takes them.
+pub(crate) fn parts_of(bytes: &[u8]) -> js_sys::Array {
+	js_sys::Array::of1(&js_sys::Uint8Array::from(bytes))
+}
+
 /// Saves bytes as a file.
 pub(crate) fn download(name: &str, bytes: &[u8]) {
 	let name = name.to_owned();
-	let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+	let parts = parts_of(bytes);
 	leptos::task::spawn_local(async move {
 		if let Err(why) = crate::platform::save(&name, &parts).await {
 			crate::platform::not_saved(&name, &why);

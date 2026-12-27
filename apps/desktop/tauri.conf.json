@@ -14,6 +14,23 @@
 		"license": "AGPL-3.0-only",
 		"shortDescription": "SQL Server Management Workbench",
 		"longDescription": "Manage Microsoft SQL Server and Azure SQL. Not affiliated with Microsoft.",
+		"fileAssociations": [
+			{
+				"ext": ["sql"],
+				"name": "SQL script",
+				"mimeType": "application/sql",
+				"role": "Editor",
+				"rank": "Alternate"
+			},
+			{
+				"ext": ["sqlplan"],
+				"name": "Execution plan",
+				"mimeType": "application/x-sqlplan+xml",
+				"role": "Viewer",
+				"rank": "Alternate"
+			}
+		],
+		"linux": { "deb": { "files": { "/usr/share/mime/packages/ssmw.xml": "installer/mime.xml" } } },
 		"macOS": { "minimumSystemVersion": "12.0", "signingIdentity": "-" }
 	}
 }

@@ -17,6 +17,7 @@ use crate::features::settings::auth::sign_out;
 use crate::features::shell::menubar::{MenuNames, Opened, Top};
 use crate::layout::Splitter;
 use crate::notices::{Bell, Notices, Toasts};
+use crate::open_files::OpenFiles;
 use crate::workspace::{OpenServers, custom_color, environment_class};
 
 #[component]
@@ -41,6 +42,8 @@ pub(crate) fn Shell(
 	provide_context(confirm);
 	let docs = Documents::new(confirm);
 	provide_context(docs);
+	let files = OpenFiles::start(docs, open);
+	provide_context(files);
 	let menu: ExplorerMenu = RwSignal::new(None);
 	provide_context(menu);
 	let filters: crate::features::explorer::tree::ExplorerFilters = RwSignal::new(std::collections::HashMap::new());
@@ -226,6 +229,12 @@ pub(crate) fn Shell(
 			ev.prevent_default();
 			settings.look.update(|l| *l = change(*l));
 		}
+		// Ctrl+O, not Ctrl+K Ctrl+O of the editor.
+		let open = matches!(ev.key().as_str(), "o" | "O") && !ev.shift_key() && !ev.alt_key();
+		if (ev.ctrl_key() || ev.meta_key()) && open && can_query && !ev.default_prevented() {
+			ev.prevent_default();
+			files.ask();
+		}
 		if (ev.ctrl_key() || ev.meta_key()) && ev.alt_key() && ev.code() == "KeyN" {
 			ev.prevent_default();
 			new_query.run(());
@@ -387,7 +396,7 @@ pub(crate) fn Shell(
 				<button
 					aria-current=move || (!in_server() && !elsewhere()).to_string()
 					title=t!("Saved servers (Alt+1)")
-					on:click=move |_| docs.switch(None)
+					on:click=move |_| docs.go_home()
 				>
 					{icon("server")}
 					{t!("Servers")}
@@ -765,11 +774,12 @@ fn DocumentPanels(docs: Documents) -> impl IntoView {
 			>
 				{match doc.kind.clone() {
 					DocKind::Home => view! { <Home /> }.into_any(),
-					DocKind::Query { connection, server, database, text, run, steps, reload } => {
+					DocKind::Query { connection, server, database, text, file, run, steps, reload } => {
 						let start = crate::features::query::window::Start {
 							server,
 							database,
 							text,
+							file,
 							run,
 							steps,
 							reload,

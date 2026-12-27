@@ -17,6 +17,7 @@ mod layout;
 mod lazy;
 mod notices;
 mod notify;
+mod open_files;
 mod ordering;
 mod platform;
 mod settings;

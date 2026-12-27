@@ -54,16 +54,21 @@ pub(crate) fn check() -> Result<()> {
 	Cmd::new("cargo").args(["test", "-p", CRATE, "--locked"]).run()
 }
 
-/// Starts the real app on an empty data folder and lets `apps/desktop/tests/*.js` drive it, twice: the second start
-/// finds what the first one left. With `SSMW_TEST_SQL_SERVER` and `MSSQL_SA_PASSWORD` it also works on that server.
+/// Starts the real app on an empty data folder and lets `apps/desktop/tests/*.js` drive it, three times: each start
+/// finds what the one before left. With `SSMW_TEST_SQL_SERVER` and `MSSQL_SA_PASSWORD` it also works on that server.
 fn smoke(root: &Path) -> Result<()> {
 	let app = for_scripts(root)?;
 	let folder = std::env::temp_dir().join(format!("ssmw-smoke-{}", std::process::id()));
 	let result = ["FIRST", "SECOND", "THIRD"].iter().try_for_each(|run| {
 		println!("{run}");
-		driven(&app, &folder, &root.join("apps/desktop/tests"))
-			.env("SSMW_SMOKE_RUN", run)
-			.run_within(SMOKE_TIME)
+		let app = driven(&app, &folder, &root.join("apps/desktop/tests")).env("SSMW_SMOKE_RUN", run);
+		// Later starts are like one from the file manager.
+		let app = if *run == "FIRST" {
+			app
+		} else {
+			app.arg(folder.join("one.sql"))
+		};
+		app.run_within(SMOKE_TIME)
 	});
 	std::fs::remove_dir_all(&folder).with_context(|| format!("removing {}", folder.display()))?;
 	result
@@ -191,6 +196,8 @@ fn screens(root: &Path) -> Result<()> {
 		"crates/ssmw-ui-kit",
 		"crates/ssmw-protocol",
 		"crates/ssmw-domain",
+		"crates/ssmw-scripting",
+		"crates/ssmw-tsql",
 	];
 	if built.is_some_and(|built| sources.iter().all(|dir| newest(&root.join(dir)) <= Some(built))) {
 		return Ok(());

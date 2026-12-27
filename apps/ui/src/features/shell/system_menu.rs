@@ -21,6 +21,7 @@ const MOST: u32 = 10_000;
 pub(crate) fn SystemMenu(actions: ShellActions) -> impl IntoView {
 	let docs = use_documents();
 	let open = use_open_servers();
+	let files = crate::open_files::use_open_files();
 	let selection = use_context::<Selection>();
 	let chosen = StoredValue::new((0_u32, Vec::<Callback<()>>::new()));
 	platform::on_menu(move |number| {
@@ -35,6 +36,7 @@ pub(crate) fn SystemMenu(actions: ShellActions) -> impl IntoView {
 		docs.active.track();
 		docs.docs.track();
 		open.track();
+		files.recent.track();
 		actions.theme.track();
 		actions.look.track();
 		if let Some(selection) = selection {

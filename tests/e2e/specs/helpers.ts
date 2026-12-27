@@ -149,13 +149,26 @@ export async function closeTab(page: Page) {
 }
 
 /** Picks an item of a menu in the menu bar; `path` leads through submenus. */
-export async function menu(page: Page, top: string, ...path: string[]) {
-	const app = page as unknown as { menu?: (top: string, path: string[]) => Promise<boolean> }
+export async function menu(page: Page, top: string, ...path: (string | RegExp)[]) {
+	const app = page as unknown as { menu?: (top: string, path: (string | RegExp)[]) => Promise<boolean> }
 	if (await app.menu?.(top, path)) return
 	await page.locator('.menubar').getByRole('menuitem', { name: top, exact: true }).click()
 	const lists = page.getByRole('menu')
 	for (const name of path)
 		await lists.getByRole('menuitem', { name }).or(lists.getByRole('menuitemcheckbox', { name })).last().click()
+}
+
+/** File, Open file…, and these as the answer. */
+export async function openFiles(page: Page, ...files: { name: string; mimeType: string; buffer: Buffer }[]) {
+	const app = page as unknown as { choose?: (files: { name: string; buffer: Buffer }[]) => Promise<void> }
+	if (app.choose) {
+		await app.choose(files)
+		await menu(page, 'File', 'Open file…')
+		return
+	}
+	const chooser = page.waitForEvent('filechooser')
+	await menu(page, 'File', 'Open file…')
+	await (await chooser).setFiles(files)
 }
 
 /** Right-click, then the item; `path` leads through submenus. */
