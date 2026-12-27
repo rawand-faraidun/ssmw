@@ -21,6 +21,9 @@ ignore = [
 	{ id = "RUSTSEC-2026-0370", reason = "merged into zbus 6; via tauri-plugin-single-instance on Linux" },
 	{ id = "RUSTSEC-2026-0371", reason = "merged into zbus 6; via tauri-plugin-single-instance on Linux" },
 	{ id = "RUSTSEC-2026-0372", reason = "merged into zbus 6; via tauri-plugin-single-instance on Linux" },
+	# Only the user's own session bus, used to hand a second start to the first: what another program of the same user
+	# could stop is that hand-over, no more.
+	{ id = "RUSTSEC-2026-0724", reason = "fixed in zbus 6.9 only; via tauri-plugin-single-instance on Linux" },
 ]
 
 [licenses]
