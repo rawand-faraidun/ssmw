@@ -242,6 +242,10 @@ class Locator {
 		if (!(await this.ready({ enabled: true })).checked) await this.click()
 		await expect(this).toBeChecked()
 	}
+	async uncheck() {
+		if ((await this.ready({ enabled: true })).checked) await this.click()
+		await expect(this).not.toBeChecked()
+	}
 	async selectOption(wanted) {
 		const select = await this.ready({ enabled: true })
 		const label = typeof wanted === 'object' ? wanted.label : wanted
@@ -274,6 +278,9 @@ class Locator {
 	}
 	async getAttribute(name) {
 		return (await this.ready({ seen: false })).getAttribute(name)
+	}
+	async textContent() {
+		return (await this.ready({ seen: false })).textContent
 	}
 	async allTextContents() {
 		return this.find().map(e => e.textContent)
@@ -394,10 +401,14 @@ let answers = 0
 
 /** What the tests need of Node's: bytes that turn into text. */
 class Bytes extends Uint8Array {
-	static from(text) {
-		return new Bytes(new TextEncoder().encode(text))
+	static from(what) {
+		return new Bytes(typeof what === 'string' ? new TextEncoder().encode(what) : what)
 	}
-	toString() {
+	includes(what) {
+		return typeof what === 'string' ? this.toString('latin1').includes(what) : super.includes(what)
+	}
+	toString(encoding) {
+		if (encoding === 'latin1') return Array.from(this, byte => String.fromCharCode(byte)).join('')
 		return new TextDecoder('utf-8', { ignoreBOM: true }).decode(this)
 	}
 }
@@ -519,6 +530,7 @@ const text = e => squash(e?.textContent ?? '')
 /** On elements: what is seen of the first one, and whether it is as it should be. */
 const ELEMENTS = {
 	toBeVisible: ([e]) => [Boolean(e && isVisible(e)), e ? 'hidden' : 'missing'],
+	toBeAttached: ([e]) => [Boolean(e), 'missing'],
 	toBeHidden: ([e]) => [!(e && isVisible(e)), 'visible'],
 	toBeFocused: ([e]) => [Boolean(e) && active() === e, active()?.outerHTML.slice(0, 200)],
 	toBeChecked: ([e]) => [e?.checked ?? e?.getAttribute('aria-checked') === 'true', 'checked'],
@@ -530,7 +542,9 @@ const ELEMENTS = {
 		const is = e?.getAttribute(name) ?? null
 		return [is !== null && (value instanceof RegExp ? value.test(is) : is === value), is]
 	},
+	toHaveJSProperty: ([e], name, value) => [e?.[name] === value, e?.[name]],
 	toHaveClass: ([e], pattern) => [Boolean(e) && pattern.test(e.className), e?.className],
+	toBeEmpty: ([e]) => [Boolean(e) && (e.value ?? e.textContent) === '', e?.value ?? text(e)],
 	toHaveText: ([e], should) => [
 		Boolean(e) && (should instanceof RegExp ? should.test(text(e)) : text(e) === squash(should)),
 		text(e)
