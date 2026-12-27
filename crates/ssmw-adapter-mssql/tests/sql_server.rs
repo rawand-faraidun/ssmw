@@ -207,3 +207,27 @@ async fn reachability_of_a_server_port() {
 		"named instance without a port: unknown"
 	);
 }
+
+#[tokio::test]
+async fn a_recycled_session_remembers_nothing() {
+	let (_, password) = require_server!();
+	let mut s = connect("sa", &password, Some("SsmwFixtures")).await.expect("connect");
+	let changed =
+		"SET LOCK_TIMEOUT 1; SET DATEFORMAT dmy; SET CONTEXT_INFO 0x01; USE tempdb; CREATE TABLE #left (id int);";
+	s.query(changed, &[], 1).await.expect("change it");
+	assert_eq!(s.database(), "tempdb");
+	assert!(s.recycle());
+	let state = "SELECT DB_NAME(), @@LOCK_TIMEOUT, OBJECT_ID(N'tempdb..#left'), CONTEXT_INFO()";
+	let sets = s.query(state, &[], 1).await.expect("state");
+	let row = &sets[0].rows[0];
+	assert_eq!(row[0].as_str(), Some("SsmwFixtures"));
+	assert_eq!(row[1].as_i64(), Some(-1));
+	assert!(matches!(row[2], Value::Null), "{row:?}");
+	assert!(matches!(row[3], Value::Null), "{row:?}");
+	assert_eq!(s.database(), "SsmwFixtures");
+
+	// Its locks would stay until somebody uses it.
+	s.query("BEGIN TRANSACTION", &[], 1).await.expect("begin");
+	assert!(!s.recycle());
+	s.close().await;
+}

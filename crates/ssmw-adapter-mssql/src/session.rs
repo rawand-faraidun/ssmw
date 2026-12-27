@@ -520,6 +520,16 @@ impl SqlSession for MssqlSession {
 		self.in_flight || self.client.is_connection_dead()
 	}
 
+	fn recycle(&mut self) -> bool {
+		// The reset comes with the next call, and nobody knows when that is: until then a transaction would keep its
+		// locks.
+		if self.client.has_active_transaction() {
+			return false;
+		}
+		self.client.prepare_reset_connection(false);
+		true
+	}
+
 	async fn close(mut self: Box<Self>) {
 		let _ = self.client.close_connection().await;
 	}

@@ -239,10 +239,10 @@ impl DerefMut for Pooled {
 
 impl Drop for Pooled {
 	fn drop(&mut self) {
-		let Some(session) = self.session.take() else {
+		let Some(mut session) = self.session.take() else {
 			return;
 		};
-		if session.is_broken() || self.pool.slots.is_closed() {
+		if session.is_broken() || self.pool.slots.is_closed() || !session.recycle() {
 			// Dropping the connection is what cancels an abandoned call on the server.
 			return;
 		}
@@ -294,6 +294,7 @@ mod tests {
 		broken: Arc<AtomicBool>,
 		/// Like the real adapter: a call that never finished leaves the session unusable.
 		in_flight: bool,
+		in_transaction: bool,
 		database: String,
 	}
 
@@ -310,6 +311,7 @@ mod tests {
 			if sql == "WAITFOR" {
 				std::future::pending::<()>().await;
 			}
+			self.in_transaction |= sql == "BEGIN TRANSACTION";
 			self.in_flight = false;
 			Ok(Vec::new())
 		}
@@ -348,6 +350,10 @@ mod tests {
 			self.in_flight || self.broken.load(Ordering::SeqCst)
 		}
 
+		fn recycle(&mut self) -> bool {
+			!self.in_transaction
+		}
+
 		async fn close(self: Box<Self>) {
 			self.counters.closed.fetch_add(1, Ordering::SeqCst);
 		}
@@ -370,6 +376,7 @@ mod tests {
 				counters: Arc::clone(&self.counters),
 				broken: Arc::clone(&self.broken),
 				in_flight: false,
+				in_transaction: false,
 				database: request.database.unwrap_or_else(|| "master".into()),
 			}))
 		}
@@ -446,6 +453,17 @@ mod tests {
 		);
 		let mut session = pool.acquire().await.expect("a fresh one");
 		session.query("SELECT 1", &[], 1).await.expect("works");
+		assert_eq!(opened(&counters), 2);
+	}
+
+	#[tokio::test]
+	async fn a_session_that_cant_be_made_as_new_is_closed() {
+		let (pool, counters, _) = pool().await;
+		let mut session = pool.acquire().await.expect("acquire");
+		session.query("BEGIN TRANSACTION", &[], 1).await.expect("begin");
+		drop(session);
+		assert_eq!(counters.dropped.load(Ordering::SeqCst), 1);
+		drop(pool.acquire().await.expect("a fresh one"));
 		assert_eq!(opened(&counters), 2);
 	}
 
