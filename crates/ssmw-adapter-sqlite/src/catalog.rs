@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use rusqlite::{Connection, OptionalExtension, params};
-use ssmw_application::ports::{ConnectionCatalog, SealedSecret};
+use ssmw_application::ports::{ConnectionCatalog, SealedSecret, SharedRegistration};
 use ssmw_application::{Error, Result};
-use ssmw_domain::connection::{LoginProfile, ServerGroup, ServerRegistration};
+use ssmw_domain::connection::{Audience, LoginProfile, ServerGroup, ServerRegistration};
 use ssmw_domain::{GroupId, LoginProfileId, Name, RegistrationId, ServerAddress, Timestamp, UserId};
 
 use crate::{SqliteStore, from_json, json, storage};
@@ -13,6 +13,10 @@ fn parse_id<T: std::str::FromStr>(text: &str) -> Result<T> {
 
 fn parse_opt_id<T: std::str::FromStr>(text: Option<&str>) -> Result<Option<T>> {
 	text.map(parse_id).transpose()
+}
+
+fn audience(code: &str) -> Result<Audience> {
+	Audience::parse(code).ok_or_else(|| Error::Storage(format!("unknown audience `{code}`")))
 }
 
 fn load_logins(c: &Connection, registration: &str) -> Result<Vec<LoginProfile>> {
@@ -309,6 +313,83 @@ impl ConnectionCatalog for SqliteStore {
 					.map_err(storage)?;
 				}
 				tx.commit().map_err(storage)
+			})
+			.await
+	}
+
+	async fn share_registration(&self, owner: UserId, id: RegistrationId, with: Option<Audience>) -> Result<bool> {
+		self
+			.run(move |c| {
+				c.execute(
+					"UPDATE server_registrations SET shared_with = ?3 WHERE id = ?1 AND owner_id = ?2",
+					params![id.to_string(), owner.to_string(), with.map(Audience::code)],
+				)
+				.map(|n| n > 0)
+				.map_err(storage)
+			})
+			.await
+	}
+
+	async fn sharing(&self, owner: UserId) -> Result<Vec<(RegistrationId, Audience)>> {
+		self
+			.run(move |c| {
+				let mut stmt = c
+					.prepare("SELECT id, shared_with FROM server_registrations WHERE owner_id = ?1 AND shared_with IS NOT NULL")
+					.map_err(storage)?;
+				let rows = stmt
+					.query_map([owner.to_string()], |r| {
+						Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+					})
+					.map_err(storage)?
+					.collect::<rusqlite::Result<Vec<_>>>()
+					.map_err(storage)?;
+				rows
+					.into_iter()
+					.map(|(id, with)| Ok((parse_id(&id)?, audience(&with)?)))
+					.collect()
+			})
+			.await
+	}
+
+	async fn shared_registrations(&self, user: UserId) -> Result<Vec<SharedRegistration>> {
+		self
+			.run(move |c| {
+				let columns = REGISTRATION_COLUMNS.replace(", ", ", r.");
+				let mut stmt = c
+					.prepare(&format!(
+						"SELECT r.{columns}, r.owner_id, u.username, r.shared_with,
+						        (SELECT role FROM users WHERE id = ?1)
+						 FROM server_registrations AS r JOIN users AS u ON u.id = r.owner_id
+						 WHERE r.shared_with IS NOT NULL AND r.owner_id <> ?1 AND u.role = 'admin' AND u.disabled = 0
+						 ORDER BY r.name COLLATE NOCASE, r.id"
+					))
+					.map_err(storage)?;
+				let rows = stmt
+					.query_map([user.to_string()], |r| {
+						Ok((
+							read_registration(r)?,
+							r.get::<_, String>(9)?,
+							r.get::<_, String>(10)?,
+							r.get::<_, String>(11)?,
+							r.get::<_, Option<String>>(12)?,
+						))
+					})
+					.map_err(storage)?
+					.collect::<rusqlite::Result<Vec<_>>>()
+					.map_err(storage)?;
+				rows
+					.into_iter()
+					.filter_map(|(row, owner, by, with, asker)| Some((row, owner, by, with, asker?)))
+					.map(|(row, owner, by, with, asker)| {
+						Ok(SharedRegistration {
+							owner: parse_id(&owner)?,
+							by,
+							with: audience(&with)?,
+							asker: crate::users::parse_role(&asker)?,
+							server: build_registration(c, row)?,
+						})
+					})
+					.collect()
 			})
 			.await
 	}
@@ -628,6 +709,47 @@ mod tests {
 			.map(|r| r.name.to_string())
 			.collect();
 		assert_eq!(names, ["Bravo", "alpha", "Charlie"]);
+	}
+
+	#[tokio::test]
+	async fn only_administrators_who_may_sign_in_share() {
+		use ssmw_application::ports::UserStore as _;
+		use ssmw_domain::identity::Role;
+		let (store, alice, bob) = store_with_users().await;
+		let mut owner = store.get(alice).await.expect("get").expect("alice");
+		owner.role = Role::Admin;
+		store.update(&owner).await.expect("role");
+		let server = registration(1, "Shared", vec![]);
+		store
+			.save_registration(alice, &server, Timestamp(0))
+			.await
+			.expect("save");
+		let share = async |by: UserId, with| store.share_registration(by, server.id, with).await.expect("share");
+		assert!(!share(bob, Some(Audience::Everyone)).await, "not his");
+		assert!(share(alice, Some(Audience::Operators)).await);
+		assert_eq!(
+			store.sharing(alice).await.expect("list"),
+			[(server.id, Audience::Operators)]
+		);
+		// Changing the server leaves it shared.
+		store
+			.save_registration(alice, &server, Timestamp(1))
+			.await
+			.expect("save");
+		let seen = store.shared_registrations(bob).await.expect("list");
+		assert_eq!(seen.len(), 1);
+		assert_eq!(
+			(seen[0].owner, seen[0].with, &seen[0].server),
+			(alice, Audience::Operators, &server)
+		);
+		let count = async |user| store.shared_registrations(user).await.expect("list").len();
+		assert_eq!(count(alice).await, 0, "her own");
+
+		for (role, disabled) in [(Role::Admin, true), (Role::Operator, false)] {
+			(owner.role, owner.disabled) = (role, disabled);
+			store.update(&owner).await.expect("change");
+			assert_eq!(count(bob).await, 0);
+		}
 	}
 
 	#[tokio::test]

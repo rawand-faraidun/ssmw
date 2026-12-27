@@ -16,6 +16,7 @@ ssmw-adapter-crypto = { workspace = true }
 ssmw-adapter-entra = { workspace = true }
 ssmw-adapter-http = { workspace = true }
 ssmw-adapter-mssql = { workspace = true }
+ssmw-adapter-oidc = { workspace = true }
 ssmw-adapter-sqlite = { workspace = true }
 ssmw-application = { workspace = true }
 ssmw-domain = { workspace = true }

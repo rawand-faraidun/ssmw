@@ -21,6 +21,6 @@ esac
 # shellcheck disable=SC2086
 exec docker run --rm --init --ipc=host --network "${E2E_NETWORK:-host}" ${E2E_ALIAS:+--network-alias "$E2E_ALIAS"} --user "$(id -u):$(id -g)" \
 	-v "$PWD:/e2e" -w /e2e -e HOME=/tmp -e CI -e BASE_URL -e SSMW_E2E_SQL_SERVER -e SSMW_E2E_USER -e SSMW_E2E_PASSWORD \
-	-e MSSQL_SA_PASSWORD -e SSMW_E2E_SETUP_URL -e SSMW_E2E_PROXIED -e SSMW_E2E_READ_ONLY_URL -e SSMW_E2E_ENTRA_PORT \
+	-e MSSQL_SA_PASSWORD -e SSMW_E2E_SETUP_URL -e SSMW_E2E_PROXIED -e SSMW_E2E_READ_ONLY_URL -e SSMW_E2E_OIDC_URL -e SSMW_E2E_ENTRA_PORT \
 	-e SSMW_TEST_KERBEROS_SERVER "$image" \
 	sh -c 'npm ci --ignore-scripts --no-audit --no-fund >/dev/null && exec npx playwright test "$@"' e2e "$@"

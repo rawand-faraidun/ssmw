@@ -119,8 +119,9 @@ pub(crate) struct ServeArgs {
 	#[arg(long, env = "SSMW_LOG_FORMAT", value_enum, default_value_t = LogFormat::Pretty)]
 	pub(crate) log_format: LogFormat,
 
-	/// `none` (default: no sign-in, for a single user on a trusted machine), `local` (SSMW accounts with sign-in) or
-	/// `proxy` (a reverse proxy signs people in and names them in `SSMW_PROXY_USER_HEADER`).
+	/// `none` (default: no sign-in, for a single user on a trusted machine), `local` (SSMW accounts with sign-in),
+	/// `oidc` (people sign in with a service they have an account at, `SSMW_OIDC_ISSUER`) or `proxy` (a reverse proxy
+	/// signs people in and names them in `SSMW_PROXY_USER_HEADER`).
 	#[arg(long, env = "SSMW_AUTH_MODE", value_enum, default_value_t = AuthModeArg::None)]
 	pub(crate) auth_mode: AuthModeArg,
 
@@ -215,6 +216,44 @@ pub(crate) struct ServeArgs {
 	#[arg(long, env = "SSMW_PROXY_NEW_USERS", value_enum, default_value_t = ProxyNewUsers::Off)]
 	pub(crate) proxy_new_users: ProxyNewUsers,
 
+	/// `SSMW_AUTH_MODE=oidc`: the sign-in service's address (issuer), such as `https://id.example.com/realms/work`.
+	#[arg(long, env = "SSMW_OIDC_ISSUER")]
+	pub(crate) oidc_issuer: Option<String>,
+
+	/// The client id SSMW has at the service. Its redirect address there is `SSMW_PUBLIC_URL` followed by
+	/// `/api/auth/oidc/callback`.
+	#[arg(long, env = "SSMW_OIDC_CLIENT_ID")]
+	pub(crate) oidc_client_id: Option<String>,
+
+	/// The client secret that belongs to it. Without one SSMW is a public client (PKCE only).
+	#[arg(long, env = "SSMW_OIDC_CLIENT_SECRET", hide_env_values = true)]
+	pub(crate) oidc_client_secret: Option<String>,
+
+	/// What the button on the sign-in page calls the service.
+	#[arg(long, env = "SSMW_OIDC_NAME", default_value = "")]
+	pub(crate) oidc_name: String,
+
+	/// What SSMW asks the service for besides `openid`; some give groups only with a scope of their own.
+	#[arg(long, env = "SSMW_OIDC_SCOPES", default_value = "profile email")]
+	pub(crate) oidc_scopes: String,
+
+	/// The claim that holds a person's groups or roles; a path such as `realm_access.roles` works too.
+	#[arg(long, env = "SSMW_OIDC_ROLE_CLAIM", default_value = "groups")]
+	pub(crate) oidc_role_claim: String,
+
+	/// Groups (comma separated) whose people are administrators of SSMW. With this or `SSMW_OIDC_OPERATORS` the service
+	/// decides about roles at every sign-in; with neither, new people are readers and an administrator gives roles.
+	#[arg(long, env = "SSMW_OIDC_ADMINS", default_value = "")]
+	pub(crate) oidc_admins: String,
+
+	/// Groups whose people are operators.
+	#[arg(long, env = "SSMW_OIDC_OPERATORS", default_value = "")]
+	pub(crate) oidc_operators: String,
+
+	/// Groups that may sign in, as readers, besides those two. Default: everybody the service lets in.
+	#[arg(long, env = "SSMW_OIDC_ALLOWED", default_value = "")]
+	pub(crate) oidc_allowed: String,
+
 	/// Everyone acts as a reader: browse, and run only statements that read, over `ApplicationIntent=ReadOnly`
 	/// connections. Account management waits until it is off (or uses `ssmw admin`).
 	#[arg(long, env = "SSMW_READ_ONLY", default_value = "false", action = clap::ArgAction::Set, value_parser = clap::builder::BoolishValueParser::new())]
@@ -258,6 +297,7 @@ impl ServeArgs {
 pub(crate) enum AuthModeArg {
 	Local,
 	None,
+	Oidc,
 	Proxy,
 }
 

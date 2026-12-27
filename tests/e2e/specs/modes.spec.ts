@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { createServer, request, type Server } from 'node:http'
 import { connect } from 'node:net'
 import { expect, type Page, test } from '@playwright/test'
@@ -5,6 +6,7 @@ import { expect, type Page, test } from '@playwright/test'
 // Each needs an SSMW that was started in another way: `tests/e2e/modes.sh` starts them and says where they are.
 const setup = process.env.SSMW_E2E_SETUP_URL ?? ''
 const proxied = process.env.SSMW_E2E_PROXIED ?? ''
+const oidc = process.env.SSMW_E2E_OIDC_URL ?? ''
 const readOnly = process.env.SSMW_E2E_READ_ONLY_URL ?? ''
 
 const ready = (page: Page) => expect(page.locator('.statusbar')).toContainText('Ready', { timeout: 15_000 })
@@ -124,6 +126,140 @@ test.describe('behind a sign-in proxy', () => {
 			(await request.get(`http://${proxied}/api/auth/status`, { headers: { 'remote-user': name } })).text()
 		expect(await status('ana@example.com')).toContain('ana@example.com')
 		expect(await status('ana@example.com, ben@example.com')).not.toContain('ana@example.com')
+	})
+})
+
+test.describe('with a sign-in service', () => {
+	// The service, at http://id.test:9098: its page lets one choose who to be.
+	const people: Record<string, string[]> = { ana: ['staff', 'ops'], ben: ['staff'], eve: [] }
+	const codes = new Map<string, { nonce: string; challenge: string; back: string }>()
+	const issuer = 'http://id.test:9098'
+	const service = createServer((req, res) => {
+		const url = new URL(req.url ?? '/', issuer)
+		const json = (status: number, body: object) =>
+			res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body))
+		if (url.pathname === '/.well-known/openid-configuration') {
+			json(200, {
+				issuer,
+				authorization_endpoint: `${issuer}/authorize`,
+				token_endpoint: `${issuer}/token`,
+				token_endpoint_auth_methods_supported: ['client_secret_post']
+			})
+		} else if (url.pathname === '/authorize') {
+			const asked = url.searchParams
+			const back = asked.get('redirect_uri') ?? ''
+			const links = Object.keys(people).map(name => {
+				const code = `${name}.${asked.get('state')}`
+				codes.set(code, { nonce: asked.get('nonce') ?? '', challenge: asked.get('code_challenge') ?? '', back })
+				return `<a href="${back}?code=${code}&state=${asked.get('state')}">${name}</a>`
+			})
+			links.push(`<a href="${back}?error=access_denied&state=${asked.get('state')}">no</a>`)
+			res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<h1>Who are you?</h1>${links.join(' ')}`)
+		} else {
+			let body = ''
+			req.on('data', part => {
+				body += part
+			})
+			req.on('end', () => {
+				const form = new URLSearchParams(body)
+				const code = form.get('code') ?? ''
+				const begun = codes.get(code)
+				codes.delete(code)
+				const proof = createHash('sha256')
+					.update(form.get('code_verifier') ?? '')
+					.digest('base64url')
+				if (
+					!begun ||
+					begun.challenge !== proof ||
+					begun.back !== form.get('redirect_uri') ||
+					form.get('client_secret') !== 'of-the-tests'
+				) {
+					json(400, { error: 'invalid_grant' })
+					return
+				}
+				const name = code.split('.')[0]
+				const now = Math.floor(Date.now() / 1000)
+				const claims = {
+					iss: issuer,
+					aud: 'ssmw',
+					sub: `id-${name}`,
+					nonce: begun.nonce,
+					iat: now,
+					exp: now + 300,
+					preferred_username: `${name}@example.com`,
+					name: name.toUpperCase(),
+					groups: people[name]
+				}
+				const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+				json(200, { id_token: `${part({ alg: 'none' })}.${part(claims)}.`, token_type: 'Bearer' })
+			})
+		}
+	})
+	test.beforeAll(async () => {
+		if (oidc) await new Promise<void>(done => service.listen(9098, done))
+	})
+	test.afterAll(() => {
+		service.closeAllConnections()
+		service.close()
+	})
+
+	const go = async (page: Page, who: string) => {
+		await page.goto(oidc)
+		await page.getByRole('button', { name: 'Sign in with Example' }).click()
+		await page.getByRole('link', { name: who, exact: true }).click()
+	}
+
+	test('people sign in there, and their groups say what they may do', async ({ page }) => {
+		test.skip(!oidc, 'run tests/e2e/modes.sh')
+		await go(page, 'ana')
+		await ready(page)
+		expect(new URL(page.url()).search).toBe('')
+		await page.getByRole('menuitem', { name: 'File', exact: true }).click()
+		await page.getByRole('menuitem', { name: 'Settings' }).click()
+		const pages = page.getByRole('navigation', { name: 'Settings pages' })
+		await pages.getByRole('button', { name: 'Account' }).click()
+		const account = page.locator('.settings-page')
+		await expect(account).toContainText('ana@example.com')
+		await expect(account).toContainText('Operator')
+		await expect(account).toContainText('change your password there')
+		await expect(account.getByLabel('Current password')).toHaveCount(0)
+		await expect(account.getByRole('heading', { name: 'API tokens' })).toBeVisible()
+
+		// Signed out, the sign-in page stays: nobody is sent back in at once.
+		await page.getByRole('menuitem', { name: 'File', exact: true }).click()
+		await page.getByRole('menuitem', { name: 'Sign out' }).click()
+		await expect(page.getByRole('button', { name: 'Sign in with Example' })).toBeVisible()
+		await expect(page.getByLabel('User name')).toHaveCount(0)
+	})
+
+	test('somebody who may not come in reads why', async ({ page }) => {
+		test.skip(!oidc, 'run tests/e2e/modes.sh')
+		await go(page, 'eve')
+		await expect(page.getByRole('alert')).toContainText('may not use this SSMW')
+		await go(page, 'no')
+		await expect(page.getByRole('alert')).toContainText('You were not signed in')
+		// Whoever takes over the address of somebody else's sign-in gets nowhere.
+		await page.goto(`${oidc}/api/auth/oidc/callback?code=ben.x&state=x`)
+		await expect(page.getByRole('alert')).toContainText('began in another window')
+	})
+
+	test('an administrator comes in with a password', async ({ page }) => {
+		test.skip(!oidc, 'run tests/e2e/modes.sh')
+		await go(page, 'ben')
+		await ready(page)
+		await page.context().clearCookies()
+		await page.goto(oidc)
+		await page.getByRole('button', { name: 'Administrators: sign in with a password' }).click()
+		await page.getByLabel('User name').fill('root')
+		await page.getByLabel('Password').fill('ssmw-dev-password')
+		await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+		await ready(page)
+		await page.getByRole('menuitem', { name: 'File', exact: true }).click()
+		await page.getByRole('menuitem', { name: 'Settings' }).click()
+		await page.getByRole('navigation', { name: 'Settings pages' }).getByRole('button', { name: 'Users' }).click()
+		const ben = page.getByRole('row', { name: /ben@example\.com/ })
+		await expect(ben).toContainText('Reader')
+		await expect(ben.getByRole('button', { name: /^Reset password/ })).toHaveCount(0)
 	})
 })
 

@@ -3,7 +3,6 @@
 //! page and one per server, like MySQL Workbench — switches between them.
 
 use leptos::prelude::*;
-use ssmw_domain::identity::User;
 use ssmw_domain::objects::{NodeState, ObjectNode, ObjectRef};
 use ssmw_ui_kit::{Mark, Question, icon};
 
@@ -22,12 +21,13 @@ use crate::workspace::{OpenServers, custom_color, environment_class};
 
 #[component]
 pub(crate) fn Shell(
-	user: User,
-	can_sign_out: bool,
-	proxy: bool,
+	me: crate::features::settings::accounts::Me,
 	read_only: bool,
 	on_sign_out: Callback<()>,
 ) -> impl IntoView {
+	let user = me.user.clone();
+	// Exactly when SSMW keeps who is signed in.
+	let can_sign_out = me.sign_in();
 	let api = Api::new(Link::start());
 	provide_context(api);
 	// Leaving the shell (sign-out) ends the socket and with it this tab's SQL Server connections.
@@ -61,13 +61,7 @@ pub(crate) fn Shell(
 	}
 	// What the user may do (readers browse only: no query windows, backups or restores).
 	provide_context(user.role);
-	// Signing out is offered exactly when SSMW's own sign-in is on: then accounts have passwords to manage. Behind a
-	// sign-in proxy accounts exist too, without passwords.
-	provide_context(crate::features::settings::accounts::Me {
-		user: user.clone(),
-		sign_in: can_sign_out,
-		proxy,
-	});
+	provide_context(me);
 	let settings = crate::settings::Settings::start(api, user.id);
 	provide_context(settings);
 	let layout = settings.layout;

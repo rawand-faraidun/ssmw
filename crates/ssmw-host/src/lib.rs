@@ -19,11 +19,13 @@ use ssmw_adapter_entra::EntraClient;
 pub use ssmw_adapter_entra::EntraOptions;
 use ssmw_adapter_http::{Door, HttpConfig, Services, Stop, router};
 use ssmw_adapter_mssql::{MssqlBrowser, MssqlFactory, in_container};
+use ssmw_adapter_oidc::OidcClient;
+pub use ssmw_adapter_oidc::OidcOptions;
 use ssmw_adapter_sqlite::SqliteStore;
 use ssmw_application::agent::Agent;
 use ssmw_application::audit::{AuditLog, AuditRecorder};
-pub use ssmw_application::auth::Bootstrap;
-use ssmw_application::auth::{Auth, AuthDeps, AuthMode, SessionPolicy};
+use ssmw_application::auth::{Auth, AuthDeps, AuthMode, SessionPolicy, SingleSignOn};
+pub use ssmw_application::auth::{Bootstrap, ServiceRules};
 use ssmw_application::backups::Backups;
 use ssmw_application::catalog::Catalog;
 use ssmw_application::connections::Connections;
@@ -109,6 +111,14 @@ pub enum SignIn {
 		/// The role of accounts made for people SSMW doesn't know yet; none: they are refused.
 		new_users: Option<Role>,
 	},
+	/// A service people have an account at (OIDC). Administrators can have a password as well.
+	Service {
+		service: OidcOptions,
+		/// What the sign-in page calls it.
+		name: String,
+		rules: ServiceRules,
+		first_admin: Option<FirstAdmin>,
+	},
 	/// Whoever is signed in to the computer, through the windows of the app that starts SSMW: nothing else is answered
 	/// ([`Running::window_address`]).
 	OwnWindows,
@@ -120,11 +130,13 @@ impl SignIn {
 			Self::Off | Self::OwnWindows => AuthMode::None,
 			Self::Accounts { .. } => AuthMode::Local,
 			Self::Proxy { .. } => AuthMode::Proxy,
+			Self::Service { .. } => AuthMode::Service,
 		}
 	}
 
 	fn first_admin(&self) -> Option<(&str, &str)> {
-		let (Self::Accounts { first_admin } | Self::Proxy { first_admin, .. }) = self else {
+		let (Self::Accounts { first_admin } | Self::Proxy { first_admin, .. } | Self::Service { first_admin, .. }) = self
+		else {
 			return None;
 		};
 		first_admin.as_ref().map(|a| (a.username.as_str(), a.password.expose()))
@@ -358,24 +370,56 @@ async fn purge_sessions(auth: Arc<Auth>, stop: Stop) {
 }
 
 /// SSMW's own sign-in, as configured.
-fn sign_in(config: &HostConfig, store: &Arc<SqliteStore>) -> Auth {
+fn sign_in(config: &HostConfig, store: &Arc<SqliteStore>, vault: &Arc<dyn SecretVault>) -> Result<Auth, String> {
 	let new_users = match &config.sign_in {
 		SignIn::Proxy { new_users, .. } => *new_users,
 		_ => None,
 	};
-	Auth::new(
+	let auth = Auth::new(
 		config.sign_in.mode(),
 		SessionPolicy::default(),
 		AuthDeps {
 			users: store.clone(),
 			sessions: store.clone(),
+			tokens: store.clone(),
 			hasher: Arc::new(Argon2Hasher::default()),
 			clock: Arc::new(SystemClock),
 			ids: Arc::new(OsIds),
 		},
 	)
 	.with_new_proxy_users(new_users)
-	.with_read_only(config.read_only)
+	.with_read_only(config.read_only);
+	let SignIn::Service {
+		service, name, rules, ..
+	} = &config.sign_in
+	else {
+		return Ok(auth);
+	};
+	let origin = config
+		.public_origin
+		.as_deref()
+		.ok_or("signing in with a service needs the address people open: it sends them back there")?;
+	let back = format!("{}{}", origin.trim_end_matches('/'), ssmw_protocol::http::SERVICE_BACK);
+	let client = Arc::new(OidcClient::new(service.clone()).map_err(|e| format!("sign-in service: {e}"))?);
+	tracing::info!(
+		issuer = service.issuer,
+		back,
+		"sign-in with a service (register this address there)"
+	);
+	let asked = Arc::clone(&client);
+	tokio::spawn(async move {
+		// Not a reason to stop: it may start after SSMW, and administrators have passwords.
+		if let Err(err) = asked.check().await {
+			tracing::warn!(%err, "the sign-in service isn't ready");
+		}
+	});
+	Ok(auth.with_service(SingleSignOn {
+		service: client,
+		vault: Arc::clone(vault),
+		rules: rules.clone(),
+		back,
+		name: name.clone(),
+	}))
 }
 
 /// Opens storage and the vault.
@@ -403,7 +447,7 @@ async fn open(config: &HostConfig) -> Result<(Arc<SqliteStore>, Arc<dyn SecretVa
 async fn prepare(config: &HostConfig) -> Result<(Services, Bootstrap), String> {
 	let (store, vault) = open(config).await?;
 	let (recorder, audit) = audit_trail(config, &store, &vault);
-	let auth = Arc::new(sign_in(config, &store));
+	let auth = Arc::new(sign_in(config, &store, &vault)?);
 	let catalog = Arc::new(Catalog::new(
 		store.clone(),
 		vault.clone(),

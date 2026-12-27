@@ -22,6 +22,11 @@ pub enum CatalogCall {
 	DeleteServer {
 		id: RegistrationId,
 	},
+	/// Who else may use one of the user's servers, with the logins kept in it; `None`: nobody. Administrators only.
+	ShareServer {
+		id: RegistrationId,
+		with: Option<ssmw_domain::connection::Audience>,
+	},
 	/// The order of the saved servers, chosen by hand. Those not in it come after them by last use; an empty list
 	/// goes back to that for all.
 	OrderServers {
@@ -624,7 +629,7 @@ impl From<ServerCall> for Call {
 	}
 }
 
-/// SSMW's own accounts (administrators only; the server refuses everyone else). Passwords travel as [`Secret`]s,
+/// SSMW's own accounts (administrators only; the server refuses everyone else), and everybody's own API tokens. Passwords travel as [`Secret`]s,
 /// which never show in logs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AccountCall {
@@ -653,12 +658,18 @@ pub enum AccountCall {
 	/// The audit trail, newest first: records older than `before` whose user, action or details contain `text` →
 	/// [`Reply::Audit`](crate::Reply::Audit).
 	Audit { before: Option<u64>, text: String },
+	/// The user's own API tokens → [`Reply::ApiTokens`](crate::Reply::ApiTokens).
+	Tokens,
+	/// → [`Reply::TokenMade`](crate::Reply::TokenMade).
+	CreateToken { name: String, days: u16, reads_only: bool },
+	/// → [`Reply::Done`](crate::Reply::Done).
+	DeleteToken { id: ssmw_domain::ApiTokenId },
 }
 
 impl AccountCall {
 	/// See [`Call::read_only`].
 	pub const fn read_only(&self) -> bool {
-		matches!(self, Self::Users | Self::Audit { .. })
+		matches!(self, Self::Users | Self::Audit { .. } | Self::Tokens)
 	}
 }
 

@@ -1,6 +1,6 @@
 use async_trait::async_trait;
-use rusqlite::{OptionalExtension, Row, params};
-use ssmw_application::ports::{StoredUser, UserStore};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use ssmw_application::ports::{KnownAs, StoredUser, UserStore};
 use ssmw_application::{Error, Result};
 use ssmw_domain::identity::{Role, User, Username};
 use ssmw_domain::{Timestamp, UserId};
@@ -15,7 +15,7 @@ fn role_text(role: Role) -> &'static str {
 	}
 }
 
-fn parse_role(text: &str) -> Result<Role> {
+pub(crate) fn parse_role(text: &str) -> Result<Role> {
 	Ok(match text {
 		"reader" => Role::Reader,
 		"operator" => Role::Operator,
@@ -51,6 +51,31 @@ fn to_stored(raw: (String, String, String, String, bool, String)) -> Result<Stor
 	})
 }
 
+fn insert(c: &Connection, user: &User, password_hash: &str, now: Timestamp) -> Result<()> {
+	c.execute(
+		"INSERT INTO users (id, username, display_name, role, disabled, password_hash, created_at)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+		params![
+			user.id.to_string(),
+			user.username.as_str(),
+			user.display_name,
+			role_text(user.role),
+			user.disabled,
+			password_hash,
+			now.0
+		],
+	)
+	.map_err(storage)
+	.map_err(|e| {
+		if matches!(e, Error::Conflict(_)) {
+			Error::Conflict("user name is taken".into())
+		} else {
+			e
+		}
+	})?;
+	Ok(())
+}
+
 #[async_trait]
 impl UserStore for SqliteStore {
 	async fn count(&self) -> Result<u64> {
@@ -66,32 +91,42 @@ impl UserStore for SqliteStore {
 	async fn create(&self, user: &User, password_hash: &str, now: Timestamp) -> Result<()> {
 		let user = user.clone();
 		let hash = password_hash.to_owned();
+		self.run(move |c| insert(c, &user, &hash, now)).await
+	}
+
+	async fn create_known(&self, user: &User, known: &KnownAs, now: Timestamp) -> Result<()> {
+		let (user, known) = (user.clone(), known.clone());
 		self
 			.run(move |c| {
-				c.execute(
-					"INSERT INTO users (id, username, display_name, role, disabled, password_hash, created_at)
-				 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-					params![
-						user.id.to_string(),
-						user.username.as_str(),
-						user.display_name,
-						role_text(user.role),
-						user.disabled,
-						hash,
-						now.0
-					],
+				let tx = c.transaction().map_err(storage)?;
+				insert(&tx, &user, "!", now)?;
+				tx.execute(
+					"INSERT INTO known_users (issuer, subject, user_id) VALUES (?1, ?2, ?3)",
+					params![known.issuer, known.subject, user.id.to_string()],
 				)
-				.map_err(storage)
-				.map_err(|e| {
-					if matches!(e, Error::Conflict(_)) {
-						Error::Conflict("user name is taken".into())
-					} else {
-						e
-					}
-				})?;
-				Ok(())
+				.map_err(storage)?;
+				tx.commit().map_err(storage)
 			})
 			.await
+	}
+
+	async fn find_known(&self, known: &KnownAs) -> Result<Option<User>> {
+		let known = known.clone();
+		let raw = self
+			.run(move |c| {
+				c.query_row(
+					&format!(
+						"SELECT {COLUMNS} FROM users
+						 WHERE id = (SELECT user_id FROM known_users WHERE issuer = ?1 AND subject = ?2)"
+					),
+					[known.issuer, known.subject],
+					read,
+				)
+				.optional()
+				.map_err(storage)
+			})
+			.await?;
+		Ok(raw.map(to_stored).transpose()?.map(|s| s.user))
 	}
 
 	async fn find_by_username(&self, username: &Username) -> Result<Option<StoredUser>> {

@@ -80,6 +80,10 @@ typed_id!(
 	/// An SSMW user.
 	UserId
 );
+typed_id!(
+	/// An API token of a user.
+	ApiTokenId
+);
 
 #[cfg(test)]
 mod tests {

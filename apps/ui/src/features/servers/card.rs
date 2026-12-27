@@ -47,6 +47,9 @@ pub(super) fn ServerCard(
 	let is_open = move || open.with(|o| o.iter().any(|s| s.server == id));
 	let is_down = move || matches!(status.get(), Some(Reachability::Down { .. }));
 	let badge = environment_badge(server.environment);
+	let shared_by = actions.shared_by.with_untracked(|by| by.get(&id).cloned());
+	let mine = shared_by.is_none();
+	let sharing = move || actions.sharing.with(|s| s.contains_key(&id));
 	let login = server
 		.quick_login()
 		.map_or_else(|| t!("no login").to_owned(), |l| l.auth.display_user());
@@ -134,7 +137,7 @@ pub(super) fn ServerCard(
 			style=("--env", custom_color(server.environment))
 			class:is-selected=move || actions.selected.get() == Some(id)
 			class:is-down=is_down
-			draggable="true"
+			draggable=mine.to_string()
 			on:dragstart=move |_| actions.dragging.set(Some(id))
 			on:dragend=move |_| {
 				actions.dragging.set(None);
@@ -143,7 +146,7 @@ pub(super) fn ServerCard(
 			class:drop-before=move || actions.over.get() == Some((id, false))
 			class:drop-after=move || actions.over.get() == Some((id, true))
 			on:dragover=move |ev| {
-				if actions.dragging.get_untracked().is_some_and(|d| d != id) {
+				if mine && actions.dragging.get_untracked().is_some_and(|d| d != id) {
 					ev.prevent_default();
 					let after = ev
 						.current_target()
@@ -188,6 +191,11 @@ pub(super) fn ServerCard(
 					</button>
 					{(!badge.is_empty()).then(|| view! { <span class="env-badge">{badge}</span> })}
 					{server.favorite.then(|| icon("star"))}
+					<Show when=sharing>
+						<span title=t!(
+							"Others can use it"
+						)>{icon("users")} <span class="visually-hidden">{t!("Others can use it")}</span></span>
+					</Show>
 				</div>
 				<span class="mono">{address}</span>
 			</div>

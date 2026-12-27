@@ -408,7 +408,12 @@ pub(crate) fn ManyServers(doc: u32, chosen: Vec<RegistrationId>) -> impl IntoVie
 		let first = chosen.clone();
 		spawn_local(async move {
 			let read = match api.call(CatalogCall::Home).await {
-				Ok(Reply::Home { servers, .. }) => Ok(servers),
+				Ok(Reply::Home {
+					mut servers, shared, ..
+				}) => {
+					servers.extend(shared.into_iter().map(|s| s.server));
+					Ok(servers)
+				}
 				Ok(_) => Err(unexpected()),
 				Err(e) => Err(e.message),
 			};

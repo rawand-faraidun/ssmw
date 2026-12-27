@@ -165,6 +165,10 @@ pub enum Reply {
 		groups: Vec<ServerGroup>,
 		/// The servers are in an order chosen by hand, not by last use.
 		by_hand: bool,
+		/// Which of them others may use.
+		sharing: Vec<(RegistrationId, ssmw_domain::connection::Audience)>,
+		/// Servers others share with the user.
+		shared: Vec<ssmw_domain::connection::SharedServer>,
 	},
 	ServerSaved(ServerRegistration),
 	GroupSaved(ServerGroup),
@@ -266,6 +270,13 @@ pub enum Reply {
 	ServerReport(ssmw_domain::reports::ServerReportData),
 	Users(Vec<ssmw_domain::identity::User>),
 	User(ssmw_domain::identity::User),
+	/// The newest first.
+	ApiTokens(Vec<ssmw_domain::identity::ApiToken>),
+	/// The only time its text is shown.
+	TokenMade {
+		token: ssmw_domain::identity::ApiToken,
+		text: ssmw_domain::Secret,
+	},
 	/// `None`: the result isn't one table's.
 	ResultSource(Option<ssmw_domain::edit::ResultSource>),
 	Audit(ssmw_domain::audit::AuditPage),

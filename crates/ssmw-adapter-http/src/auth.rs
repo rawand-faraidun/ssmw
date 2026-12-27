@@ -1,24 +1,33 @@
-//! `/api/auth/*`: status, first-run setup, sign-in and sign-out; session cookie handling.
+//! `/api/auth/*`: status, first-run setup, sign-in (with a password, or with a sign-in service) and sign-out; session
+//! cookie handling.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, State};
+use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use ssmw_application::auth::{AuthMode, IssuedSession};
+use ssmw_domain::Secret;
 use ssmw_domain::identity::User;
 use ssmw_protocol::ErrorKind;
-use ssmw_protocol::http::{self as dto, LoginRequest, PasswordChange, SetupRequest};
+use ssmw_protocol::http::{self as dto, LoginRequest, PasswordChange, SetupRequest, SignInProblem};
 
 use crate::AppState;
 use crate::api::{HttpError, Postcard, body};
 
 pub(crate) const COOKIE: &str = "ssmw_session";
 
+/// What a browser keeps while its user is on the page of the sign-in service.
+const AWAY_COOKIE: &str = "ssmw_signin";
+
 /// The session token from the `Cookie` header.
 pub(crate) fn session_token(headers: &HeaderMap) -> Option<String> {
+	cookie_value(headers, COOKIE)
+}
+
+fn cookie_value(headers: &HeaderMap, wanted: &str) -> Option<String> {
 	headers
 		.get_all(header::COOKIE)
 		.iter()
@@ -26,7 +35,7 @@ pub(crate) fn session_token(headers: &HeaderMap) -> Option<String> {
 		.flat_map(|v| v.split(';'))
 		.find_map(|pair| {
 			let (name, value) = pair.trim().split_once('=')?;
-			(name == COOKIE).then(|| value.to_owned())
+			(name == wanted).then(|| value.to_owned())
 		})
 }
 
@@ -141,8 +150,21 @@ fn cookie(state: &AppState, value: &str, max_age_secs: i64) -> HeaderValue {
 	HeaderValue::from_str(&text).unwrap_or_else(|_| HeaderValue::from_static("ssmw_session=; Max-Age=0"))
 }
 
-fn signed_in(state: &AppState, issued: IssuedSession, now_ms: i64) -> Response {
-	let max_age = ((issued.expires_at.0 - now_ms) / 1000).max(0);
+/// The cookie of a sign-in that goes on at the service. `Lax`: the service's page brings the browser back here, which a
+/// `Strict` one wouldn't come along with.
+fn away_cookie(state: &AppState, value: &str, max_age_secs: i64) -> HeaderValue {
+	let secure = if state.config.secure_cookies { "; Secure" } else { "" };
+	let path = "/api/auth/oidc";
+	let text = format!("{AWAY_COOKIE}={value}; Path={path}; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}");
+	HeaderValue::from_str(&text).unwrap_or_else(|_| HeaderValue::from_static("ssmw_signin=; Max-Age=0"))
+}
+
+fn max_age(issued: &IssuedSession) -> i64 {
+	((issued.expires_at.0 - now_ms()) / 1000).max(0)
+}
+
+fn signed_in(state: &AppState, issued: IssuedSession) -> Response {
+	let max_age = max_age(&issued);
 	let mut res = Postcard(issued.user).into_response();
 	res
 		.headers_mut()
@@ -172,11 +194,18 @@ pub(crate) async fn status(State(state): State<Arc<AppState>>, headers: HeaderMa
 		AuthMode::Local => dto::AuthMode::Local,
 		AuthMode::None => dto::AuthMode::None,
 		AuthMode::Proxy => dto::AuthMode::Proxy,
+		AuthMode::Service => dto::AuthMode::Oidc,
+	};
+	let has_password = match &user {
+		Some(user) => state.auth.has_password(user).await?,
+		None => false,
 	};
 	let mut res = Postcard(dto::AuthStatus {
 		mode,
 		setup_required: status.setup_required,
 		user,
+		service: state.auth.service_name().map(str::to_owned),
+		has_password,
 		read_only: status.read_only,
 	})
 	.into_response();
@@ -198,7 +227,100 @@ pub(crate) async fn login(
 		.auth
 		.login(&req.username, &req.password, &client_address(&extensions))
 		.await?;
-	Ok(signed_in(&state, issued, now_ms()))
+	Ok(signed_in(&state, issued))
+}
+
+/// To another address; nobody keeps the answer.
+fn go_to(address: &str, cookies: &[HeaderValue]) -> Response {
+	let mut res = StatusCode::SEE_OTHER.into_response();
+	let headers = res.headers_mut();
+	headers.insert(
+		header::LOCATION,
+		HeaderValue::from_str(address).unwrap_or_else(|_| HeaderValue::from_static("/")),
+	);
+	headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+	for cookie in cookies {
+		headers.append(header::SET_COOKIE, cookie.clone());
+	}
+	res
+}
+
+/// Back to the sign-in page, which says what is wrong in the reader's language.
+fn no_sign_in(state: &AppState, problem: SignInProblem) -> Response {
+	go_to(&format!("/?signin={}", problem.code()), &[away_cookie(state, "", 0)])
+}
+
+fn problem_of(err: &ssmw_application::Error) -> SignInProblem {
+	use ssmw_application::Error;
+	match err {
+		Error::Forbidden => SignInProblem::NotAllowed,
+		Error::Cancelled => SignInProblem::Expired,
+		_ => SignInProblem::Failed,
+	}
+}
+
+/// `GET /api/auth/oidc/start`: to the page of the sign-in service.
+pub(crate) async fn service_start(State(state): State<Arc<AppState>>) -> Result<Response, HttpError> {
+	match state.auth.begin_service().await {
+		Ok(started) => Ok(go_to(
+			&started.url,
+			&[away_cookie(&state, started.kept.expose(), started.seconds)],
+		)),
+		Err(ssmw_application::Error::NotFound) => Err(ssmw_application::Error::NotFound.into()),
+		Err(err) => {
+			tracing::warn!(%err, "sign-in with the service can't start");
+			Ok(no_sign_in(&state, problem_of(&err)))
+		}
+	}
+}
+
+/// What the service sends people back with.
+#[derive(serde::Deserialize)]
+pub(crate) struct Back {
+	code: Option<Secret>,
+	state: Option<String>,
+	error: Option<String>,
+	error_description: Option<String>,
+}
+
+/// `GET /api/auth/oidc/callback`: back from the sign-in service. The page this browser came from is another site's: what
+/// it says counts only with the cookie that was set on the way there.
+pub(crate) async fn service_back(
+	State(state): State<Arc<AppState>>,
+	extensions: Extensions,
+	headers: HeaderMap,
+	Query(back): Query<Back>,
+) -> Result<Response, HttpError> {
+	if state.auth.mode() != AuthMode::Service {
+		return Err(ssmw_application::Error::NotFound.into());
+	}
+	let Some(code) = back.code else {
+		let said = |text: Option<String>| text.unwrap_or_default().chars().take(300).collect::<String>();
+		let (error, why) = (said(back.error), said(back.error_description));
+		tracing::warn!(?error, ?why, "the sign-in service signed nobody in");
+		let problem = if error == "access_denied" {
+			SignInProblem::Denied
+		} else {
+			SignInProblem::Failed
+		};
+		return Ok(no_sign_in(&state, problem));
+	};
+	let kept = cookie_value(&headers, AWAY_COOKIE).unwrap_or_default();
+	let begun = back.state.unwrap_or_default();
+	match state
+		.auth
+		.finish_service(&kept, &begun, &code, &client_address(&extensions))
+		.await
+	{
+		Ok(issued) => {
+			let session = cookie(&state, &issued.token, max_age(&issued));
+			Ok(go_to("/", &[session, away_cookie(&state, "", 0)]))
+		}
+		Err(err) => {
+			tracing::warn!(%err, "sign-in with the service failed");
+			Ok(no_sign_in(&state, problem_of(&err)))
+		}
+	}
 }
 
 pub(crate) async fn setup(
@@ -209,7 +331,7 @@ pub(crate) async fn setup(
 	require_origin(&state, &headers)?;
 	let req: SetupRequest = body(&headers, &bytes)?;
 	let issued = state.auth.setup(&req.token, &req.username, &req.password).await?;
-	Ok(signed_in(&state, issued, now_ms()))
+	Ok(signed_in(&state, issued))
 }
 
 /// The signed-in user changes their own password; their other sessions end, this one stays.

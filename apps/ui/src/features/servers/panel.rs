@@ -226,6 +226,9 @@ pub(super) fn OpenPanel(
 		})
 		.collect_view();
 	let databases = move || summary.get().map(|s| s.databases).unwrap_or_default();
+	// Somebody else's: used as it is.
+	let shared_by = actions.shared_by.with_untracked(|by| by.get(&server.id).cloned());
+	let mine = shared_by.is_none();
 	view! {
 		<aside class="home-panel" aria-label=t!("Open the server")>
 			{move || adding.get().then(|| crate::lazy::add_login(it.get_value(), added))}
@@ -233,11 +236,12 @@ pub(super) fn OpenPanel(
 				<header>
 					<h2>{title}</h2>
 					<p>{place}</p>
+					{shared_by.map(|by| view! { <p>{t!("Shared by {0}", 0 = by)}</p> })}
 				</header>
 				<fieldset>
 					<legend>{t!("Sign in as")}</legend>
 					{rows}
-					<button type="button" class="login-choice" node_ref=another on:click=move |_| adding.set(true)>
+					<button type="button" class="login-choice" hidden=!mine node_ref=another on:click=move |_| adding.set(true)>
 						{icon("user-plus")}
 						{t!("Another login")}
 					</button>
@@ -286,7 +290,7 @@ pub(super) fn OpenPanel(
 					{icon("plug")}
 					{connect_text}
 				</button>
-				<div class="open-more">
+				<div class="open-more" hidden=!mine>
 					<button type="button" disabled=move || busy.get() || login.get().is_none() on:click=move |_| test()>
 						{move || if busy.get() { t!("Testing…") } else { t!("Test") }}
 					</button>

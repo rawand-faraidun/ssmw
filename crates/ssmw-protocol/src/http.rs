@@ -7,6 +7,42 @@ use ssmw_domain::identity::User;
 /// Content type of postcard bodies.
 pub const CONTENT_TYPE: &str = "application/x-postcard";
 
+/// The page that sends somebody to the sign-in service.
+pub const SERVICE_START: &str = "/api/auth/oidc/start";
+
+/// Where the service sends them back to.
+pub const SERVICE_BACK: &str = "/api/auth/oidc/callback";
+
+/// Why a sign-in with the service failed: the `signin` value of the address they land on. The log says more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInProblem {
+	/// They, or the service, said no there.
+	Denied,
+	/// The service knows them, but they may not use this SSMW.
+	NotAllowed,
+	/// It took too long, or was begun in another browser.
+	Expired,
+	/// The service can't be reached, or its answer is refused.
+	Failed,
+}
+
+impl SignInProblem {
+	pub const fn code(self) -> &'static str {
+		match self {
+			Self::Denied => "denied",
+			Self::NotAllowed => "not-allowed",
+			Self::Expired => "expired",
+			Self::Failed => "failed",
+		}
+	}
+
+	pub fn parse(code: &str) -> Option<Self> {
+		[Self::Denied, Self::NotAllowed, Self::Expired, Self::Failed]
+			.into_iter()
+			.find(|p| p.code() == code)
+	}
+}
+
 /// How the server authenticates its users.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuthMode {
@@ -14,6 +50,8 @@ pub enum AuthMode {
 	None,
 	/// A reverse proxy signs people in; SSMW has no sign-in page or passwords.
 	Proxy,
+	/// A service people have an account at signs them in ([`SERVICE_START`]); administrators can have a password too.
+	Oidc,
 }
 
 /// `GET /api/auth/status`.
@@ -24,6 +62,10 @@ pub struct AuthStatus {
 	pub setup_required: bool,
 	/// The signed-in user, if the session cookie is valid.
 	pub user: Option<User>,
+	/// What the sign-in service is called ([`AuthMode::Oidc`]).
+	pub service: Option<String>,
+	/// Whether the signed-in user has a password here, which they can change.
+	pub has_password: bool,
 	/// `SSMW_READ_ONLY`: everyone is a reader (the user's role says so already); the page says why.
 	pub read_only: bool,
 }

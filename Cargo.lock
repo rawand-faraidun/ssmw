@@ -5231,6 +5231,7 @@ dependencies = [
  "futures-util",
  "rustix",
  "serde",
+ "serde_json",
  "ssmw-adapter-crypto",
  "ssmw-adapter-entra",
  "ssmw-adapter-mssql",
@@ -5239,6 +5240,7 @@ dependencies = [
  "ssmw-domain",
  "ssmw-protocol",
  "ssmw-showplan",
+ "ssmw-tsql",
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
@@ -5264,6 +5266,25 @@ dependencies = [
  "tokio-util",
  "tracing",
  "zeroize",
+]
+
+[[package]]
+name = "ssmw-adapter-oidc"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "getrandom 0.4.3",
+ "openssl",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "ssmw-application",
+ "ssmw-domain",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -5348,6 +5369,7 @@ dependencies = [
  "ssmw-adapter-entra",
  "ssmw-adapter-http",
  "ssmw-adapter-mssql",
+ "ssmw-adapter-oidc",
  "ssmw-adapter-sqlite",
  "ssmw-application",
  "ssmw-domain",

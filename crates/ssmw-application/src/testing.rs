@@ -4,14 +4,16 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
 use async_trait::async_trait;
-use ssmw_domain::identity::{User, Username};
-use ssmw_domain::{Id, Timestamp, UserId};
+use ssmw_domain::identity::{ApiToken, Role, User, Username};
+use ssmw_domain::{ApiTokenId, Id, Timestamp, UserId};
 
-use crate::ports::{Clock, IdGenerator, PasswordHasher, Session, SessionStore, StoredUser, TokenHash, UserStore};
+use crate::ports::{
+	Clock, IdGenerator, KnownAs, PasswordHasher, Session, SessionStore, StoredUser, TokenHash, TokenStore, UserStore,
+};
 use crate::{Error, Result};
 
 #[derive(Default)]
-pub(crate) struct MemUsers(pub(crate) Mutex<Vec<StoredUser>>);
+pub(crate) struct MemUsers(pub(crate) Mutex<Vec<StoredUser>>, Mutex<Vec<(KnownAs, UserId)>>);
 
 #[async_trait]
 impl UserStore for MemUsers {
@@ -29,6 +31,26 @@ impl UserStore for MemUsers {
 			password_hash: password_hash.to_owned(),
 		});
 		Ok(())
+	}
+
+	async fn create_known(&self, user: &User, known: &KnownAs, now: Timestamp) -> Result<()> {
+		self.create(user, "!", now).await?;
+		self.1.lock().expect("lock").push((known.clone(), user.id));
+		Ok(())
+	}
+
+	async fn find_known(&self, known: &KnownAs) -> Result<Option<User>> {
+		let id = self
+			.1
+			.lock()
+			.expect("lock")
+			.iter()
+			.find(|(k, _)| k == known)
+			.map(|(_, id)| *id);
+		match id {
+			Some(id) => self.get(id).await,
+			None => Ok(None),
+		}
 	}
 
 	async fn find_by_username(&self, username: &Username) -> Result<Option<StoredUser>> {
@@ -154,6 +176,46 @@ impl SessionStore for MemSessions {
 		let before = v.len();
 		v.retain(|s| s.expires_at > now && s.last_seen_at > idle_cutoff);
 		Ok((before - v.len()) as u64)
+	}
+}
+
+#[derive(Default)]
+pub(crate) struct MemTokens(pub(crate) Mutex<Vec<(UserId, ApiToken, TokenHash)>>);
+
+#[async_trait]
+impl TokenStore for MemTokens {
+	async fn add_token(&self, user: UserId, token: &ApiToken, hash: &TokenHash) -> Result<()> {
+		self.0.lock().expect("lock").push((user, token.clone(), *hash));
+		Ok(())
+	}
+
+	async fn tokens(&self, user: UserId) -> Result<Vec<ApiToken>> {
+		let all = self.0.lock().expect("lock");
+		Ok(all.iter().filter(|t| t.0 == user).map(|t| t.1.clone()).collect())
+	}
+
+	async fn find_token(&self, hash: &TokenHash) -> Result<Option<(UserId, ApiToken)>> {
+		let all = self.0.lock().expect("lock");
+		Ok(all.iter().find(|t| t.2 == *hash).map(|t| (t.0, t.1.clone())))
+	}
+
+	async fn token_used(&self, id: ApiTokenId, now: Timestamp) -> Result<()> {
+		for t in self.0.lock().expect("lock").iter_mut().filter(|t| t.1.id == id) {
+			t.1.last_used_at = Some(now);
+		}
+		Ok(())
+	}
+
+	async fn remove_token(&self, user: UserId, id: ApiTokenId) -> Result<bool> {
+		let mut all = self.0.lock().expect("lock");
+		let before = all.len();
+		all.retain(|t| !(t.0 == user && t.1.id == id));
+		Ok(all.len() < before)
+	}
+
+	async fn remove_tokens(&self, user: UserId) -> Result<()> {
+		self.0.lock().expect("lock").retain(|t| t.0 != user);
+		Ok(())
 	}
 }
 
@@ -328,7 +390,7 @@ impl PasswordHasher for PlainHasher {
 	}
 }
 
-use ssmw_domain::connection::{ServerGroup, ServerRegistration};
+use ssmw_domain::connection::{Audience, ServerGroup, ServerRegistration};
 use ssmw_domain::entra::{Cloud, Prompt};
 use ssmw_domain::server::{Engine, ServerInfo};
 use ssmw_domain::{GroupId, LoginProfileId, RegistrationId, Secret};
@@ -337,7 +399,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::ports::{
 	BatchOutcome, ConnectRequest, ConnectionCatalog, EntraPlace, EntraService, EntraToken, EntraWay, QuerySink, Rows,
-	SealedSecret, SecretVault, ServerSession, SqlParam, SqlSession, SqlSessionFactory, StartedSignIn,
+	SealedSecret, SecretVault, ServerSession, SharedRegistration, SqlParam, SqlSession, SqlSessionFactory, StartedSignIn,
 };
 
 #[derive(Default)]
@@ -345,6 +407,7 @@ pub(crate) struct MemCatalog {
 	pub(crate) servers: Mutex<Vec<(UserId, ServerRegistration)>>,
 	pub(crate) groups: Mutex<Vec<(UserId, ServerGroup)>>,
 	pub(crate) secrets: Mutex<Vec<(UserId, LoginProfileId, SealedSecret)>>,
+	pub(crate) shared: Mutex<Vec<(UserId, RegistrationId, Audience)>>,
 }
 
 #[async_trait]
@@ -397,6 +460,43 @@ impl ConnectionCatalog for MemCatalog {
 
 	async fn order_registrations(&self, _owner: UserId, _ids: &[RegistrationId]) -> Result<()> {
 		Ok(())
+	}
+
+	async fn share_registration(&self, owner: UserId, id: RegistrationId, with: Option<Audience>) -> Result<bool> {
+		if self.get_registration(owner, id).await?.is_none() {
+			return Ok(false);
+		}
+		let mut all = self.shared.lock().expect("lock");
+		all.retain(|s| s.1 != id);
+		all.extend(with.map(|w| (owner, id, w)));
+		Ok(true)
+	}
+
+	async fn sharing(&self, owner: UserId) -> Result<Vec<(RegistrationId, Audience)>> {
+		let all = self.shared.lock().expect("lock");
+		Ok(all.iter().filter(|s| s.0 == owner).map(|s| (s.1, s.2)).collect())
+	}
+
+	async fn shared_registrations(&self, user: UserId) -> Result<Vec<SharedRegistration>> {
+		let all: Vec<_> = self.shared.lock().expect("lock").clone();
+		let mut found = Vec::new();
+		for (owner, id, with) in all.into_iter().filter(|s| s.0 != user) {
+			if let Some(server) = self.get_registration(owner, id).await? {
+				found.push(SharedRegistration {
+					owner,
+					by: "boss".into(),
+					with,
+					// The tests' reader is number 3.
+					asker: if user.0 == Id::from_u128(3) {
+						Role::Reader
+					} else {
+						Role::Operator
+					},
+					server,
+				});
+			}
+		}
+		Ok(found)
 	}
 
 	async fn list_groups(&self, owner: UserId) -> Result<Vec<ServerGroup>> {

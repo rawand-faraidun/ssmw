@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::UserId;
+use crate::{ApiTokenId, Timestamp, UserId};
 
 /// What an SSMW user may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -104,6 +104,27 @@ pub struct User {
 	pub display_name: String,
 	pub role: Role,
 	pub disabled: bool,
+}
+
+/// A token a program signs in with as its user (the token itself is shown once, when it is made).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApiToken {
+	pub id: ApiTokenId,
+	/// What the user calls it.
+	pub name: String,
+	/// It acts as a reader, whatever the role of its user.
+	pub reads_only: bool,
+	pub created_at: Timestamp,
+	pub expires_at: Timestamp,
+	pub last_used_at: Option<Timestamp>,
+}
+
+impl ApiToken {
+	pub const MAX_NAME_CHARS: usize = 64;
+	/// Days a token can last.
+	pub const MAX_DAYS: u16 = 366;
+	/// Tokens one user can have.
+	pub const MOST: usize = 20;
 }
 
 #[cfg(test)]

@@ -1,9 +1,23 @@
 use async_trait::async_trait;
-use ssmw_domain::connection::{ServerGroup, ServerRegistration};
+use ssmw_domain::connection::{Audience, ServerGroup, ServerRegistration};
+use ssmw_domain::identity::Role;
 use ssmw_domain::{GroupId, LoginProfileId, RegistrationId, Timestamp, UserId};
 
 use super::SealedSecret;
 use crate::Result;
+
+/// A server that is shared, as its owner has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedRegistration {
+	pub owner: UserId,
+	/// The owner's user name.
+	pub by: String,
+	pub with: Audience,
+	/// The role of the user who asks as their account has it: with a token that only reads they act as less, and still
+	/// find what is shared with them.
+	pub asker: Role,
+	pub server: ServerRegistration,
+}
 
 /// Persistence of saved servers, their logins, folders and encrypted secrets — always scoped to an owner.
 #[async_trait]
@@ -22,6 +36,13 @@ pub trait ConnectionCatalog: Send + Sync {
 	async fn ordered_by_hand(&self, owner: UserId) -> Result<bool>;
 	/// Keeps this order. The ones not in `ids` come after them by last use, so an empty list goes back to that.
 	async fn order_registrations(&self, owner: UserId, ids: &[RegistrationId]) -> Result<()>;
+
+	/// Shares a server with others, or no longer. `false`: `owner` has no such server.
+	async fn share_registration(&self, owner: UserId, id: RegistrationId, with: Option<Audience>) -> Result<bool>;
+	/// What `owner` shares.
+	async fn sharing(&self, owner: UserId) -> Result<Vec<(RegistrationId, Audience)>>;
+	/// What others share with `user`, by name: only of those who are administrators now and may sign in.
+	async fn shared_registrations(&self, user: UserId) -> Result<Vec<SharedRegistration>>;
 
 	async fn list_groups(&self, owner: UserId) -> Result<Vec<ServerGroup>>;
 	async fn save_group(&self, owner: UserId, group: &ServerGroup) -> Result<()>;

@@ -151,6 +151,30 @@ const MIGRATIONS: &[&str] = &[
 	",
 	// 9: saved servers in an order chosen by hand; NULL: by last use
 	"ALTER TABLE server_registrations ADD COLUMN place INTEGER;",
+	// 10: accounts of people a sign-in service knows, tokens for programs, and servers shared with others (NULL: not)
+	"
+	CREATE TABLE known_users (
+		issuer TEXT NOT NULL,
+		subject TEXT NOT NULL,
+		user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+		PRIMARY KEY (issuer, subject)
+	) STRICT, WITHOUT ROWID;
+	CREATE INDEX ix_known_users_user ON known_users (user_id);
+
+	CREATE TABLE api_tokens (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+		name TEXT NOT NULL,
+		token_hash BLOB NOT NULL UNIQUE,
+		reads_only INTEGER NOT NULL,
+		created_at INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL,
+		last_used_at INTEGER
+	) STRICT;
+	CREATE INDEX ix_api_tokens_user ON api_tokens (user_id);
+
+	ALTER TABLE server_registrations ADD COLUMN shared_with TEXT;
+	",
 ];
 
 pub(crate) fn apply(conn: &mut Connection) -> Result<()> {

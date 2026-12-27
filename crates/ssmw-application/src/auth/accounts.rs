@@ -11,7 +11,7 @@
 use ssmw_domain::UserId;
 use ssmw_domain::identity::{Permission, Role, User, Username};
 
-use super::{Auth, AuthMode, MAX_PASSWORD_CHARS, check_password, hash_token, is_builtin, lock};
+use super::{Auth, AuthMode, MAX_PASSWORD_CHARS, NO_PASSWORD, check_password, hash_token, is_builtin, lock};
 use crate::audit::TARGET as AUDIT;
 use crate::{Error, Result};
 
@@ -94,7 +94,7 @@ impl Auth {
 		}
 		if self.mode == AuthMode::None {
 			return Err(Error::Invalid(
-				"accounts are managed only with sign-in on (SSMW_AUTH_MODE=local or proxy)".into(),
+				"accounts are managed only with sign-in on (SSMW_AUTH_MODE=local, oidc or proxy)".into(),
 			));
 		}
 		match self.users.get(actor.id).await? {
@@ -113,6 +113,12 @@ impl Auth {
 			Some(now) if !now.disabled => Ok(self.acting(now)),
 			_ => Err(Error::Unauthorized),
 		}
+	}
+
+	/// Whether they can sign in with a password: not whom a proxy or a sign-in service signs in.
+	pub async fn has_password(&self, user: &User) -> Result<bool> {
+		let stored = self.users.find_by_username(&user.username).await?;
+		Ok(self.mode.has_sign_in() && stored.is_some_and(|s| s.user.id == user.id && s.password_hash != NO_PASSWORD))
 	}
 
 	async fn existing(&self, id: UserId) -> Result<User> {
@@ -145,6 +151,11 @@ impl Auth {
 
 	async fn try_create_user(&self, actor: &User, name: &str, display: &str, role: Role, password: &str) -> Result<User> {
 		self.administer(actor).await?;
+		if self.mode == AuthMode::Service && role != Role::Admin {
+			return Err(Error::Invalid(
+				"people come from the sign-in service; here you add administrators who can also sign in with a password".into(),
+			));
+		}
 		self.new_user(name, display, role, password).await
 	}
 
@@ -259,7 +270,7 @@ impl Auth {
 
 	async fn try_reset_password(&self, actor: &User, id: UserId, password: &str) -> Result<()> {
 		self.administer(actor).await?;
-		if self.mode != AuthMode::Local {
+		if !self.mode.has_sign_in() {
 			return Err(Error::Invalid(
 				"behind a sign-in proxy SSMW accounts have no passwords: the proxy signs people in".into(),
 			));
@@ -268,10 +279,17 @@ impl Auth {
 			return Err(Error::Invalid("change your own password with your current one".into()));
 		}
 		let user = self.existing(id).await?;
+		if self.mode == AuthMode::Service && !self.has_password(&user).await? {
+			return Err(Error::Invalid(
+				"the sign-in service signs them in: they have no password here".into(),
+			));
+		}
 		check_password(password)?;
 		let hash = self.hasher.hash(password).await?;
 		self.users.set_password_hash(id, &hash).await?;
 		self.sessions.delete_for_user(id).await?;
+		// Whoever had their password may have made tokens with it.
+		self.tokens.remove_tokens(id).await?;
 		// They can sign in with the new password at once, even if they had locked themselves out guessing.
 		lock(&self.limiter)?.success(&format!("user:{}", user.username.as_str()));
 		Ok(())
@@ -286,9 +304,9 @@ impl Auth {
 	}
 
 	async fn try_change_password(&self, actor: &User, token: &str, current: &str, new: &str) -> Result<()> {
-		if self.mode != AuthMode::Local {
+		if !self.mode.has_sign_in() {
 			return Err(Error::Invalid(
-				"passwords are used only with sign-in on (SSMW_AUTH_MODE=local)".into(),
+				"passwords are used only with sign-in on (SSMW_AUTH_MODE=local or oidc)".into(),
 			));
 		}
 		if self.read_only {
@@ -387,6 +405,7 @@ impl Auth {
 			self.users.update(&user).await?;
 		}
 		self.sessions.delete_for_user(user.id).await?;
+		self.tokens.remove_tokens(user.id).await?;
 		Ok((user, enabled))
 	}
 }

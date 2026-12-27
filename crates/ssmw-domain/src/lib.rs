@@ -44,7 +44,7 @@ pub mod settings;
 mod text;
 pub mod xevents;
 
-pub use id::{GroupId, Id, LoginProfileId, RegistrationId, UserId};
+pub use id::{ApiTokenId, GroupId, Id, LoginProfileId, RegistrationId, UserId};
 pub use secret::Secret;
 pub use server_address::{ServerAddress, ServerAddressError};
 pub use text::{Name, NameError};

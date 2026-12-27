@@ -3,8 +3,9 @@
 [brotli]
 # The first-load wasm. 400 KiB (was 480): the backup / restore family moved into a `#[lazy]` chunk. New feature
 # areas that are not on the first screen go into chunks (`apps/ui/src/lazy.rs`) instead of growing this.
+# 416 KiB: signing in with a service and shared servers are on the first screens.
 # A page's form comes `Packed` (`ssmw-protocol`): decoded in the page's chunk, so its decoder stays out of this.
-wasm = 409_600
+wasm = 425_984
 # The largest `#[lazy]` chunk (each is fetched on first use of its screen; not part of `total`). 224 KiB (was 192): the
 # chunk that moves data has every writer of scripts, the readers and writers of CSV, JSON and Excel files and the
 # diagram, which share most of their code. Compare is a chunk beside it.

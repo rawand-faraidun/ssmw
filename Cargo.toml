@@ -20,6 +20,7 @@ ssmw-adapter-crypto = { path = "crates/ssmw-adapter-crypto" }
 ssmw-adapter-entra = { path = "crates/ssmw-adapter-entra" }
 ssmw-adapter-http = { path = "crates/ssmw-adapter-http" }
 ssmw-adapter-mssql = { path = "crates/ssmw-adapter-mssql" }
+ssmw-adapter-oidc = { path = "crates/ssmw-adapter-oidc" }
 ssmw-adapter-sqlite = { path = "crates/ssmw-adapter-sqlite" }
 ssmw-application = { path = "crates/ssmw-application" }
 ssmw-domain = { path = "crates/ssmw-domain" }

@@ -2,16 +2,16 @@ use std::sync::Arc;
 
 use super::accounts::display_name as accounts_display_name;
 use super::*;
-use crate::testing::{MemSessions, MemUsers, PlainHasher, SeqIds, TestClock};
+use crate::testing::{MemSessions, MemTokens, MemUsers, PlainHasher, SeqIds, TestClock};
 
-struct Harness {
-	auth: Auth,
-	clock: Arc<TestClock>,
-	sessions: Arc<MemSessions>,
-	users: Arc<MemUsers>,
+pub(super) struct Harness {
+	pub(super) auth: Auth,
+	pub(super) clock: Arc<TestClock>,
+	pub(super) sessions: Arc<MemSessions>,
+	pub(super) users: Arc<MemUsers>,
 }
 
-fn harness(mode: AuthMode) -> Harness {
+pub(super) fn harness(mode: AuthMode) -> Harness {
 	let clock = Arc::new(TestClock::default());
 	clock.advance(1_000_000);
 	let sessions = Arc::new(MemSessions::default());
@@ -25,6 +25,7 @@ fn harness(mode: AuthMode) -> Harness {
 		AuthDeps {
 			users: users.clone(),
 			sessions: sessions.clone(),
+			tokens: Arc::new(MemTokens::default()),
 			hasher: Arc::new(PlainHasher),
 			clock: clock.clone(),
 			ids: Arc::new(SeqIds::default()),
@@ -234,6 +235,7 @@ async fn turning_sign_in_on_keeps_the_built_in_users_data() {
 	let deps = || AuthDeps {
 		users: users.clone(),
 		sessions: sessions.clone(),
+		tokens: Arc::new(MemTokens::default()),
 		hasher: Arc::new(PlainHasher),
 		clock: Arc::new(TestClock::default()),
 		ids: Arc::new(SeqIds::default()),
@@ -257,7 +259,7 @@ async fn turning_sign_in_on_keeps_the_built_in_users_data() {
 	assert!(auth.login("root", "long enough pw", "c").await.is_ok());
 }
 
-async fn admin(h: &Harness) -> IssuedSession {
+pub(super) async fn admin(h: &Harness) -> IssuedSession {
 	h.auth
 		.bootstrap(Some(("admin", "long enough pw")))
 		.await
@@ -691,6 +693,7 @@ async fn behind_a_proxy_the_builtin_user_is_nobody() {
 		AuthDeps {
 			users: h.users.clone(),
 			sessions: h.sessions.clone(),
+			tokens: Arc::new(MemTokens::default()),
 			hasher: Arc::new(PlainHasher),
 			clock: h.clock.clone(),
 			ids: Arc::new(SeqIds::default()),

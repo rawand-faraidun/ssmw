@@ -96,10 +96,10 @@ const KEYS: [(&str, &[(&str, &str)]); 3] = [
 pub(crate) fn SettingsPage() -> impl IntoView {
 	let page = RwSignal::new(Page::Appearance);
 	let me = crate::features::settings::accounts::use_me();
-	// Everyone's accounts: administrators, with SSMW's own sign-in or behind a sign-in proxy.
+	// Everyone's accounts: administrators, unless SSMW runs without sign-in.
 	let admin = me
 		.as_ref()
-		.is_some_and(|m| (m.sign_in || m.proxy) && m.user.role == Role::Admin);
+		.is_some_and(|m| m.has_accounts() && m.user.role == Role::Admin);
 	// The audit trail: administrators, whatever the sign-in.
 	let auditor = me.as_ref().is_some_and(|m| m.user.role.allows(Permission::Administer));
 	if let Some(updates) = use_context::<Updates>() {

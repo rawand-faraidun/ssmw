@@ -15,11 +15,13 @@ axum = { workspace = true }
 brotli-decompressor = { workspace = true }
 flate2 = { workspace = true }
 futures-util = { workspace = true }
-serde = { workspace = true }
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true }
 ssmw-application = { workspace = true }
 ssmw-domain = { workspace = true }
 ssmw-protocol = { workspace = true }
 ssmw-showplan = { workspace = true }
+ssmw-tsql = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 tower-http = { workspace = true }

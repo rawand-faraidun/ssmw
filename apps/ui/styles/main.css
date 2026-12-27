@@ -6293,6 +6293,15 @@
 		gap: 0.08rem;
 	}
 
+	.account .callout + .details-table {
+		margin-block-start: 0.12rem;
+	}
+
+	.account .token-text {
+		overflow-wrap: anywhere;
+		user-select: all;
+	}
+
 	.account .ok-line {
 		color: var(--ok);
 	}

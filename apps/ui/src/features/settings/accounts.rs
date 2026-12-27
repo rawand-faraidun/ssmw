@@ -1,6 +1,6 @@
 //! SSMW accounts in Settings: your own (change your password) and, for administrators, everyone's (create, change,
-//! rename, disable, delete, reset a password). With SSMW's own sign-in, or behind a sign-in proxy (then without
-//! passwords).
+//! rename, disable, delete, reset a password). With SSMW's own sign-in, a sign-in service (then only administrators
+//! have passwords) or behind a sign-in proxy (then nobody has).
 
 use leptos::html;
 use leptos::prelude::*;
@@ -9,19 +9,36 @@ use leptos::wasm_bindgen::JsCast as _;
 use ssmw_domain::Secret;
 use ssmw_domain::UserId;
 use ssmw_domain::identity::{Role, User};
-use ssmw_protocol::http::PasswordChange;
+use ssmw_protocol::http::{AuthMode, PasswordChange};
 use ssmw_protocol::{AccountCall, Reply};
 use ssmw_ui_kit::{Question, icon, takes_focus, tr, use_confirm};
 
 use crate::connection::use_link;
 
-/// Who is signed in, and how: SSMW's own sign-in (accounts with passwords) or a sign-in proxy in front (accounts
-/// without passwords).
+/// Who is signed in, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Me {
 	pub(crate) user: User,
-	pub(crate) sign_in: bool,
-	pub(crate) proxy: bool,
+	pub(crate) mode: AuthMode,
+	/// Whether they have a password here.
+	pub(crate) has_password: bool,
+}
+
+impl Me {
+	/// SSMW has a sign-in page, and signing out means something.
+	pub(crate) const fn sign_in(&self) -> bool {
+		matches!(self.mode, AuthMode::Local | AuthMode::Oidc)
+	}
+
+	/// Behind a sign-in proxy accounts have no password: the user name is the one the proxy sends.
+	pub(crate) const fn proxy(&self) -> bool {
+		matches!(self.mode, AuthMode::Proxy)
+	}
+
+	/// There are accounts to manage, and to make API tokens for.
+	pub(crate) const fn has_accounts(&self) -> bool {
+		self.sign_in() || self.proxy()
+	}
 }
 
 pub(crate) fn use_me() -> Option<Me> {
@@ -194,6 +211,7 @@ pub(crate) fn AccountPage() -> impl IntoView {
 		});
 	};
 	let username = me.user.username.as_str().to_owned();
+	let tokens = me.has_accounts();
 	view! {
 		<section class="account">
 			<h2>{t!("Account")}</h2>
@@ -202,7 +220,7 @@ pub(crate) fn AccountPage() -> impl IntoView {
 					<bdi>{username.clone()}</bdi>
 				</strong> " · " {role_name(me.user.role)}
 			</p>
-			{if me.sign_in {
+			{if me.has_password {
 				view! {
 					<form class="account-form" novalidate on:submit=submit>
 						<h3>{t!("Change password")}</h3>
@@ -239,7 +257,9 @@ pub(crate) fn AccountPage() -> impl IntoView {
 					</form>
 				}
 					.into_any()
-			} else if me.proxy {
+			} else if me.sign_in() {
+				view! { <p class="hint">{t!("The sign-in service knows you: change your password there.")}</p> }.into_any()
+			} else if me.proxy() {
 				view! { <p class="hint">{t!("A sign-in proxy in front of SSMW signs you in: change your password there.")}</p> }
 					.into_any()
 			} else {
@@ -248,6 +268,7 @@ pub(crate) fn AccountPage() -> impl IntoView {
 				}
 					.into_any()
 			}}
+			{tokens.then(super::tokens::tokens)}
 		</section>
 	}
 	.into_any()
@@ -281,8 +302,9 @@ pub(crate) fn UsersPage() -> impl IntoView {
 	let api = use_link();
 	let confirm = use_confirm();
 	let me = use_me().map(|m| m.user.id);
-	// Behind a sign-in proxy nobody has a password to reset.
-	let passwords = use_me().is_none_or(|m| m.sign_in);
+	// Behind a sign-in proxy nobody has a password to reset; with a sign-in service only administrators can.
+	let mode = use_me().map_or(AuthMode::Local, |m| m.mode);
+	let outside = mode != AuthMode::Local;
 	let list = RwSignal::new(Vec::<User>::new());
 	let loaded = RwSignal::new(false);
 	let load_failed = RwSignal::new(None::<String>);
@@ -367,14 +389,14 @@ pub(crate) fn UsersPage() -> impl IntoView {
 		let name = user.username.as_str().to_owned();
 		// The row goes: afterwards the heading takes the focus.
 		opener.set_value(String::new());
-		let question = if passwords {
+		let question = if outside {
 			t!(
-				"Delete the user {0}? Their saved servers, scripts and history go with them, and they are signed out.",
+				"Delete the user {0}? Their saved servers, scripts and history go with them. If whoever signs them in still lets them in, they may get a new, empty account: disable them to keep them out.",
 				0 = name.clone()
 			)
 		} else {
 			t!(
-				"Delete the user {0}? Their saved servers, scripts and history go with them. If the sign-in proxy still lets them in, they may get a new, empty account: disable them to keep them out.",
+				"Delete the user {0}? Their saved servers, scripts and history go with them, and they are signed out.",
 				0 = name.clone()
 			)
 		};
@@ -442,6 +464,10 @@ pub(crate) fn UsersPage() -> impl IntoView {
 					>
 						{
 							let mine = Some(user.id) == me;
+							let passwords = match mode {
+								AuthMode::Oidc => user.role == Role::Admin,
+								other => other == AuthMode::Local,
+							};
 							let name = user.username.as_str().to_owned();
 							let (change, reset, gone) = (user.clone(), user.clone(), user.clone());
 							let mark = |action: &str| format!("{action}-{}", user.id);
@@ -612,11 +638,14 @@ fn account_form(
 fn NewUser(forms: Forms) -> impl IntoView {
 	let username = RwSignal::new(String::new());
 	let display = RwSignal::new(String::new());
-	let role = RwSignal::new(Role::Operator);
+	let mode = use_me().map_or(AuthMode::Local, |m| m.mode);
+	// People of a sign-in service get their account when they come; made here, it is an administrator's own way in.
+	let service = mode == AuthMode::Oidc;
+	let role = RwSignal::new(if service { Role::Admin } else { Role::Operator });
 	let password = RwSignal::new(String::new());
 	let again = RwSignal::new(String::new());
 	// Behind a sign-in proxy accounts have no password: the user name is the one the proxy sends.
-	let passwords = use_me().is_none_or(|m| m.sign_in);
+	let passwords = mode != AuthMode::Proxy;
 	let submit = move || {
 		let name = username.get_untracked().trim().to_owned();
 		let problem = if name.is_empty() {
@@ -649,7 +678,17 @@ fn NewUser(forms: Forms) -> impl IntoView {
 	let fields = view! {
 		{described_field(t!("User name"), username, "off", name_note, false)}
 		{text_field(t!("Display name"), display, "off")}
-		{role_select(role, false, "new-user-role")}
+		{role_select(role, service, "new-user-role")}
+		{service
+			.then(|| {
+				view! {
+					<p class="hint">
+						{t!(
+							"An administrator who can sign in with a password when the sign-in service can't be reached. Everybody else gets an account when they sign in there."
+						)}
+					</p>
+				}
+			})}
 		{passwords.then(|| password_pair(t!("Password"), password, again))}
 	};
 	account_form(t!("New user").to_owned(), forms, t!("Create user"), submit, fields)
@@ -658,7 +697,7 @@ fn NewUser(forms: Forms) -> impl IntoView {
 #[component]
 fn ChangeUser(user: User, forms: Forms) -> impl IntoView {
 	let mine = use_me().is_some_and(|m| m.user.id == user.id);
-	let proxy = use_me().is_some_and(|m| m.proxy);
+	let proxy = use_me().is_some_and(|m| m.proxy());
 	let username = RwSignal::new(user.username.as_str().to_owned());
 	let display = RwSignal::new(user.display_name.clone());
 	let role = RwSignal::new(user.role);

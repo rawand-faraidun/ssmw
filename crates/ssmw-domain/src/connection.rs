@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::identity::Role;
 use crate::{GroupId, LoginProfileId, Name, RegistrationId, ServerAddress};
 
 /// A saved server, shown as a tile in Connections Home. It may carry several saved logins.
@@ -18,6 +19,63 @@ pub struct ServerRegistration {
 	/// Login used by a plain click; must be one of `logins`.
 	pub default_login: Option<LoginProfileId>,
 	pub notes: String,
+}
+
+/// Who else uses a server that an administrator shares, with the logins kept in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Audience {
+	/// Operators and administrators.
+	Operators,
+	/// Readers too.
+	Everyone,
+}
+
+impl Audience {
+	pub const fn includes(self, role: Role) -> bool {
+		match self {
+			Self::Operators => role.can_write(),
+			Self::Everyone => true,
+		}
+	}
+
+	pub const fn code(self) -> &'static str {
+		match self {
+			Self::Operators => "operators",
+			Self::Everyone => "everyone",
+		}
+	}
+
+	pub fn parse(code: &str) -> Option<Self> {
+		[Self::Operators, Self::Everyone].into_iter().find(|a| a.code() == code)
+	}
+}
+
+/// A server somebody else shares: only the logins that need nothing more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedServer {
+	pub server: ServerRegistration,
+	/// Whose it is.
+	pub by: String,
+}
+
+impl ServerRegistration {
+	/// The server as others get it: without a place in a folder, and only with logins that work by themselves. A
+	/// person's own sign-in to Microsoft Entra is nobody else's. `None`: no login is left.
+	#[must_use]
+	pub fn for_others(mut self) -> Option<Self> {
+		self
+			.logins
+			.retain(|l| !matches!(l.auth, AuthMethod::EntraInteractive { .. }) && (l.has_secret || !l.auth.needs_secret()));
+		if self
+			.default_login
+			.is_some_and(|d| self.logins.iter().all(|l| l.id != d))
+		{
+			self.default_login = None;
+		}
+		self.group = None;
+		self.favorite = false;
+		(!self.logins.is_empty()).then_some(self)
+	}
 }
 
 /// Why a registration is invalid.

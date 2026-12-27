@@ -1,12 +1,13 @@
-//! First-run setup and sign-in screens; decides whether the shell is shown.
+//! First-run setup and sign-in screens (a password, or a sign-in service); decides whether the shell is shown.
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use ssmw_domain::identity::User;
-use ssmw_protocol::http::{AuthMode, AuthStatus, LoginRequest, SetupRequest};
+use ssmw_protocol::http::{AuthMode, AuthStatus, LoginRequest, SERVICE_START, SetupRequest, SignInProblem};
 use ssmw_ui_kit::Mark;
 
 use crate::api;
+use crate::features::settings::accounts::Me;
 use crate::features::shell::app::Shell;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,20 +16,33 @@ enum Phase {
 	Setup {
 		token: String,
 	},
-	Login,
-	/// How they were signed in (SSMW's own sign-in shows "Sign out").
-	SignedIn(User, AuthMode),
+	/// The name of the sign-in service, when there is one.
+	Login(Option<String>),
+	SignedIn(Me),
 	Unreachable(String),
 }
 
-fn setup_token_from_url() -> String {
+/// What the page's address says after `name=`.
+fn from_address(name: &str) -> String {
 	let search = window().location().search().unwrap_or_default();
 	search
 		.trim_start_matches('?')
 		.split('&')
-		.find_map(|pair| pair.strip_prefix("token="))
+		.find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
 		.unwrap_or_default()
 		.to_owned()
+}
+
+/// Why the sign-in service sent somebody back without letting them in.
+fn problem(code: &str) -> Option<&'static str> {
+	Some(match SignInProblem::parse(code)? {
+		SignInProblem::Denied => t!("You were not signed in."),
+		SignInProblem::NotAllowed => {
+			t!("You have an account there, but it may not use this SSMW. Ask an SSMW administrator.")
+		}
+		SignInProblem::Expired => t!("That took too long, or began in another window. Try again."),
+		SignInProblem::Failed => t!("The sign-in service didn't answer as it should. SSMW's log says more."),
+	})
 }
 
 /// Root of the app: loads the auth status, then shows setup, sign-in or the shell.
@@ -37,39 +51,51 @@ pub(crate) fn Gate() -> impl IntoView {
 	let phase = RwSignal::new(Phase::Loading);
 	// `SSMW_READ_ONLY`, as the status said.
 	let read_only = RwSignal::new(false);
+	let service = StoredValue::new(None::<String>);
 	let refresh = move || {
 		spawn_local(async move {
 			let status = api::get::<AuthStatus>("/api/auth/status").await;
 			if let Ok(s) = &status {
 				read_only.set(s.read_only);
+				service.set_value(s.service.clone());
 			}
 			phase.set(match status {
 				Ok(AuthStatus {
-					user: Some(user), mode, ..
-				}) => Phase::SignedIn(user, mode),
+					user: Some(user),
+					mode,
+					has_password,
+					..
+				}) => Phase::SignedIn(Me {
+					user,
+					mode,
+					has_password,
+				}),
 				// The proxy signs people in: there is no sign-in page to show.
 				Ok(AuthStatus {
 					mode: AuthMode::Proxy, ..
 				}) => Phase::Unreachable(proxy_refused().to_owned()),
 				Ok(AuthStatus {
-					setup_required: true, ..
-				}) => Phase::Setup {
-					token: setup_token_from_url(),
+					setup_required: true,
+					service,
+					..
+					// With a service only whoever has the link: everybody else signs in there.
+				}) if service.is_none() || !from_address("token").is_empty() => Phase::Setup {
+					token: from_address("token"),
 				},
-				Ok(_) => Phase::Login,
+				Ok(s) => Phase::Login(s.service),
 				Err(e) => Phase::Unreachable(e.0),
 			});
 		});
 	};
 	refresh();
-	let signed_in = Callback::new(move |user: User| {
-		// Drop `?token=…` from the address bar after setup.
+	let signed_in = Callback::new(move |_: User| {
+		// Drop `?token=…` or `?signin=…` from the address bar.
 		let _ = window()
 			.history()
 			.and_then(|h| h.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some("/")));
-		phase.set(Phase::SignedIn(user, AuthMode::Local));
+		refresh();
 	});
-	let signed_out = Callback::new(move |()| phase.set(Phase::Login));
+	let signed_out = Callback::new(move |()| phase.set(Phase::Login(service.get_value())));
 
 	move || match phase.get() {
 		Phase::Loading => view! {
@@ -80,8 +106,10 @@ pub(crate) fn Gate() -> impl IntoView {
 		}
 		.into_any(),
 		Phase::Setup { token } => view! { <SetupForm token=token on_done=signed_in /> }.into_any(),
-		Phase::Login => view! { <LoginForm on_done=signed_in /> }.into_any(),
-		Phase::SignedIn(user, mode) => signed_in_shell(user, mode, read_only.get_untracked(), signed_out),
+		Phase::Login(service) => view! { <LoginForm service=service on_done=signed_in /> }.into_any(),
+		Phase::SignedIn(me) => {
+			view! { <Shell me=me read_only=read_only.get_untracked() on_sign_out=signed_out /> }.into_any()
+		}
 		Phase::Unreachable(message) => refused(message),
 	}
 }
@@ -90,12 +118,6 @@ fn proxy_refused() -> &'static str {
 	t!(
 		"SSMW can't sign you in with what the sign-in proxy sent: your account may be missing or disabled. Ask an SSMW administrator."
 	)
-}
-
-fn signed_in_shell(user: User, mode: AuthMode, read_only: bool, on_sign_out: Callback<()>) -> AnyView {
-	let (can_sign_out, proxy) = (mode == AuthMode::Local, mode == AuthMode::Proxy);
-	view! { <Shell user=user can_sign_out=can_sign_out proxy=proxy read_only=read_only on_sign_out=on_sign_out /> }
-		.into_any()
 }
 
 /// SSMW can't be used now. Retry loads the page again, not only the status: a sign-in proxy whose session ran out
@@ -114,11 +136,13 @@ fn refused(message: String) -> AnyView {
 }
 
 #[component]
-fn LoginForm(on_done: Callback<User>) -> impl IntoView {
+fn LoginForm(service: Option<String>, on_done: Callback<User>) -> impl IntoView {
 	let username = RwSignal::new(String::new());
 	let password = RwSignal::new(String::new());
-	let error = RwSignal::new(None::<String>);
+	let error = RwSignal::new(problem(&from_address("signin")).map(str::to_owned));
 	let busy = RwSignal::new(false);
+	// With a service, a password is the administrators' way in: out of everybody else's way.
+	let with_password = RwSignal::new(service.is_none());
 	let submit = move |ev: leptos::ev::SubmitEvent| {
 		ev.prevent_default();
 		busy.set(true);
@@ -145,18 +169,39 @@ fn LoginForm(on_done: Callback<User>) -> impl IntoView {
 				</span>
 				<h1>{t!("Sign in to SSMW")}</h1>
 				<p class="auth-hint">{t!("Your servers, scripts and settings are waiting.")}</p>
-				<label>{t!("User name")} <input type="text" autocomplete="username" required bind:value=username /></label>
-				<label>
-					{t!("Password")} <input type="password" autocomplete="current-password" required bind:value=password />
-				</label>
+				{service
+					.map(|name| {
+						view! {
+							<button
+								type="button"
+								class="primary"
+								on:click=move |_| {
+									let _ = window().location().assign(SERVICE_START);
+								}
+							>
+								{t!("Sign in with {0}", 0 = name)}
+							</button>
+							<button type="button" class="link-button" hidden=with_password on:click=move |_| with_password.set(true)>
+								{t!("Administrators: sign in with a password")}
+							</button>
+						}
+					})}
+				<Show when=move || with_password.get()>
+					<label>{t!("User name")} <input type="text" autocomplete="username" required bind:value=username /></label>
+					<label>
+						{t!("Password")} <input type="password" autocomplete="current-password" required bind:value=password />
+					</label>
+				</Show>
 				<Show when=move || error.get().is_some()>
 					<p class="auth-error" role="alert">
 						{move || error.get()}
 					</p>
 				</Show>
-				<button type="submit" disabled=move || busy.get()>
-					{t!("Sign in")}
-				</button>
+				<Show when=move || with_password.get()>
+					<button type="submit" disabled=move || busy.get()>
+						{t!("Sign in")}
+					</button>
+				</Show>
 				<Languages />
 			</form>
 		</main>

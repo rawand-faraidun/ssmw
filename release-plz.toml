@@ -32,6 +32,7 @@ changelog_include = [
 	"ssmw-adapter-sqlite",
 	"ssmw-adapter-crypto",
 	"ssmw-adapter-entra",
+	"ssmw-adapter-oidc",
 	"ssmw-adapter-http",
 	"ssmw-host",
 	"ssmw-ui-kit",

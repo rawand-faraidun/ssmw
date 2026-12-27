@@ -10,6 +10,7 @@ mod scripts;
 mod sealed;
 mod sessions;
 mod settings;
+mod tokens;
 mod users;
 
 use std::path::Path;

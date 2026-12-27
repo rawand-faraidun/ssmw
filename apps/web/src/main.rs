@@ -18,7 +18,8 @@ use ssmw_application::targets::{Cidr, TargetPolicy};
 use ssmw_domain::Secret;
 use ssmw_domain::identity::Role;
 use ssmw_host::{
-	BUILD, Bootstrap, EntraOptions, HeaderName, HostConfig, SignIn, VERSION, VaultKey, audit, key, logging,
+	BUILD, Bootstrap, EntraOptions, HeaderName, HostConfig, OidcOptions, ServiceRules, SignIn, VERSION, VaultKey, audit,
+	key, logging,
 };
 use tokio::net::TcpListener;
 use zeroize::Zeroizing;
@@ -107,7 +108,8 @@ async fn run_admin(args: AdminArgs) -> Result<String, String> {
 		SessionPolicy::default(),
 		AuthDeps {
 			users: store.clone(),
-			sessions: store,
+			sessions: store.clone(),
+			tokens: store,
 			hasher: Arc::new(Argon2Hasher::default()),
 			clock: Arc::new(SystemClock),
 			ids: Arc::new(OsIds),
@@ -293,12 +295,12 @@ fn sign_in(args: &ServeArgs) -> Result<SignIn, String> {
 	Ok(match args.auth_mode {
 		AuthModeArg::None => SignIn::Off,
 		AuthModeArg::Local => {
-			if args.admin_user.is_some() && args.admin_password.is_none() {
-				return Err(
-					"SSMW_ADMIN_USER needs SSMW_ADMIN_PASSWORD (only behind a proxy has an account no password)".into(),
-				);
-			}
+			admin_has_password(args)?;
 			SignIn::Accounts { first_admin }
+		}
+		AuthModeArg::Oidc => {
+			admin_has_password(args)?;
+			service(args, first_admin)?
 		}
 		AuthModeArg::Proxy => {
 			let trusted = Cidr::parse_list(&args.trusted_proxies).map_err(|e| format!("SSMW_TRUSTED_PROXIES: {e}"))?;
@@ -309,6 +311,69 @@ fn sign_in(args: &ServeArgs) -> Result<SignIn, String> {
 				new_users: args.new_proxy_users(),
 			}
 		}
+	})
+}
+
+fn admin_has_password(args: &ServeArgs) -> Result<(), String> {
+	if args.admin_user.is_some() && args.admin_password.is_none() {
+		return Err("SSMW_ADMIN_USER needs SSMW_ADMIN_PASSWORD (only behind a proxy has an account no password)".into());
+	}
+	Ok(())
+}
+
+/// `SSMW_AUTH_MODE=oidc`: the service, and what its groups mean here.
+fn service(args: &ServeArgs, first_admin: Option<ssmw_host::FirstAdmin>) -> Result<SignIn, String> {
+	// An empty setting is none.
+	let said = |text: &Option<String>| {
+		text
+			.as_deref()
+			.map(str::trim)
+			.filter(|t| !t.is_empty())
+			.map(str::to_owned)
+	};
+	let list = |text: &str| -> Vec<String> {
+		text
+			.split(',')
+			.map(str::trim)
+			.filter(|t| !t.is_empty())
+			.map(str::to_owned)
+			.collect()
+	};
+	let (Some(issuer), Some(client_id)) = (said(&args.oidc_issuer), said(&args.oidc_client_id)) else {
+		return Err("SSMW_AUTH_MODE=oidc needs SSMW_OIDC_ISSUER and SSMW_OIDC_CLIENT_ID".into());
+	};
+	let Some(public_url) = said(&args.public_url) else {
+		return Err(
+			"SSMW_AUTH_MODE=oidc needs SSMW_PUBLIC_URL (the address people open): the service sends them back there".into(),
+		);
+	};
+	if public_url.starts_with("http://") {
+		tracing::warn!("SSMW_PUBLIC_URL isn't https: whoever is in between can take over a sign-in");
+	}
+	if list(&args.oidc_allowed).is_empty() {
+		tracing::warn!(
+			issuer,
+			"everyone who has an account there can sign in, as a reader at least: SSMW_OIDC_ALLOWED names the groups that may"
+		);
+	}
+	let name = args.oidc_name.trim();
+	let host = issuer.split_once("://").map_or(issuer.as_str(), |(_, rest)| rest);
+	let host = host.split('/').next().unwrap_or_default().to_owned();
+	Ok(SignIn::Service {
+		name: if name.is_empty() { host } else { name.to_owned() },
+		service: OidcOptions {
+			client_id,
+			client_secret: said(&args.oidc_client_secret).map(Secret),
+			scopes: args.oidc_scopes.split_whitespace().map(str::to_owned).collect(),
+			role_claim: args.oidc_role_claim.trim().to_owned(),
+			issuer,
+		},
+		rules: ServiceRules {
+			allowed: list(&args.oidc_allowed),
+			admins: list(&args.oidc_admins),
+			operators: list(&args.oidc_operators),
+		},
+		first_admin,
 	})
 }
 

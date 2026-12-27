@@ -124,6 +124,18 @@ async fn account_call(state: &AppState, scope: &CallScope<'_>, call: AccountCall
 			auth.reset_password(actor, id, password.expose()).await?;
 			Reply::Done
 		}
+		AccountCall::Tokens => Reply::ApiTokens(auth.api_tokens(actor).await?),
+		AccountCall::CreateToken { name, days, reads_only } => {
+			let made = auth.create_api_token(actor, &name, days, reads_only).await?;
+			Reply::TokenMade {
+				token: made.token,
+				text: made.text,
+			}
+		}
+		AccountCall::DeleteToken { id } => {
+			auth.delete_api_token(actor, id).await?;
+			Reply::Done
+		}
 		AccountCall::Audit { before, text } => {
 			let actor = auth.current(actor).await?;
 			Reply::Audit(
@@ -153,6 +165,8 @@ async fn catalog_call(state: &AppState, scope: &CallScope<'_>, call: CatalogCall
 				servers: home.servers,
 				groups: home.groups,
 				by_hand: home.by_hand,
+				sharing: home.sharing,
+				shared: home.shared,
 			}
 		}
 		CatalogCall::SaveServer { server, secrets } => {
@@ -161,6 +175,10 @@ async fn catalog_call(state: &AppState, scope: &CallScope<'_>, call: CatalogCall
 		}
 		CatalogCall::DeleteServer { id } => {
 			state.catalog.delete_server(user, id).await?;
+			Reply::Done
+		}
+		CatalogCall::ShareServer { id, with } => {
+			state.catalog.share_server(user, id, with).await?;
 			Reply::Done
 		}
 		CatalogCall::OrderServers { servers } => {

@@ -14,10 +14,17 @@ The desktop app reads none of them. What applies to it is in its **Settings → 
 | `SSMW_LOG` | `info` | `info` | Log filter (`tracing` env-filter syntax, e.g. `info,ssmw_adapter_mssql=debug`). The SQL Server driver's own lines stay out unless named (`info,mssql_tds=info`): it logs a line per row and the text of every statement, which can hold passwords |
 | `SSMW_LOG_FORMAT` | `pretty` | `json` | `pretty` or `json` |
 | `SSMW_HEALTHCHECK_URL` | `http://127.0.0.1:8080/healthz` | same | URL probed by `ssmw healthcheck` (container `HEALTHCHECK`) |
-| `SSMW_AUTH_MODE` | `none` | `none` | `none`: no sign-in (single user on a trusted machine; publish the port on `127.0.0.1` only). SSMW then answers only to `localhost` and IP addresses (or the `SSMW_PUBLIC_URL` host), so web pages can't reach it through DNS rebinding. `local`: SSMW accounts with sign-in — use it whenever others can reach SSMW. `proxy`: a reverse proxy in front signs people in and names them in a header (see [Behind a sign-in proxy](#behind-a-sign-in-proxy)). Servers saved while sign-in was off move to the first administrator |
+| `SSMW_AUTH_MODE` | `none` | `none` | `none`: no sign-in (single user on a trusted machine; publish the port on `127.0.0.1` only). SSMW then answers only to `localhost` and IP addresses (or the `SSMW_PUBLIC_URL` host), so web pages can't reach it through DNS rebinding. `local`: SSMW accounts with sign-in — use it whenever others can reach SSMW. `oidc`: people sign in with a service they have an account at already (see [Sign-in with a service](#sign-in-with-a-service)). `proxy`: a reverse proxy in front signs people in and names them in a header (see [Behind a sign-in proxy](#behind-a-sign-in-proxy)). Servers saved while sign-in was off move to the first administrator |
 | `SSMW_ADMIN_USER` / `SSMW_ADMIN_PASSWORD` | – | – | Create this administrator on first start (password ≥ 10 characters). Without them the log prints a one-time `…/setup?token=…` link. With `SSMW_AUTH_MODE=proxy` the user name alone (the one the proxy sends for them) is required on the first start |
 | `SSMW_PROXY_USER_HEADER` | `Remote-User` | `Remote-User` | `SSMW_AUTH_MODE=proxy`: the request header that names the signed-in user (`X-Forwarded-User`, `X-Auth-Request-Email`, …) |
 | `SSMW_PROXY_NEW_USERS` | `off` | `off` | `SSMW_AUTH_MODE=proxy`: people the proxy lets in that SSMW doesn't know yet get an account with this role (`reader`, `operator`); with `off` an administrator adds them first |
+| `SSMW_OIDC_ISSUER` | – | – | `SSMW_AUTH_MODE=oidc`: the sign-in service's address, as it writes it itself, such as `https://id.example.com/realms/work` |
+| `SSMW_OIDC_CLIENT_ID` / `SSMW_OIDC_CLIENT_SECRET` | – | – | SSMW as it is registered there. Without a secret it is a public client |
+| `SSMW_OIDC_NAME` | the service's host name | same | What the button on the sign-in page calls it: *Sign in with …* |
+| `SSMW_OIDC_ALLOWED` | – | – | Groups that may sign in, comma separated. Empty: **everyone who has an account there** |
+| `SSMW_OIDC_ADMINS` / `SSMW_OIDC_OPERATORS` | – | – | Groups whose people are administrators or operators; everybody else is a reader. With one of them set, the service decides about roles, at every sign-in; with none, administrators do in Settings → Users |
+| `SSMW_OIDC_ROLE_CLAIM` | `groups` | `groups` | Where the service says the groups: a claim, or a path such as `realm_access.roles` |
+| `SSMW_OIDC_SCOPES` | `profile email` | `profile email` | What SSMW asks for besides `openid`, separated by spaces |
 | `SSMW_READ_ONLY` | `false` | `false` | Everyone acts as a reader, whatever their role: connections ask for `ApplicationIntent=ReadOnly`, query windows run only statements SSMW's check finds read-only, nothing administrative runs, and SSMW's accounts don't change (the `ssmw admin` commands still work). The status bar says Read-only. Stored roles stay for when it is off again. It limits SSMW, not the saved logins: for a guarantee, use logins that can only read |
 | `SSMW_SECRET_KEY` | generated `<data dir>/secret.key` | same | Master key for saved credentials (base64 of 32 bytes). Keep it with your backups |
 | `SSMW_ALLOWED_TARGETS` | `*` | `*` | SQL Servers SSMW may connect to: `*`, host names, `*.suffix`, IPs, CIDRs (comma separated). Link-local / cloud metadata addresses are refused unless listed explicitly as IP/CIDR |
@@ -60,8 +67,8 @@ settings. The data folder also holds the app's log, `ssmw.log`: `~/Library/Appli
 
 - Sign-in is off by default. With `SSMW_AUTH_MODE=local` and no `SSMW_ADMIN_*`, the log shows a one-time setup link;
   open it to create the first administrator. Behind a sign-in proxy (`proxy`) the sessions are the proxy's; the rest
-  of this list is about `local`.
-- Sessions last 7 days at most and end after 12 hours without activity. Cookies are `HttpOnly; SameSite=Strict`.
+  of this list is about `local` and `oidc`.
+- Sessions last 7 days at most (12 hours after a sign-in with a service) and end after 12 hours without activity. Cookies are `HttpOnly; SameSite=Strict`.
 - Five wrong passwords lock the user name and the client address for 30 seconds, doubling up to 15 minutes.
 - Files in the data directory are owner-only (`0700` directory, `0600` database and key).
 
@@ -117,6 +124,53 @@ pass WebSocket upgrades for `/ws`. SSMW pings every socket each 20 seconds, so t
 proxies doesn't cut it. If a socket is cut anyway (the proxy restarts), the page reconnects and gets its SQL Server
 connections back within `SSMW_SESSION_GRACE`.
 
+## Sign-in with a service
+
+With `SSMW_AUTH_MODE=oidc` people sign in with an account they have already: Entra ID, Google, Okta, Keycloak, Authentik,
+or anything else that speaks OIDC.
+
+1. Register SSMW there as a web application. The redirect address is the address people open, and
+   `/api/auth/oidc/callback` behind it: `https://ssmw.example.com/api/auth/oidc/callback`.
+2. Start SSMW:
+
+   ```sh
+   docker run -d --name ssmw -p 127.0.0.1:8080:8080 -v ssmw-data:/data \
+     -e SSMW_AUTH_MODE=oidc -e SSMW_PUBLIC_URL=https://ssmw.example.com \
+     -e SSMW_OIDC_ISSUER=https://id.example.com/realms/work -e SSMW_OIDC_CLIENT_ID=ssmw -e SSMW_OIDC_CLIENT_SECRET \
+     -e SSMW_OIDC_NAME='Example Company' \
+     -e SSMW_OIDC_ALLOWED=staff -e SSMW_OIDC_OPERATORS=developers -e SSMW_OIDC_ADMINS=dba \
+     rawandfaraidun/ssmw
+   ```
+
+3. Without groups, the first administrator is an SSMW account: `SSMW_ADMIN_USER` and `SSMW_ADMIN_PASSWORD`, or the link in
+   the log. They sign in behind *Administrators: sign in with a password*, and give the others their roles. Such an
+   account is worth having in any case, for the day the service doesn't answer.
+
+How it works:
+
+- Somebody gets an account at their first sign-in. It belongs to that person at the service, whatever they are called
+  later; a user name that is taken gets a number.
+- `SSMW_OIDC_ALLOWED` empty means everybody with an account at the service. For a public one that is **the whole world**:
+  always name who may come in.
+- Changes of groups count from the next sign-in, 12 hours later at most. Somebody who leaves can't sign in again, but
+  their API tokens go on until they end: disable the account in Settings → Users.
+- Signing out of SSMW doesn't sign out at the service.
+- When a sign-in fails, the page says so in a few words and the log says why.
+
+| Service | `SSMW_OIDC_ISSUER` | Groups |
+|---|---|---|
+| Entra ID | `https://login.microsoftonline.com/<tenant id>/v2.0` | Best with *App roles* of the application: `SSMW_OIDC_ROLE_CLAIM=roles`. With a *groups* claim, groups are their object ids, and people in very many of them come without any |
+| Google | `https://accounts.google.com` | It says no groups. `SSMW_OIDC_ROLE_CLAIM=hd` with `SSMW_OIDC_ALLOWED=example.com` lets in the people of one Workspace |
+| Keycloak | `https://<host>/realms/<realm>` | Roles of the realm: `SSMW_OIDC_ROLE_CLAIM=realm_access.roles`, with *Add to ID token* or *Add to userinfo* on in the `roles` scope. Or a *Group Membership* mapper |
+| Okta | `https://<host>/oauth2/default` | A *groups* claim in the authorization server |
+| Authentik | `https://<host>/application/o/<slug>/` | In `groups` already |
+
+## Programs and the API
+
+Scripts and other programs reach saved servers with an API token (see the [user guide](user-guide.md#scripts-and-other-programs)).
+Tokens need sign-in on. Behind a sign-in proxy, let `/api/v1/` through without its sign-in step: SSMW asks for the token
+there and believes nothing else, not even the proxy's header.
+
 ## Behind a sign-in proxy
 
 With `SSMW_AUTH_MODE=proxy` a reverse proxy that signs people in (oauth2-proxy, Authelia, Authentik, Caddy
@@ -131,7 +185,8 @@ settings.
     Never a subnet: in Docker it holds the gateway (`.1`, where published ports and the host come from) and the other
     containers. Never `127.0.0.1` on a shared host.
   - Publish no SSMW port; only the proxy reaches it.
-  - Send every route to SSMW through the proxy's sign-in step, with no bypass rules.
+  - Send every route to SSMW through the proxy's sign-in step, with no bypass rules (except `/api/v1/`, if programs use
+    [the API](#programs-and-the-api)).
   - Put a value in the header that people can't choose: a verified e-mail address or the identity provider's fixed
     user id, not a display name or a self-chosen user name. Someone who could pick `SSMW_ADMIN_USER`'s name would be
     the administrator.

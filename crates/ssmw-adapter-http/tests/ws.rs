@@ -492,6 +492,8 @@ async fn saved_server_one_click_connect_against_sql_server() {
 /// A signed-in socket with one Object Explorer connection to the test server (as `sa`), or `None` without one.
 /// A browser tab with one server connected, and what it takes to reconnect it on a new socket.
 struct Tab {
+	app: axum::Router,
+	server: ssmw_domain::RegistrationId,
 	ws: Socket,
 	connection: u32,
 	addr: std::net::SocketAddr,
@@ -522,6 +524,10 @@ async fn reconnect(tab: &Tab, resume: Option<String>) -> (Socket, String, bool) 
 	(ws, resume, resumed)
 }
 
+fn own_name() -> String {
+	format!("SSMW test {}", std::process::id())
+}
+
 async fn connected_tab() -> Option<Tab> {
 	use ssmw_domain::connection::{AuthMethod, ConnectionOptions, EnvironmentTag, LoginProfile, ServerRegistration};
 	use ssmw_domain::{Id, LoginProfileId, Name, RegistrationId, Secret, ServerAddress};
@@ -533,7 +539,8 @@ async fn connected_tab() -> Option<Tab> {
 		eprintln!("skipped: SSMW_TEST_SQL_SERVER / MSSQL_SA_PASSWORD not set");
 		return None;
 	};
-	let (addr, cookie) = spawn(support::app_with_sql_server().await).await;
+	let app = support::app_with_sql_server().await;
+	let (addr, cookie) = spawn(app.clone()).await;
 	let origin = format!("http://{addr}");
 	let (mut ws, _) = tokio_tungstenite::connect_async(request(addr, &origin, Some(&cookie)))
 		.await
@@ -559,6 +566,8 @@ async fn connected_tab() -> Option<Tab> {
 		favorite: false,
 		options: ConnectionOptions {
 			trust_server_certificate: true,
+			// Tells its sessions from those of the tests that run meanwhile.
+			application_name: own_name(),
 			..ConnectionOptions::default()
 		},
 		logins: vec![LoginProfile {
@@ -604,6 +613,8 @@ async fn connected_tab() -> Option<Tab> {
 		panic!("connect failed")
 	};
 	Some(Tab {
+		app,
+		server: saved.id,
 		ws,
 		connection,
 		addr,
@@ -971,4 +982,180 @@ async fn one_million_rows_through_the_socket() {
 		"1M rows × 5 columns over the socket: {elapsed:?} ({per_second:.0} rows/s; server says {} ms)",
 		summary.elapsed_ms
 	);
+}
+
+/// A token of the tab's user.
+async fn api_token(tab: &mut Tab, reads_only: bool) -> String {
+	let make = ssmw_protocol::AccountCall::CreateToken {
+		name: "nightly".into(),
+		days: 1,
+		reads_only,
+	};
+	match call(&mut tab.ws, 90, make).await {
+		ServerFrame::Reply {
+			result: Ok(Reply::TokenMade { text, .. }),
+			..
+		} => text.expose().to_owned(),
+		other => panic!("no token: {other:?}"),
+	}
+}
+
+/// What a program gets for a script: the status, and the text (`None`: the transfer broke off).
+async fn program(tab: &Tab, token: &str, accept: &str, body: &str) -> (u16, Option<String>) {
+	let req = Request::post(format!("/api/v1/servers/{}/query", tab.server))
+		.header(header::AUTHORIZATION, format!("Bearer {token}"))
+		.header(header::ACCEPT, accept)
+		.body(Body::from(body.to_owned()))
+		.expect("req");
+	let res = tab.app.clone().oneshot(req).await.expect("res");
+	let status = res.status().as_u16();
+	let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.ok();
+	(status, body.map(|b| String::from_utf8(b.to_vec()).expect("text")))
+}
+
+#[tokio::test]
+async fn programs_run_scripts_with_a_token() {
+	let Some(mut tab) = connected_tab().await else { return };
+	let token = api_token(&mut tab, false).await;
+	let req = Request::get("/api/v1/servers").header(header::AUTHORIZATION, format!("bearer {token}"));
+	let res = tab
+		.app
+		.clone()
+		.oneshot(req.body(Body::empty()).expect("req"))
+		.await
+		.expect("res");
+	let list = axum::body::to_bytes(res.into_body(), 65_536).await.expect("body");
+	let list = String::from_utf8(list.to_vec()).expect("text");
+	assert!(
+		list.contains(&tab.server.to_string()) && list.contains("\"ready\":true"),
+		"{list}"
+	);
+
+	let csv = async |sql: &str| program(&tab, &token, "text/csv", &format!(r#"{{ "sql": "{sql}" }}"#)).await;
+	let sessions = format!(
+		"SELECT count(*) AS n FROM sys.dm_exec_sessions WHERE program_name = '{}' AND session_id <> @@SPID;",
+		own_name()
+	);
+	let at_first = csv(&sessions).await;
+	assert_eq!(at_first.0, 200);
+
+	let script = r#"{ "sql": "SELECT 1 AS a, CAST(2.50 AS decimal(5,2)) AS b, N'x\"y' AS c;\nGO\nPRINT 'hi';\nSELECT 1/0;", "database": "master" }"#;
+	let (status, text) = program(&tab, &token, "*/*", script).await;
+	let text = text.expect("whole");
+	assert_eq!(status, 200, "{text}");
+	let lines: Vec<&str> = text.lines().collect();
+	assert!(
+		lines[0].starts_with(r#"{"columns":[{"name":"a","type":"int"}"#),
+		"{text}"
+	);
+	assert_eq!(lines[1], r#"{"row":[1,"2.50","x\"y"]}"#);
+	assert_eq!(lines[2], r#"{"rows":1,"truncated":false}"#);
+	assert!(text.contains(r#""text":"hi""#), "{text}");
+	// The line in the script, not in its batch.
+	assert!(text.contains(r#""line":4,"number":8134"#), "{text}");
+	let end = lines.last().expect("end");
+	assert!(
+		end.contains(r#""errors":1"#) && end.contains(r#""database":"master""#),
+		"{end}"
+	);
+
+	// As CSV: the first result, or a failure that nobody takes for a file.
+	assert_eq!(
+		csv("SELECT 1 AS a, N'x,y' AS b UNION ALL SELECT 2, NULL; SELECT 9 AS z;").await,
+		(200, Some("a,b\r\n1,\"x,y\"\r\n2,\r\n".to_owned()))
+	);
+	assert_eq!(csv("DECLARE @a int = 1;").await, (204, Some(String::new())));
+	let (status, text) = csv("SELECT * FROM dbo.not_there;").await;
+	assert!(status == 400 && text.expect("whole").contains("not_there"));
+	assert_eq!(csv("SELECT 1 AS a; SELECT 1/0;").await, (200, None), "broken off");
+	let limited = r#"{ "sql": "SELECT TOP (10) 1 AS value FROM sys.all_objects;", "max_rows": 2 }"#;
+	let (_, text) = program(&tab, &token, "text/csv", limited).await;
+	assert_eq!(text.as_deref(), Some("value\r\n1\r\n1\r\n"));
+
+	for (body, status) in [
+		(r#"{ "sql": "SELECT 1", "login": "nobody" }"#, 404),
+		(r#"{ "sql": "SELECT 1", "login": "SA" }"#, 200),
+		(r#"{ "sql": "SELECT 1", "database": "not_there" }"#, 502),
+		(r#"{ "sql": "" }"#, 400),
+		("SELECT 1", 400),
+	] {
+		assert_eq!(program(&tab, &token, "*/*", body).await.0, status, "{body}");
+	}
+	// Nothing is left open: as many sessions as when only the script that counts them ran.
+	for _ in 0..40 {
+		if csv(&sessions).await == at_first {
+			return;
+		}
+		tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+	}
+	panic!("a connection stays open");
+}
+
+#[tokio::test]
+async fn a_token_that_only_reads_changes_nothing() {
+	let Some(mut tab) = connected_tab().await else { return };
+	let token = api_token(&mut tab, true).await;
+	let (status, text) = program(&tab, &token, "*/*", r#"{ "sql": "SELECT 1 AS a" }"#).await;
+	assert_eq!(status, 200, "{text:?}");
+	let (status, text) = program(&tab, &token, "*/*", r#"{ "sql": "CREATE TABLE dbo.no_way (a int);" }"#).await;
+	assert_eq!(status, 400, "{text:?}");
+}
+
+#[tokio::test]
+async fn a_script_stops_when_its_token_is_deleted() {
+	let Some(mut tab) = connected_tab().await else { return };
+	let token = api_token(&mut tab, false).await;
+	let req = Request::post(format!("/api/v1/servers/{}/query", tab.server))
+		.header(header::AUTHORIZATION, format!("Bearer {token}"))
+		.body(Body::from(r#"{ "sql": "WAITFOR DELAY '00:01:00';" }"#))
+		.expect("req");
+	let app = tab.app.clone();
+	let slow = tokio::spawn(async move {
+		let res = app.oneshot(req).await.expect("res");
+		axum::body::to_bytes(res.into_body(), 65_536).await.expect("body")
+	});
+	tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+	assert!(!slow.is_finished(), "it takes a minute");
+	let id = match call(&mut tab.ws, 91, ssmw_protocol::AccountCall::Tokens).await {
+		ServerFrame::Reply {
+			result: Ok(Reply::ApiTokens(list)),
+			..
+		} => list[0].id,
+		other => panic!("no list: {other:?}"),
+	};
+	call(&mut tab.ws, 92, ssmw_protocol::AccountCall::DeleteToken { id }).await;
+	let text = tokio::time::timeout(std::time::Duration::from_secs(20), slow)
+		.await
+		.expect("stopped")
+		.expect("joined");
+	let text = String::from_utf8(text.to_vec()).expect("text");
+	assert!(
+		text.contains(r#""cancelled":true"#) || text.contains(r#""error":"#),
+		"{text}"
+	);
+}
+
+#[tokio::test]
+async fn a_script_stops_when_its_program_goes_away() {
+	let Some(mut tab) = connected_tab().await else { return };
+	let token = api_token(&mut tab, false).await;
+	let mark = format!("gone_{}", std::process::id());
+	let slow = format!(r#"{{ "sql": "/* {mark} */ WAITFOR DELAY '00:01:00';" }}"#);
+	let asked = tokio::time::timeout(
+		std::time::Duration::from_secs(2),
+		program(&tab, &token, "text/csv", &slow),
+	)
+	.await;
+	assert!(asked.is_err(), "it takes a minute");
+	let running = format!(
+		r#"{{ "sql": "SELECT count(*) AS n FROM sys.dm_exec_requests r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) t WHERE t.text LIKE '%{mark}%WAITFOR%' AND r.session_id <> @@SPID;" }}"#
+	);
+	for _ in 0..40 {
+		let (_, text) = program(&tab, &token, "text/csv", &running).await;
+		if text.as_deref() == Some("n\r\n0\r\n") {
+			return;
+		}
+		tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+	}
+	panic!("the script still runs");
 }

@@ -8,7 +8,7 @@ products      web (bin `ssmw`)     desktop (Tauri)         ui (Leptos, wasm)
                 └────────┬───────────┘                        │
 host          ssmw-host: starts SSMW                          │
                 │ wires                                       │ uses
-adapters      http · mssql · sqlite · crypto · entra        ui-kit
+adapters      http · mssql · sqlite · crypto · entra · oidc ui-kit
                 │ implement ports                             │
 application   use cases + ports (traits)                      │
                 │                                             │
@@ -33,7 +33,8 @@ browser reuses them (protocol types, T-SQL lexer/completion, plan parser).
 | `ssmw-adapter-sqlite` | SSMW's own store: users, saved connections and logins, history, settings. |
 | `ssmw-adapter-crypto` | Credential vault (XChaCha20-Poly1305) and password hashing (Argon2id). |
 | `ssmw-adapter-entra` | Microsoft Entra ID: tokens for SQL Server, for a person (browser with PKCE, or a code), a service principal or a managed identity ([ADR-0012](adr/0012-entra.md)). |
-| `ssmw-adapter-http` | Axum router: health, `/ws` protocol endpoint, embedded UI, security headers, and the door of the desktop app. |
+| `ssmw-adapter-oidc` | Sign-in to SSMW with a service people have an account at already ([ADR-0013](adr/0013-sign-in-service-and-api.md)). |
+| `ssmw-adapter-http` | Axum router: health, `/ws` protocol endpoint, the API for programs, embedded UI, security headers, and the door of the desktop app. |
 | `ssmw-ui-kit` | Shared Leptos components: the confirm dialog (`Confirm`, `ConfirmHost`), menus, icons, focus handling and sortable table headers (`SortHead`, `sort_rows`); and the texts' language (`t!`, `tn!`, see [languages.md](languages.md)). Knows nothing about SQL Server or the protocol. |
 | `ssmw-host` | Starts SSMW for either product: `start(listener, HostConfig)` opens the data folder, wires the use cases and serves the embedded screens (`build.rs`) until its handle stops it. Reads no options and no environment. |
 | `apps/web` | The web product, program `ssmw`: options and environment, `ssmw admin`, health check, signals. |

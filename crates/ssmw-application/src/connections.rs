@@ -7,10 +7,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use ssmw_domain::connection::{ApplicationIntent, AuthMethod, ConnectionOptions, LoginProfile};
 use ssmw_domain::identity::User;
 use ssmw_domain::server::{Engine, ServerInfo};
-use ssmw_domain::{LoginProfileId, RegistrationId, Secret, ServerAddress};
+use ssmw_domain::{LoginProfileId, RegistrationId, Secret, ServerAddress, UserId};
 use tokio::sync::Mutex;
 
-use crate::catalog::Catalog;
+use crate::audit::TARGET as AUDIT;
+use crate::catalog::{Catalog, Usable};
 use crate::entra::Entra;
 use crate::pool::SessionPool;
 use crate::ports::{ConnectRequest, SqlCredential, SqlSession, SqlSessionFactory};
@@ -185,17 +186,18 @@ impl Connections {
 	}
 
 	/// Turns a login into what a connection is opened with. `given` overrides what the login remembers, for the ways to
-	/// sign in that have a password: one that was typed by mistake never goes to Entra.
+	/// sign in that have a password: one that was typed by mistake never goes to Entra. `owner`: whose login it is.
 	async fn credential(
 		&self,
 		user: &User,
+		owner: UserId,
 		address: &ServerAddress,
 		login: &LoginProfile,
 		given: Option<Secret>,
 	) -> Result<SqlCredential> {
 		let secret = match given.filter(|_| login.auth.needs_secret()) {
 			Some(s) => Some(s),
-			None if login.has_secret => self.catalog.stored_secret(user, login.id).await?,
+			None if login.has_secret => self.catalog.secret_of(owner, login.id).await?,
 			None => None,
 		};
 		if matches!(login.auth, AuthMethod::EntraInteractive { .. }) {
@@ -231,7 +233,7 @@ impl Connections {
 		login: &LoginProfile,
 		secret: Option<Secret>,
 	) -> Result<ServerInfo> {
-		let credential = self.credential(user, &address, login, secret).await?;
+		let credential = self.credential(user, user.id, &address, login, secret).await?;
 		let request = ConnectRequest {
 			address,
 			options: Self::effective_options(user, options),
@@ -256,8 +258,9 @@ impl Connections {
 			return Err(Error::Invalid(format!("at most {MAX_REACH} servers at a time")));
 		}
 		let home = self.catalog.home(user).await?;
+		let shared = home.shared.into_iter().map(|s| s.server);
 		let mut checks = tokio::task::JoinSet::new();
-		for server in home.servers.into_iter().filter(|s| ids.contains(&s.id)) {
+		for server in home.servers.into_iter().chain(shared).filter(|s| ids.contains(&s.id)) {
 			let factory = Arc::clone(&self.factory);
 			checks.spawn(async move {
 				let state = match factory.reach(&server.address).await {
@@ -289,7 +292,11 @@ impl Connections {
 		secret: Option<Secret>,
 	) -> Result<Arc<OpenConnection>> {
 		let user = &workspace.user;
-		let reg = self.catalog.get(user, registration).await?;
+		let Usable {
+			owner,
+			shared_by,
+			server: reg,
+		} = self.catalog.usable(user, registration).await?;
 		let profile = match login {
 			Some(id) => reg.logins.iter().find(|l| l.id == id).ok_or(Error::NotFound)?,
 			None => reg
@@ -299,7 +306,16 @@ impl Connections {
 		let request = ConnectRequest {
 			address: reg.address.clone(),
 			options: Self::effective_options(user, &reg.options),
-			credential: self.credential(user, &reg.address, profile, secret).await?,
+			// A shared server opens with what is kept in it, and with nothing else.
+			credential: self
+				.credential(
+					user,
+					owner,
+					&reg.address,
+					profile,
+					secret.filter(|_| shared_by.is_none()),
+				)
+				.await?,
 			database: profile.default_database.clone(),
 		};
 		let mut session = self.factory.open(request.clone()).await?;
@@ -310,6 +326,16 @@ impl Connections {
 				return Err(err);
 			}
 		};
+		if let Some(by) = shared_by {
+			// To the SQL Server everybody who uses it is the same login.
+			tracing::info!(
+				target: AUDIT, user = user.username.as_str(), server = reg.name.as_str(), login = profile.label.as_str(),
+				shared_by = by, "shared server opened"
+			);
+			return workspace
+				.add(reg.id, info, session, request, Arc::clone(&self.factory))
+				.await;
+		}
 		self.catalog.touch(user, reg.id).await?;
 		// Entra gives a new one now and then: the latest is what signs in next time.
 		if let SqlCredential::Entra(login) = &request.credential
@@ -326,7 +352,7 @@ impl Connections {
 
 #[cfg(test)]
 mod tests {
-	use ssmw_domain::connection::{EnvironmentTag, ServerRegistration};
+	use ssmw_domain::connection::{Audience, EnvironmentTag, ServerRegistration};
 	use ssmw_domain::identity::{Role, Username};
 	use ssmw_domain::{Name, UserId};
 
@@ -425,6 +451,78 @@ mod tests {
 				.expect("other")
 				.is_none()
 		);
+	}
+
+	#[tokio::test]
+	async fn a_shared_server_opens_with_its_owners_password_and_shows_none() {
+		let h = harness();
+		let (boss, bob, reader) = (user(1, Role::Admin), user(2, Role::Operator), user(3, Role::Reader));
+		let mut server = new_server(true);
+		server.logins.push(LoginProfile {
+			id: LoginProfileId(NEW),
+			label: Name::new("asks").expect("n"),
+			auth: AuthMethod::SqlServer { user: "app".into() },
+			remember_secret: false,
+			has_secret: false,
+			default_database: None,
+		});
+		let saved = h
+			.catalog
+			.save_server(&boss, server, vec![(0, Secret("pw".into()))])
+			.await
+			.expect("save");
+		let theirs = Workspace::new(bob.clone());
+		let refused = h.connections.connect(&theirs, saved.id, None, None).await;
+		assert!(refused.is_err(), "not shared");
+		let share = async |by: &User, with| h.catalog.share_server(by, saved.id, with).await;
+		assert!(matches!(
+			share(&bob, Some(Audience::Everyone)).await,
+			Err(Error::Forbidden)
+		));
+		share(&boss, Some(Audience::Operators)).await.expect("shared");
+		let home = h.catalog.home(&boss).await.expect("home");
+		assert_eq!(home.sharing, [(saved.id, Audience::Operators)]);
+
+		let seen = h.catalog.home(&bob).await.expect("home");
+		assert_eq!((seen.servers.len(), seen.shared.len()), (0, 1));
+		let logins = &seen.shared[0].server.logins;
+		assert_eq!(logins.len(), 1, "only what needs no password of theirs");
+		assert_eq!(h.catalog.home(&reader).await.expect("home").shared.len(), 0);
+		// With a token that only reads, Bob is still Bob.
+		let reading = User {
+			role: Role::Reader,
+			..bob.clone()
+		};
+		assert_eq!(h.catalog.home(&reading).await.expect("home").shared.len(), 1);
+
+		// What they type isn't sent, and the kept password goes only to the server it was saved for.
+		h.connections
+			.connect(&theirs, saved.id, None, Some(Secret("typed".into())))
+			.await
+			.expect("open");
+		let used = h
+			.factory
+			.0
+			.lock()
+			.expect("lock")
+			.last()
+			.expect("one")
+			.credential
+			.clone();
+		assert!(matches!(&used, SqlCredential::SqlServer { password, .. } if password == "pw"));
+		let elsewhere = ServerAddress::parse("evil").expect("a");
+		let options = ConnectionOptions::default();
+		assert!(
+			h.connections
+				.test(&bob, elsewhere, &options, &logins[0], None)
+				.await
+				.is_err()
+		);
+		assert_eq!(h.catalog.stored_secret(&bob, logins[0].id).await.expect("asked"), None);
+		assert!(h.catalog.get(&bob, saved.id).await.is_err(), "not theirs to change");
+
+		share(&boss, None).await.expect("no longer");
+		assert!(h.connections.connect(&theirs, saved.id, None, None).await.is_err());
 	}
 
 	#[tokio::test]

@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
-use ssmw_domain::connection::{ServerGroup, ServerRegistration};
-use ssmw_domain::identity::User;
+use ssmw_domain::connection::{Audience, ServerGroup, ServerRegistration, SharedServer};
+use ssmw_domain::identity::{Permission, User};
 use ssmw_domain::{GroupId, Id, LoginProfileId, RegistrationId, Secret, UserId};
 
+use crate::audit::TARGET as AUDIT;
 use crate::ports::{Clock, ConnectionCatalog, IdGenerator, SecretVault};
 use crate::{Error, Result};
 
@@ -19,6 +20,20 @@ pub struct Home {
 	pub groups: Vec<ServerGroup>,
 	/// The servers are in an order chosen by hand, not by last use.
 	pub by_hand: bool,
+	/// Which of them others may use.
+	pub sharing: Vec<(RegistrationId, Audience)>,
+	/// Servers others share with the user.
+	pub shared: Vec<SharedServer>,
+}
+
+/// A server someone connects to: their own, or one that is shared with them.
+#[derive(Debug, Clone)]
+pub(crate) struct Usable {
+	/// Whose secrets open it.
+	pub(crate) owner: UserId,
+	/// The owner's user name, when it is somebody else's.
+	pub(crate) shared_by: Option<String>,
+	pub(crate) server: ServerRegistration,
 }
 
 pub struct Catalog {
@@ -63,7 +78,78 @@ impl Catalog {
 			servers: self.store.list_registrations(user.id).await?,
 			groups: self.store.list_groups(user.id).await?,
 			by_hand: self.store.ordered_by_hand(user.id).await?,
+			sharing: self.store.sharing(user.id).await?,
+			shared: self
+				.shared_with(user)
+				.await?
+				.into_iter()
+				.filter_map(|u| {
+					Some(SharedServer {
+						by: u.shared_by?,
+						server: u.server,
+					})
+				})
+				.collect(),
 		})
+	}
+
+	/// What others share with the user, as others get it.
+	pub(crate) async fn shared_with(&self, user: &User) -> Result<Vec<Usable>> {
+		let all = self.store.shared_registrations(user.id).await?;
+		let theirs = all.into_iter().filter(|s| s.with.includes(s.asker));
+		Ok(
+			theirs
+				.filter_map(|s| {
+					Some(Usable {
+						owner: s.owner,
+						shared_by: Some(s.by),
+						server: s.server.for_others()?,
+					})
+				})
+				.collect(),
+		)
+	}
+
+	/// A server the user may connect to.
+	pub(crate) async fn usable(&self, user: &User, id: RegistrationId) -> Result<Usable> {
+		if let Some(server) = self.store.get_registration(user.id, id).await? {
+			return Ok(Usable {
+				owner: user.id,
+				shared_by: None,
+				server,
+			});
+		}
+		let shared = self.shared_with(user).await?;
+		shared.into_iter().find(|u| u.server.id == id).ok_or(Error::NotFound)
+	}
+
+	/// Shares one of the user's servers with others, or no longer (audited).
+	pub async fn share_server(&self, user: &User, id: RegistrationId, with: Option<Audience>) -> Result<()> {
+		let result = self.try_share(user, id, with).await;
+		let (by, with) = (user.username.as_str(), with.map_or("nobody", Audience::code));
+		match &result {
+			Ok(server) => tracing::info!(target: AUDIT, user = by, server, with, "server shared"),
+			Err(e) => {
+				tracing::warn!(target: AUDIT, user = by, server = %id, with, error = %e, "server shared: refused");
+			}
+		}
+		result.map(drop)
+	}
+
+	async fn try_share(&self, user: &User, id: RegistrationId, with: Option<Audience>) -> Result<String> {
+		if !user.role.allows(Permission::Administer) {
+			return Err(Error::Forbidden);
+		}
+		let server = self.get(user, id).await?;
+		if with.is_some() && server.clone().for_others().is_none() {
+			return Err(Error::Invalid(
+				"nobody else could connect: save a login with its password in this server first".into(),
+			));
+		}
+		if !self.store.share_registration(user.id, id, with).await? {
+			return Err(Error::NotFound);
+		}
+		Ok(server.name.to_string())
 	}
 
 	pub async fn get(&self, user: &User, id: RegistrationId) -> Result<ServerRegistration> {
@@ -160,12 +246,17 @@ impl Catalog {
 
 	/// Decrypts the saved secret of a login, if one is stored.
 	pub async fn stored_secret(&self, user: &User, login: LoginProfileId) -> Result<Option<Secret>> {
-		let Some(sealed) = self.store.load_secret(user.id, login).await? else {
+		self.secret_of(user.id, login).await
+	}
+
+	/// The same for a login of `owner`, who may be somebody else ([`Self::usable`]).
+	pub(crate) async fn secret_of(&self, owner: UserId, login: LoginProfileId) -> Result<Option<Secret>> {
+		let Some(sealed) = self.store.load_secret(owner, login).await? else {
 			return Ok(None);
 		};
 		self
 			.vault
-			.open(&sealed, &context(user.id, login))
+			.open(&sealed, &context(owner, login))
 			.map(|s| Some(Secret(s)))
 	}
 

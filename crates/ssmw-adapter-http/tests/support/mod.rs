@@ -7,14 +7,17 @@ use ssmw_adapter_crypto::{Argon2Hasher, OsIds, PassphraseBundle, SystemClock, Va
 use ssmw_adapter_entra::{EntraClient, EntraOptions};
 use ssmw_adapter_http::{Asset, HttpConfig, Keepalive, Services, router};
 use ssmw_adapter_sqlite::SqliteStore;
-use ssmw_application::auth::{Auth, AuthDeps, AuthMode, SessionPolicy};
+use ssmw_application::auth::{Auth, AuthDeps, AuthMode, ServiceRules, SessionPolicy, SingleSignOn};
 use ssmw_application::catalog::Catalog;
 use ssmw_application::connections::Connections;
 use ssmw_application::entra::{Entra, WithTokens};
 use ssmw_application::explorer::Explorer;
-use ssmw_application::ports::{ConnectRequest, SqlSession, SqlSessionFactory};
+use ssmw_application::ports::{
+	BegunSignIn, ConnectRequest, KnownAs, Person, SignInService, SqlSession, SqlSessionFactory,
+};
 use ssmw_application::transfer::Transfer;
 use ssmw_application::{Error, Result};
+use ssmw_domain::Secret;
 use ssmw_protocol::ServerInfo;
 
 pub(crate) const ADMIN: (&str, &str) = ("admin", "correct horse battery");
@@ -25,6 +28,39 @@ struct NoSqlServer;
 impl SqlSessionFactory for NoSqlServer {
 	async fn open(&self, _request: ConnectRequest) -> Result<Box<dyn SqlSession>> {
 		Err(Error::Connection("no SQL Server in this test".into()))
+	}
+}
+
+/// A sign-in service: the code says who comes back.
+struct Service;
+
+#[async_trait]
+impl SignInService for Service {
+	async fn begin(&self, back: &str) -> Result<BegunSignIn> {
+		Ok(BegunSignIn {
+			url: format!("https://id.example.com/authorize?redirect_uri={back}&state=st"),
+			state: Secret("st".into()),
+			nonce: Secret("no".into()),
+			verifier: Secret("ve".into()),
+		})
+	}
+
+	async fn finish(&self, _back: &str, code: &Secret, _begun: &BegunSignIn) -> Result<Person> {
+		if code.expose() == "broken" {
+			return Err(Error::Connection("no answer".into()));
+		}
+		Ok(Person {
+			known: KnownAs {
+				issuer: "https://id.example.com".into(),
+				subject: code.expose().to_owned(),
+			},
+			user_name: code.expose().to_owned(),
+			display_name: String::new(),
+			belongs_to: (code.expose() != "stranger")
+				.then(|| "staff".to_owned())
+				.into_iter()
+				.collect(),
+		})
 	}
 }
 
@@ -46,7 +82,10 @@ pub(crate) async fn app_with_sql_server() -> axum::Router {
 		&[],
 		"",
 		Arc::new(ssmw_adapter_mssql::MssqlFactory::default()),
-		Keepalive::default(),
+		Keepalive {
+			recheck_every: std::time::Duration::from_secs(1),
+			..Keepalive::default()
+		},
 	)
 	.await
 }
@@ -74,6 +113,32 @@ fn with_entra(factory: Arc<dyn SqlSessionFactory>) -> (Arc<Entra>, Arc<dyn SqlSe
 	(entra, factory)
 }
 
+/// SSMW's own sign-in, and the service of [`AuthMode::Service`].
+fn sign_in(mode: AuthMode, store: &Arc<SqliteStore>) -> Auth {
+	Auth::new(
+		mode,
+		SessionPolicy::default(),
+		AuthDeps {
+			users: store.clone(),
+			sessions: store.clone(),
+			tokens: store.clone(),
+			hasher: Arc::new(Argon2Hasher::default()),
+			clock: Arc::new(SystemClock),
+			ids: Arc::new(OsIds),
+		},
+	)
+	.with_service(SingleSignOn {
+		service: Arc::new(Service),
+		vault: Arc::new(Vault::from_key(&[1; 32])),
+		rules: ServiceRules {
+			allowed: vec!["staff".into()],
+			..ServiceRules::default()
+		},
+		back: "https://ssmw.example.com/api/auth/oidc/callback".into(),
+		name: "Example".into(),
+	})
+}
+
 async fn app_with(
 	mode: AuthMode,
 	assets: &'static [Asset],
@@ -82,17 +147,7 @@ async fn app_with(
 	keepalive: Keepalive,
 ) -> axum::Router {
 	let store = Arc::new(SqliteStore::open_in_memory().expect("store"));
-	let auth = Arc::new(Auth::new(
-		mode,
-		SessionPolicy::default(),
-		AuthDeps {
-			users: store.clone(),
-			sessions: store.clone(),
-			hasher: Arc::new(Argon2Hasher::default()),
-			clock: Arc::new(SystemClock),
-			ids: Arc::new(OsIds),
-		},
-	));
+	let auth = Arc::new(sign_in(mode, &store));
 	auth.bootstrap(Some(ADMIN)).await.expect("bootstrap");
 	let catalog = Arc::new(Catalog::new(
 		store.clone(),

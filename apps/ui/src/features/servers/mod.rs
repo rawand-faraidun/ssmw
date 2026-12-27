@@ -18,7 +18,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use std::collections::HashMap;
 
-use ssmw_domain::connection::{EnvironmentKind, Reachability, ServerGroup, ServerRegistration};
+use ssmw_domain::connection::{Audience, EnvironmentKind, Reachability, ServerGroup, ServerRegistration};
 use ssmw_domain::{GroupId, Id, LoginProfileId, Name, RegistrationId, Secret};
 use ssmw_protocol::{CatalogCall, Reply};
 use ssmw_ui_kit::{Mark, Menu, MenuItem, icon, tr};
@@ -111,6 +111,10 @@ struct CardActions {
 	place: Callback<(RegistrationId, RegistrationId, bool)>,
 	/// The open context menu: the server and where.
 	menu: RwSignal<Option<(ServerRegistration, (f64, f64))>>,
+	/// Which of the user's servers others may use.
+	sharing: RwSignal<HashMap<RegistrationId, Audience>>,
+	/// Servers of others, and whose they are.
+	shared_by: RwSignal<HashMap<RegistrationId, String>>,
 	/// A login the panel just added: chosen when the panel is drawn again with it.
 	added_login: RwSignal<Option<LoginProfileId>>,
 }
@@ -138,6 +142,10 @@ const ENVIRONMENTS: [(EnvironmentKind, &str); 5] = [
 pub(crate) fn Home() -> impl IntoView {
 	let link = use_link();
 	let servers = RwSignal::new(Vec::<ServerRegistration>::new());
+	// What others share with the user.
+	let others = RwSignal::new(Vec::<ServerRegistration>::new());
+	let (sharing, shared_by) = (RwSignal::new(HashMap::new()), RwSignal::new(HashMap::new()));
+	let all_servers = move || [servers.get(), others.get()].concat();
 	let loaded = RwSignal::new(false);
 	let groups = RwSignal::new(Vec::<ServerGroup>::new());
 	let by_hand = RwSignal::new(false);
@@ -163,7 +171,7 @@ pub(crate) fn Home() -> impl IntoView {
 
 	// Whether each server answers; again every minute while this page is in front.
 	let check_reach = move || {
-		let ids: Vec<RegistrationId> = servers.with_untracked(|s| s.iter().map(|s| s.id).collect());
+		let ids: Vec<RegistrationId> = untrack(all_servers).iter().map(|s| s.id).collect();
 		if ids.is_empty() {
 			return;
 		}
@@ -180,17 +188,28 @@ pub(crate) fn Home() -> impl IntoView {
 					servers: s,
 					groups: g,
 					by_hand: chosen,
+					sharing: with,
+					shared,
 				}) => {
 					by_hand.set(chosen);
-					for server in &s {
+					sharing.set(with.into_iter().collect());
+					shared_by.set(shared.iter().map(|s| (s.server.id, s.by.clone())).collect());
+					let shared: Vec<_> = shared.into_iter().map(|s| s.server).collect();
+					for server in s.iter().chain(&shared) {
 						recall(server.id);
 					}
 					// One is always chosen: the one that was, else the first.
-					if !selected.with_untracked(|id| s.iter().any(|s| Some(s.id) == *id)) {
-						selected.set(s.iter().find(|s| s.favorite).or_else(|| s.first()).map(|s| s.id));
+					if !selected.with_untracked(|id| s.iter().chain(&shared).any(|s| Some(s.id) == *id)) {
+						let first = s
+							.iter()
+							.find(|s| s.favorite)
+							.or_else(|| s.first())
+							.or_else(|| shared.first());
+						selected.set(first.map(|s| s.id));
 						database.set(None);
 					}
 					servers.set(s);
+					others.set(shared);
 					groups.set(g);
 					loaded.set(true);
 					check_reach();
@@ -445,8 +464,28 @@ pub(crate) fn Home() -> impl IntoView {
 		over: RwSignal::new(None),
 		place,
 		menu: RwSignal::new(None),
+		sharing,
+		shared_by,
 		added_login: RwSignal::new(None),
 	};
+
+	// Administrators share a server with others, where there are others.
+	let may_share = crate::features::settings::accounts::use_me()
+		.is_some_and(|m| m.has_accounts() && m.user.role == ssmw_domain::identity::Role::Admin);
+	let share = Callback::new(move |(server, with): (ServerRegistration, Option<Audience>)| {
+		let id = server.id;
+		let share = move || send(vec![CatalogCall::ShareServer { id, with }]);
+		if with.is_none() {
+			share();
+			return;
+		}
+		let mut question = ssmw_ui_kit::Question::new(&t!("Share “{0}” with others?", 0 = server.name), t!("Share server"));
+		t!(
+			"They connect with the logins saved in it and can do on the SQL Server what those may. They can't see the passwords or change the server."
+		)
+		.clone_into(&mut question.detail);
+		confirm.ask(question, share);
+	});
 
 	// The open menu of a folder, and where.
 	let folder_menu = RwSignal::new(None::<(ServerGroup, (f64, f64))>);
@@ -527,8 +566,7 @@ pub(crate) fn Home() -> impl IntoView {
 		let only = only.get();
 		// Not twice: the one being edited is the card on top.
 		let edited = editing.with(|e| e.as_ref().and_then(|(_, s)| s.as_ref().map(|s| s.id)));
-		let all: Vec<ServerRegistration> = servers
-			.get()
+		let (theirs, all): (Vec<_>, Vec<_>) = all_servers()
 			.into_iter()
 			.filter(|s| edited != Some(s.id))
 			.filter(|s| only.is_none_or(|kind| s.environment.kind == kind))
@@ -545,7 +583,7 @@ pub(crate) fn Home() -> impl IntoView {
 						.iter()
 						.any(|l| l.auth.display_user().to_lowercase().contains(&q))
 			})
-			.collect();
+			.partition(|s| shared_by.with(|by| by.contains_key(&s.id)));
 		let groups = groups.get();
 		let mut out = Vec::new();
 		let favorites: Vec<_> = all.iter().filter(|s| s.favorite).cloned().collect();
@@ -571,18 +609,25 @@ pub(crate) fn Home() -> impl IntoView {
 		if !loose.is_empty() || (q.is_empty() && only.is_none() && !groups.is_empty()) {
 			out.push(Section::new(t!("Servers").to_owned(), None, true, loose));
 		}
+		if !theirs.is_empty() {
+			out.push(Section {
+				shared: true,
+				..Section::new(t!("Shared with you").to_owned(), None, false, theirs)
+			});
+		}
 		out
 	};
 
 	let cards = move || {
 		let sections = sections();
 		// Without folders or favorites there is one list, which needs no heading.
-		let headings = sections.len() > 1 || sections.first().is_some_and(|s| s.group.is_some());
+		let headings = sections.len() > 1 || sections.first().is_some_and(|s| s.group.is_some() || s.shared);
 		sections
 			.into_iter()
 			.map(|section| {
 				let to_connect = section.servers.clone();
 				let count = to_connect.len();
+				let glyph = section.icon();
 				let cards = section
 					.servers
 					.into_iter()
@@ -616,7 +661,7 @@ pub(crate) fn Home() -> impl IntoView {
 								}
 							}
 						>
-							{icon(if section.group.is_some() { "folder" } else if droppable { "server" } else { "star" })}
+							{icon(glyph)}
 							<span class="grow">{section.title}</span>
 							{section
 								.group
@@ -669,7 +714,7 @@ pub(crate) fn Home() -> impl IntoView {
 	};
 	// How many servers each chip stands for; only environments in use get one.
 	let chips = move || {
-		let all = servers.get();
+		let all = all_servers();
 		ENVIRONMENTS
 			.into_iter()
 			.filter_map(|(kind, name)| {
@@ -680,7 +725,7 @@ pub(crate) fn Home() -> impl IntoView {
 	};
 	let chosen = Memo::new(move |_| {
 		let id = selected.get()?;
-		servers.with(|s| s.iter().find(|s| s.id == id).cloned())
+		all_servers().into_iter().find(|s| s.id == id)
 	});
 
 	let modal_view = move || match modal.get() {
@@ -737,7 +782,7 @@ pub(crate) fn Home() -> impl IntoView {
 			.map(|(_, server)| crate::lazy::server_editor(server, groups.get_untracked(), EditorPlace { panel, on_done }))
 	};
 	let is_editing = Memo::new(move |_| editing.with(Option::is_some));
-	let nothing_saved = Memo::new(move |_| loaded.get() && servers.with(Vec::is_empty));
+	let nothing_saved = Memo::new(move |_| loaded.get() && all_servers().is_empty());
 	view! {
 		<div class="home">
 			<section class="home-main" aria-label=t!("Servers") node_ref=main>
@@ -786,7 +831,7 @@ pub(crate) fn Home() -> impl IntoView {
 					<Show when=move || !chips().is_empty()>
 						<button class="chip" aria-pressed=move || only.get().is_none().to_string() on:click=move |_| only.set(None)>
 							{t!("All")}
-							<span class="count">{move || servers.with(Vec::len)}</span>
+							<span class="count">{move || all_servers().len()}</span>
 						</button>
 						{move || {
 							chips()
@@ -869,8 +914,16 @@ pub(crate) fn Home() -> impl IntoView {
 							},
 						],
 					);
-					let mut items = card_menu(&server, actions, &groups.get_untracked(), move_server);
-					items.insert(items.len() - 2, order_menu(&server, actions, neighbours, order, forget));
+					let mut items = connect_menu(&server, actions);
+					if !actions.shared_by.with_untracked(|by| by.contains_key(&server.id)) {
+						items.extend(card_menu(&server, actions, &groups.get_untracked(), move_server));
+						let last = items.len() - 2;
+						items.insert(last, order_menu(&server, actions, neighbours, order, forget));
+						if may_share {
+							items.insert(last, share_menu(&server, actions, share));
+						}
+					}
+					// Somebody else's server is only there to be used.
 					view! {
 						<Menu
 							items=items
@@ -970,13 +1023,27 @@ fn order_menu(
 	)
 }
 
-/// A card's context menu.
-fn card_menu(
+/// Who else may use a server.
+fn share_menu(
 	server: &ServerRegistration,
 	actions: CardActions,
-	groups: &[ServerGroup],
-	move_server: impl Fn(ServerRegistration, Option<GroupId>) + Copy + Send + Sync + 'static,
-) -> Vec<MenuItem> {
+	share: Callback<(ServerRegistration, Option<Audience>)>,
+) -> MenuItem {
+	let now = actions.sharing.with_untracked(|s| s.get(&server.id).copied());
+	let choices = [
+		(None, t!("Nobody else")),
+		(Some(Audience::Operators), t!("Operators and administrators")),
+		(Some(Audience::Everyone), t!("Everyone who can sign in")),
+	];
+	let items = choices.into_iter().map(|(with, name)| {
+		let it = server.clone();
+		MenuItem::new("", name, move || share.run((it.clone(), with))).checked(now == with)
+	});
+	MenuItem::sub("users", t!("Share with"), items.collect())
+}
+
+/// The beginning of a card's context menu.
+fn connect_menu(server: &ServerRegistration, actions: CardActions) -> Vec<MenuItem> {
 	let it = StoredValue::new(server.clone());
 	let mut items = vec![MenuItem::new("plug", t!("Connect"), move || {
 		actions.connect.run(ConnectRequest::quick(it.get_value()));
@@ -997,14 +1064,25 @@ fn card_menu(
 			.collect();
 		items.push(MenuItem::sub("users", t!("Connect as"), logins));
 	}
-	items.extend([
+	items
+}
+
+/// The rest of it, for a server of one's own.
+fn card_menu(
+	server: &ServerRegistration,
+	actions: CardActions,
+	groups: &[ServerGroup],
+	move_server: impl Fn(ServerRegistration, Option<GroupId>) + Copy + Send + Sync + 'static,
+) -> Vec<MenuItem> {
+	let it = StoredValue::new(server.clone());
+	let mut items = vec![
 		MenuItem::Rule,
 		MenuItem::new("pencil", t!("Edit…"), move || actions.edit.run(it.get_value())),
 		MenuItem::new("copy", t!("Duplicate…"), move || {
 			actions.duplicate.run(it.get_value());
 		}),
 		MenuItem::new("star", t!("Favorite"), move || actions.favorite.run(it.get_value())).checked(server.favorite),
-	]);
+	];
 	if !groups.is_empty() {
 		let here = server.group;
 		let mut folders =
@@ -1027,6 +1105,8 @@ struct Section {
 	group: Option<GroupId>,
 	/// Cards can be dropped on its heading (folders and "Servers", not Favorites).
 	droppable: bool,
+	/// Others' servers.
+	shared: bool,
 	servers: Vec<ServerRegistration>,
 }
 
@@ -1036,7 +1116,20 @@ impl Section {
 			title,
 			group,
 			droppable,
+			shared: false,
 			servers,
+		}
+	}
+
+	const fn icon(&self) -> &'static str {
+		if self.shared {
+			"users"
+		} else if self.group.is_some() {
+			"folder"
+		} else if self.droppable {
+			"server"
+		} else {
+			"star"
 		}
 	}
 }

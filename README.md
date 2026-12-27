@@ -37,8 +37,9 @@ small self-hosted web app: one static binary, one tiny Docker image.
 - **Administration** — server and database properties, configuration options, New Database, shrink, detach and attach;
   SQL Server Agent jobs, operators, alerts and proxies; linked servers; Extended Events with live data; Database Mail;
   Resource Governor
-- **SSMW accounts** — users with roles (reader, operator, administrator), sign-in behind a proxy, read-only mode,
-  an audit trail with CSV export
+- **For teams** (web) — users with roles (reader, operator, administrator); sign-in with Entra ID, Google, Okta, Keycloak
+  and others (OIDC), or behind a proxy; servers shared with other accounts; API tokens and a query API for scripts;
+  read-only mode; an audit trail with CSV export
 
 Every dialog can show the T-SQL it is about to run (**Script**) instead of running it.
 

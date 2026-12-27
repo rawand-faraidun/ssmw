@@ -2,6 +2,8 @@
 
 mod accounts;
 mod limiter;
+mod service;
+mod tokens;
 
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -10,11 +12,13 @@ use sha2::{Digest, Sha256};
 use ssmw_domain::identity::{Role, User, Username};
 
 pub use self::accounts::UserChange;
+pub use self::service::{ServiceRules, SingleSignOn, Started};
+pub use self::tokens::NewToken;
 use ssmw_domain::{Id, Timestamp, UserId};
 
 use self::limiter::LoginLimiter;
 use crate::audit::TARGET as AUDIT;
-use crate::ports::{Clock, IdGenerator, PasswordHasher, Session, SessionStore, TokenHash, UserStore};
+use crate::ports::{Clock, IdGenerator, PasswordHasher, Session, SessionStore, TokenHash, TokenStore, UserStore};
 use crate::{Error, Result};
 
 /// How SSMW authenticates its own users.
@@ -27,6 +31,16 @@ pub enum AuthMode {
 	/// A reverse proxy in front signs people in and names them in a header (believed only from
 	/// `SSMW_TRUSTED_PROXIES`). Accounts still live in SSMW, for roles; they have no passwords.
 	Proxy,
+	/// A sign-in service people have an account at (OIDC) says who they are. Administrators with a password
+	/// can use that too: a way in when the service can't be reached.
+	Service,
+}
+
+impl AuthMode {
+	/// Whether there are accounts with passwords and a sign-in page of SSMW's own.
+	pub const fn has_sign_in(self) -> bool {
+		matches!(self, Self::Local | Self::Service)
+	}
 }
 
 /// Session lifetimes (milliseconds).
@@ -98,6 +112,7 @@ pub struct Auth {
 	policy: SessionPolicy,
 	users: Arc<dyn UserStore>,
 	sessions: Arc<dyn SessionStore>,
+	tokens: Arc<dyn TokenStore>,
 	hasher: Arc<dyn PasswordHasher>,
 	clock: Arc<dyn Clock>,
 	ids: Arc<dyn IdGenerator>,
@@ -109,6 +124,8 @@ pub struct Auth {
 	/// `AuthMode::Proxy`: the role an account is made with when the proxy names someone SSMW doesn't know yet
 	/// (`None`: they are refused until an administrator adds them).
 	proxy_new_users: Option<Role>,
+	/// `AuthMode::Service`: the service, and what it decides.
+	service: Option<SingleSignOn>,
 	/// `SSMW_READ_ONLY`: every user acts as a reader (their stored role stays, for when it is turned off).
 	read_only: bool,
 }
@@ -124,6 +141,7 @@ impl std::fmt::Debug for Auth {
 pub struct AuthDeps {
 	pub users: Arc<dyn UserStore>,
 	pub sessions: Arc<dyn SessionStore>,
+	pub tokens: Arc<dyn TokenStore>,
 	pub hasher: Arc<dyn PasswordHasher>,
 	pub clock: Arc<dyn Clock>,
 	pub ids: Arc<dyn IdGenerator>,
@@ -136,6 +154,7 @@ impl Auth {
 			policy,
 			users: deps.users,
 			sessions: deps.sessions,
+			tokens: deps.tokens,
 			hasher: deps.hasher,
 			clock: deps.clock,
 			ids: deps.ids,
@@ -144,6 +163,7 @@ impl Auth {
 			dummy_hash: Mutex::new(None),
 			admins: tokio::sync::Mutex::new(()),
 			proxy_new_users: None,
+			service: None,
 			read_only: false,
 		}
 	}
@@ -168,6 +188,13 @@ impl Auth {
 	#[must_use]
 	pub const fn with_new_proxy_users(mut self, role: Option<Role>) -> Self {
 		self.proxy_new_users = role;
+		self
+	}
+
+	/// `AuthMode::Service`: who says who people are.
+	#[must_use]
+	pub fn with_service(mut self, service: SingleSignOn) -> Self {
+		self.service = Some(service);
 		self
 	}
 
@@ -217,7 +244,7 @@ impl Auth {
 	}
 
 	pub async fn status(&self) -> Result<AuthStatus> {
-		let setup_required = self.mode == AuthMode::Local && self.needs_setup().await?;
+		let setup_required = self.mode.has_sign_in() && self.needs_setup().await?;
 		Ok(AuthStatus {
 			mode: self.mode,
 			setup_required,
@@ -240,7 +267,7 @@ impl Auth {
 	}
 
 	async fn try_setup(&self, token: &str, username: &str, password: &str) -> Result<IssuedSession> {
-		if self.mode != AuthMode::Local || !self.needs_setup().await? {
+		if !self.mode.has_sign_in() || !self.needs_setup().await? {
 			return Err(Error::Conflict("SSMW is already set up".into()));
 		}
 		let expected = lock(&self.setup_token)?.clone().ok_or(Error::Unauthorized)?;
@@ -275,7 +302,7 @@ impl Auth {
 	}
 
 	async fn try_login(&self, username: &str, password: &str, client: &str) -> Result<IssuedSession> {
-		if self.mode != AuthMode::Local {
+		if !self.mode.has_sign_in() {
 			return Err(Error::Invalid("sign-in is disabled".into()));
 		}
 		let now = self.clock.now();
@@ -299,7 +326,10 @@ impl Auth {
 			_ => None,
 		};
 		let ok = match &stored {
-			Some(s) if !s.user.disabled => self.hasher.verify(password, &s.password_hash).await.unwrap_or(false),
+			// With a sign-in service, a password is the administrators' way back in and nobody else's.
+			Some(s) if !s.user.disabled && (self.mode == AuthMode::Local || s.user.role == Role::Admin) => {
+				self.hasher.verify(password, &s.password_hash).await.unwrap_or(false)
+			}
 			_ => {
 				// Same cost as a real check so timing doesn't reveal which user names exist.
 				let dummy = self.dummy_hash().await?;
@@ -498,9 +528,13 @@ impl Auth {
 	}
 
 	async fn issue(&self, user: User) -> Result<IssuedSession> {
+		self.issue_for(user, self.policy.absolute_ms).await
+	}
+
+	async fn issue_for(&self, user: User, lasts_ms: i64) -> Result<IssuedSession> {
 		let token = self.random_token();
 		let now = self.clock.now();
-		let expires_at = Timestamp(now.0 + self.policy.absolute_ms);
+		let expires_at = Timestamp(now.0 + lasts_ms);
 		self
 			.sessions
 			.create(&Session {

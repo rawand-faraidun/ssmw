@@ -589,3 +589,110 @@ async fn behind_a_proxy_only_the_proxy_names_the_user() {
 		.expect("res");
 	assert_ne!(res.status(), StatusCode::OK);
 }
+
+/// `GET` with cookies: the status, where it leads, and the cookies it sets.
+async fn follow(app: &axum::Router, path: &str, cookie: Option<&str>) -> (StatusCode, String, Vec<String>) {
+	let res = app.clone().oneshot(get_as(path, cookie)).await.expect("res");
+	let text = |v: &axum::http::HeaderValue| v.to_str().expect("text").to_owned();
+	let to = res.headers().get(header::LOCATION).map(text).unwrap_or_default();
+	let cookies = res.headers().get_all(header::SET_COOKIE).iter().map(text).collect();
+	(res.status(), to, cookies)
+}
+
+fn pair(cookie: &str) -> String {
+	cookie.split(';').next().expect("pair").to_owned()
+}
+
+#[tokio::test]
+async fn somebody_signs_in_with_the_service_and_comes_back() {
+	let app = support::app(AuthMode::Service, &ASSETS, "").await;
+	let before = status(&app, None).await;
+	assert_eq!(before.mode, ssmw_protocol::http::AuthMode::Oidc);
+	assert_eq!((before.service.as_deref(), before.user), (Some("Example"), None));
+
+	let (code, to, cookies) = follow(&app, "/api/auth/oidc/start", None).await;
+	assert_eq!(code, StatusCode::SEE_OTHER);
+	assert!(to.starts_with("https://id.example.com/authorize?"), "{to}");
+	let [away] = cookies.as_slice() else {
+		panic!("one cookie: {cookies:?}")
+	};
+	// It has to come along when the service's page sends the browser back.
+	assert!(away.contains("HttpOnly") && away.contains("SameSite=Lax") && away.contains("Path=/api/auth/oidc"));
+	assert!(!away.contains("ve"), "sealed: {away}");
+	let away = pair(away);
+
+	let back = |query: &str| format!("/api/auth/oidc/callback?{query}");
+	let (code, to, cookies) = follow(&app, &back("code=ana&state=st"), Some(&away)).await;
+	assert_eq!((code, to.as_str()), (StatusCode::SEE_OTHER, "/"));
+	let session = cookies
+		.iter()
+		.find(|c| c.starts_with("ssmw_session="))
+		.expect("session");
+	assert!(session.contains("HttpOnly") && session.contains("SameSite=Strict"));
+	assert!(cookies.iter().any(|c| c.starts_with("ssmw_signin=;")), "used up");
+	let me = status(&app, Some(&pair(session))).await;
+	assert_eq!(me.user.expect("in").username.as_str(), "ana");
+	assert!(!me.has_password);
+
+	for (query, cookie, problem) in [
+		("code=ana&state=st", None, "expired"),
+		("code=ana&state=other", Some(&away), "expired"),
+		("code=ana", Some(&away), "expired"),
+		("code=stranger&state=st", Some(&away), "not-allowed"),
+		("code=broken&state=st", Some(&away), "failed"),
+		("error=access_denied&state=st", Some(&away), "denied"),
+		("error=server_error", Some(&away), "failed"),
+	] {
+		let (code, to, cookies) = follow(&app, &back(query), cookie.map(String::as_str)).await;
+		assert_eq!(
+			(code, to),
+			(StatusCode::SEE_OTHER, format!("/?signin={problem}")),
+			"{query}"
+		);
+		assert!(!cookies.iter().any(|c| c.starts_with("ssmw_session=")), "{query}");
+	}
+	// The administrator's password still opens the door.
+	let root = login_request("http://localhost:8080", support::ADMIN.0, support::ADMIN.1);
+	let res = app.clone().oneshot(root).await.expect("res");
+	assert_eq!(res.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn without_a_service_its_pages_are_not_there() {
+	let app = app().await;
+	for path in ["/api/auth/oidc/start", "/api/auth/oidc/callback?code=ana&state=st"] {
+		assert_eq!(follow(&app, path, None).await.0, StatusCode::NOT_FOUND, "{path}");
+	}
+}
+
+#[tokio::test]
+async fn programs_need_a_token_and_no_cookie_will_do() {
+	let app = app().await;
+	let cookie = admin_cookie(&app).await;
+	for req in [
+		get_as("/api/v1/servers", None),
+		get_as("/api/v1/servers", Some(&cookie)),
+		Request::get("/api/v1/servers")
+			.header(header::AUTHORIZATION, "Bearer ssmw_0000")
+			.body(Body::empty())
+			.expect("req"),
+		Request::post("/api/v1/servers/00000000000000000000000000000001/query")
+			.header(header::COOKIE, &cookie)
+			.body(Body::from(r#"{ "sql": "SELECT 1" }"#))
+			.expect("req"),
+	] {
+		let res = app.clone().oneshot(req).await.expect("res");
+		assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+		assert_eq!(res.headers()[header::WWW_AUTHENTICATE], "Bearer");
+		let body = to_bytes(res.into_body(), 4096).await.expect("body");
+		assert!(body.starts_with(b"{\"error\":"), "{body:?}");
+	}
+	let open = support::app(AuthMode::None, &ASSETS, "").await;
+	let req = Request::get("/api/v1/servers").header(header::HOST, "localhost");
+	let res = open.oneshot(req.body(Body::empty()).expect("req")).await.expect("res");
+	assert_eq!(
+		res.status(),
+		StatusCode::UNAUTHORIZED,
+		"without sign-in there are no tokens"
+	);
+}

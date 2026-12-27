@@ -11,6 +11,7 @@ mod dispatch;
 mod door;
 mod headers;
 mod parking;
+mod programs;
 mod share_fs;
 mod shares;
 mod stop;
@@ -117,6 +118,8 @@ pub struct AppState {
 	pub(crate) audit: Arc<AuditLog>,
 	/// Who is uploading into the shares now.
 	pub(crate) uploads: Arc<Uploads>,
+	/// Scripts programs run now, by whose token they came with.
+	pub(crate) programs: programs::Running,
 	/// Workspaces of lost sockets, kept for a reconnect.
 	pub(crate) parking: Arc<parking::Parking>,
 }
@@ -163,6 +166,7 @@ pub fn router(config: HttpConfig, services: Services) -> Router {
 		shares,
 		audit,
 		uploads: Arc::default(),
+		programs: programs::Running::default(),
 		parking,
 	});
 	let router = Router::new()
@@ -172,6 +176,8 @@ pub fn router(config: HttpConfig, services: Services) -> Router {
 		.route("/api/auth/login", post(auth::login))
 		.route("/api/auth/setup", post(auth::setup))
 		.route("/api/auth/logout", post(auth::logout))
+		.route(ssmw_protocol::http::SERVICE_START, get(auth::service_start))
+		.route(ssmw_protocol::http::SERVICE_BACK, get(auth::service_back))
 		.route("/api/auth/password", post(auth::change_password))
 		.route("/api/audit.csv", get(audit::export))
 		.route("/api/shares", get(shares::list))
@@ -182,6 +188,8 @@ pub fn router(config: HttpConfig, services: Services) -> Router {
 				.put(shares::upload)
 				.delete(shares::discard_upload),
 		)
+		.route("/api/v1/servers", get(programs::servers))
+		.route("/api/v1/servers/{id}/query", post(programs::query))
 		.route("/ws", get(ws::upgrade))
 		.fallback(assets::serve)
 		.layer(axum::middleware::from_fn_with_state(Arc::clone(&state), auth::guard))
