@@ -920,6 +920,11 @@ pub(crate) fn panel(request: MenuRequest) -> AnyView {
 						docs.open_movement(connection, db, Tool::Scripts);
 					}
 				}),
+				MenuItem::new("columns-2", t!("Compare…"), move || {
+					if let Some(db) = db.get_value() {
+						docs.open_movement(connection, db, Tool::Compare);
+					}
+				}),
 			]);
 			if can_write {
 				items.push(MenuItem::new("file-input", t!("Import Data…"), move || {

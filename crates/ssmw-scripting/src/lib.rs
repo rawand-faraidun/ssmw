@@ -4,8 +4,10 @@
 pub mod agent_objects;
 pub mod alter;
 pub mod backup;
+pub mod compare;
 pub mod configure;
 pub mod credential;
+pub mod data;
 pub mod data_security;
 pub mod database;
 mod dml;

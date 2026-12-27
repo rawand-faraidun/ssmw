@@ -57,7 +57,7 @@ enum Line {
 }
 
 /// The editor line a message points at, when it is in the batch itself (not inside a procedure).
-fn editor_line(m: &ServerMessage, start_line: u32) -> Option<u32> {
+pub(super) fn editor_line(m: &ServerMessage, start_line: u32) -> Option<u32> {
 	m.procedure.is_none().then_some(m.line?).map(|line| start_line + line)
 }
 
@@ -158,12 +158,12 @@ async fn catch_up(api: crate::connection::Api, query: QueryId, doc: u32, w: Wind
 	}
 }
 
-fn plural_rows(n: u64) -> String {
+pub(super) fn plural_rows(n: u64) -> String {
 	format!("({n} row{} affected)", if n == 1 { "" } else { "s" })
 }
 
 /// `Msg 8134, Level 16, State 1, Line 5` with the line mapped to the editor.
-fn error_header(m: &ServerMessage, start_line: u32) -> String {
+pub(super) fn error_header(m: &ServerMessage, start_line: u32) -> String {
 	let mut header = format!("Msg {}, Level {}, State {}", m.number, m.class, m.state);
 	if let Some(p) = &m.procedure {
 		let _ = write!(header, ", Procedure {p}");

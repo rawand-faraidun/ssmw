@@ -3,12 +3,16 @@ import { expect, test } from '@playwright/test'
 import {
 	closeTab,
 	connectServer,
+	contextMenu,
+	deleteServer,
 	goToServers,
 	inApp,
 	menu,
 	newQuery,
+	newServer,
 	openFiles,
 	queryWindow,
+	serverCard,
 	serverTest,
 	signIn,
 	write
@@ -369,4 +373,77 @@ serverTest('scripts that were not saved are offered after a reload', async ({ pa
 	const discard = recover.getByRole('button', { name: /^Discard / })
 	while ((await discard.count()) > 0) await discard.first().click()
 	await expect(recover).toBeHidden()
+})
+
+test('one script on several servers of a folder', async ({ page }) => {
+	test.setTimeout(120_000)
+	const stamp = Date.now()
+	const names = ['A', 'B', 'C'].map(letter => `Many ${stamp} ${letter}`)
+	const folder = `Many ${stamp}`
+	await signIn(page)
+	await page.getByRole('button', { name: 'New folder' }).click()
+	const dialog = page.getByRole('dialog', { name: 'New folder' })
+	await dialog.getByLabel('Folder name').fill(folder)
+	await dialog.getByRole('button', { name: 'Create folder' }).click()
+	for (const name of names) {
+		const form = await newServer(page, name)
+		if (name.endsWith('B')) await form.getByText('Production', { exact: true }).click()
+		await form.getByRole('button', { name: 'Add server' }).click()
+		const card = serverCard(page, name).getByRole('button', { name, exact: true })
+		await expect(card).toBeVisible()
+		if (!name.endsWith('C')) await contextMenu(page, card, 'Move to', folder)
+	}
+	await page.getByRole('heading', { name: folder }).getByRole('button', { name: 'Actions on this folder' }).click()
+	await page.getByRole('menuitem', { name: 'New Query on All Servers' }).click()
+
+	const list = page.getByRole('complementary', { name: 'Servers' })
+	const window = queryWindow(page)
+	const execute = window.getByRole('button', { name: /Execute/ })
+	const status = window.getByRole('status')
+	await list.getByLabel('Filter by name').fill(`${stamp}`)
+	await expect(list.getByRole('checkbox', { name: names[0] })).toBeChecked()
+	await expect(list.getByRole('checkbox', { name: names[1] })).toBeChecked()
+	await expect(list.getByRole('checkbox', { name: names[2] })).not.toBeChecked()
+
+	// It only reads: no question. The rows of both in one grid, the server in front.
+	await window.getByLabel('Database on every server').fill('SsmwFixtures')
+	await write(page, window, "SELECT DB_NAME() AS place; PRINT 'hello';")
+	await execute.click()
+	await expect(status).toContainText('Finished on 2 servers', { timeout: 30_000 })
+	const grid = window.getByRole('grid')
+	await expect(grid).toHaveCount(1)
+	await expect(grid.getByRole('columnheader', { name: 'Server' })).toBeVisible()
+	for (const name of names.slice(0, 2)) await expect(grid.getByText(name)).toBeVisible()
+	await expect(grid.getByText('SsmwFixtures')).toHaveCount(2)
+	await window.getByRole('tab', { name: 'Messages' }).click()
+	const messages = window.getByRole('tabpanel', { name: 'Messages' })
+	await expect(messages.getByText('hello')).toHaveCount(2)
+	await expect(messages).toContainText(names[1])
+
+	// It changes something: a question names the production server.
+	await write(page, window, 'UPDATE nowhere SET n = 1;')
+	await execute.click()
+	const question = page.getByRole('alertdialog')
+	await expect(question).toContainText(names[1])
+	await expect(question).not.toContainText(names[0])
+	await question.getByRole('button', { name: 'Run', exact: true }).click()
+	await expect(status).toContainText('Errors on 2 of 2 servers', { timeout: 30_000 })
+	await expect(messages).toContainText("Invalid object name 'nowhere'")
+
+	// Stopped on every server.
+	await write(page, window, "WAITFOR DELAY '00:01:00';")
+	await execute.click()
+	const asked = question.getByRole('button', { name: 'Run', exact: true })
+	const stop = window.getByRole('button', { name: 'Stop' })
+	await expect(asked.or(stop)).toBeVisible()
+	if (await asked.isVisible()) await asked.click()
+	await expect(list.getByText('Running')).toHaveCount(2)
+	await stop.click()
+	await expect(list.getByText('Stopped')).toHaveCount(2, { timeout: 20_000 })
+
+	await closeTab(page)
+	for (const name of names) await deleteServer(page, name)
+	await page.getByRole('heading', { name: folder }).getByRole('button', { name: 'Actions on this folder' }).click()
+	await page.getByRole('menuitem', { name: 'Delete…' }).click()
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete folder' }).click()
 })

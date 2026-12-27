@@ -3,6 +3,7 @@
 //! They work in the page itself: they read one object after the other over the open connection (rows over a connection
 //! of their own) and put together what comes back.
 
+pub(crate) mod compare;
 pub(crate) mod diagram;
 mod drawing;
 mod export;
@@ -23,6 +24,8 @@ use ssmw_ui_kit::tr;
 pub(crate) enum Tool {
 	Scripts,
 	Diagram,
+	/// With another database, here or on another server.
+	Compare,
 	/// Into a table, or (`None`) into one that is chosen or made.
 	Import {
 		table: Option<(String, String)>,
@@ -39,6 +42,7 @@ impl Tool {
 		match self {
 			Self::Scripts => t!("Generate Scripts · {0}", 0 = database),
 			Self::Diagram => t!("Database Diagram · {0}", 0 = database),
+			Self::Compare => t!("Compare · {0}", 0 = database),
 			Self::Import { table: None } => t!("Import Data · {0}", 0 = database),
 			Self::Import {
 				table: Some((schema, name)),
@@ -51,6 +55,7 @@ impl Tool {
 		match self {
 			Self::Scripts => "file-code",
 			Self::Diagram => "workflow",
+			Self::Compare => "columns-2",
 			Self::Import { .. } => "file-input",
 			Self::Export { .. } => "download",
 		}
@@ -62,6 +67,8 @@ pub(crate) fn page(connection: ConnectionId, database: String, tool: Tool) -> An
 	match tool {
 		Tool::Scripts => view! { <scripts::ScriptsPage connection=connection database=database /> }.into_any(),
 		Tool::Diagram => view! { <diagram::DiagramPage connection=connection database=database /> }.into_any(),
+		// In a chunk of its own: it brings the table designer's scripts with it.
+		Tool::Compare => crate::lazy::compare_document(connection, database).into_any(),
 		Tool::Import { table } => {
 			view! { <import::ImportPage connection=connection database=database table=table /> }.into_any()
 		}

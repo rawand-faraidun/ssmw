@@ -628,7 +628,7 @@ fn keys(table: &TableDefinition, check: bool) -> String {
 }
 
 /// Tables others point at first.
-fn by_keys(tables: &[TableDefinition]) -> Vec<TableDefinition> {
+pub(crate) fn by_keys(tables: &[TableDefinition]) -> Vec<TableDefinition> {
 	let mut left: Vec<&TableDefinition> = tables.iter().collect();
 	let mut out: Vec<TableDefinition> = Vec::new();
 	while !left.is_empty() {

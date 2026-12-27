@@ -873,6 +873,7 @@ fn DocumentPanels(docs: Documents) -> impl IntoView {
 						let id = doc.id;
 						crate::lazy::history_document(id).into_any()
 					}
+					DocKind::ManyServers { chosen } => crate::lazy::many_servers_document(doc.id, chosen).into_any(),
 					DocKind::Scripts => crate::lazy::scripts_document(doc.id).into_any(),
 					DocKind::Settings => crate::lazy::settings_document().into_any(),
 					DocKind::Templates => crate::lazy::templates_document(doc.id).into_any(),

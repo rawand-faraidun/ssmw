@@ -60,6 +60,11 @@ pub(crate) fn dialog(ask: HomeDialog) -> AnyView {
 	}
 }
 
+/// The server wants a sign-in to Microsoft Entra first.
+pub(crate) fn needs_entra(message: &str) -> bool {
+	entra::needed(message)
+}
+
 /// A server to connect to, and how.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ConnectRequest {
@@ -445,6 +450,8 @@ pub(crate) fn Home() -> impl IntoView {
 
 	// The open menu of a folder, and where.
 	let folder_menu = RwSignal::new(None::<(ServerGroup, (f64, f64))>);
+	let can_query =
+		use_context::<ssmw_domain::identity::Role>().is_some_and(ssmw_domain::identity::Role::can_open_query_windows);
 	let folder_items = move |folder: &ServerGroup| {
 		let it = folder.clone();
 		let id = folder.id;
@@ -468,7 +475,28 @@ pub(crate) fn Home() -> impl IntoView {
 		let (up, down) = (step.clone(), step);
 		let last = groups.with_untracked(|all| all.iter().filter(|g| g.parent == folder.parent).count()) <= at + 1;
 		let edited = it.clone();
-		vec![
+		// Its servers, with those of the folders inside it.
+		let inside: Vec<RegistrationId> = groups.with_untracked(|all| {
+			let of = folders_in(all, id);
+			servers.with_untracked(|s| {
+				s.iter()
+					.filter(|s| s.group.is_some_and(|g| of.contains(&g)))
+					.map(|s| s.id)
+					.collect()
+			})
+		});
+		let has_servers = !inside.is_empty();
+		let mut items = vec![
+			MenuItem::new("server-cog", t!("New Query on All Servers"), move || {
+				docs.open_many_servers(inside.clone());
+			})
+			.enabled(has_servers),
+			MenuItem::Rule,
+		];
+		if !can_query {
+			items.clear();
+		}
+		items.extend([
 			MenuItem::new("pencil", t!("Edit…"), move || {
 				modal.set(Modal::Folder(edited.clone()));
 			}),
@@ -490,7 +518,8 @@ pub(crate) fn Home() -> impl IntoView {
 				);
 			})
 			.danger(),
-		]
+		]);
+		items
 	};
 
 	let sections = move || {
@@ -1010,6 +1039,22 @@ impl Section {
 			servers,
 		}
 	}
+}
+
+/// A folder and all folders inside it.
+fn folders_in(groups: &[ServerGroup], folder: GroupId) -> Vec<GroupId> {
+	let mut found = vec![folder];
+	let mut at = 0;
+	while at < found.len() {
+		let parent = Some(found[at]);
+		for g in groups.iter().filter(|g| g.parent == parent) {
+			if !found.contains(&g.id) {
+				found.push(g.id);
+			}
+		}
+		at += 1;
+	}
+	found
 }
 
 /// Folders in tree order (parents first, siblings by sort order then name), each with its path.

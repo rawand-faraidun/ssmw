@@ -448,6 +448,11 @@ pub(crate) fn items(top: Top, actions: ShellActions) -> Vec<MenuItem> {
 					.keys("Ctrl Alt C")
 					.enabled(in_query && !window.is_some_and(|w| w.running.get_untracked())),
 				act("settings-2", t!("Query options…"), Action::Options).enabled(ready),
+				MenuItem::Rule,
+				MenuItem::new("server-cog", t!("New Query on Several Servers"), move || {
+					docs.open_many_servers(Vec::new());
+				})
+				.enabled(can_query),
 			]
 		}
 		Top::Tools => tools(can_write, can_query, on_prem),

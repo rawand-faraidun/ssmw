@@ -487,6 +487,28 @@ other insert.
 **Export Data…** on a table or a view saves all of its rows as CSV, an Excel workbook, JSON or (tables) an `INSERT` script,
 without showing them first. Choose the columns to take. An Excel sheet holds 1,048,576 rows: more go on with the next sheet.
 
+### Compare
+
+**Compare…** on a database puts it beside another one, on the same server or on any other server that is open. The first is
+the *source*, the second the *target* (**Swap** turns them round). The page only reads: it writes a script that makes the
+target like the source and opens it in a query window on the target, where you read it and run it.
+
+**Structure** lists the objects that differ, that only the source has and that only the target has; choose a name to see the
+two definitions side by side. Spaces and comments in code, collations, filegroups and partitions, and the order of columns
+don't count as differences unless you say so, and names SQL Server made up for keys and constraints never do. Tick what
+goes into the script:
+
+- Tables are changed where they are, with their rows; they are never made again. The script starts with what would be lost.
+- What only the target has isn't ticked by itself: the script would drop it. New users aren't either, as they need a login.
+- What can't be changed in place (a type, a partition function, the order of columns) is listed under *Left out*.
+- The statements run one after the other, not in one transaction. Compare again afterwards to see that nothing is left.
+
+**Rows** compares the tables both databases have, row by row. The two tables need the same primary key, or a unique index
+on the same columns that can't be `NULL`; computed and `rowversion` columns, columns only one of them has and identity
+columns outside the key are passed over. The list counts the rows that differ, and **Rows** shows the first 100 of them with
+both values. The script inserts, updates and, if you tick it, deletes; it runs in one transaction. Triggers on the target
+fire. A table with more than 1,000,000 rows isn't compared, and a script too long for a query window is saved as a file.
+
 ### Logins
 
 **New Login…** on the *Logins* folder and **Properties** on a login open the Login page (SSMS: Login - New / Login
@@ -847,6 +869,22 @@ and open transactions belong to the window. New windows get SSMS's default `SET`
   script that came from a file still belongs to it.
 - Closing a window with open transactions asks first; closing rolls them back.
 - If the connection to the SSMW server drops, open windows can't continue: close them and open a new query.
+
+### Several servers at once
+
+**New Query on All Servers** in a folder's menu on the servers page opens one editor for every server in the folder and the
+folders inside it; **New Query on Several Servers** in the *Query* menu opens it with nothing ticked. Tick the servers on
+the left, write the script and press **F5**: it runs on each of them, eight at a time, with the login the server opens
+with. Under each server you see how far it is, how many rows came and what went wrong.
+
+- Results with the same column names become one grid whose first column, *Server*, says where a row is from. Every message
+  has its server in front.
+- *Database* is used on every server; empty, each login starts in its default database.
+- A server that is open already is used as it is, others are connected for this window and disconnected with it. One that asks
+  for a password or a Microsoft sign-in has to be opened on the servers page first.
+- Temporary tables, `SET` options and open transactions stay on each server until the window is closed, as in any query window.
+- Before a script that can change something runs on production servers, a question names them. A connection that only reads stays
+  that way.
 
 ## Activity Monitor
 

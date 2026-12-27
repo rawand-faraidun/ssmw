@@ -71,6 +71,8 @@ pub struct Inserts {
 	open: usize,
 	begun: bool,
 	length: usize,
+	/// What ends a statement's batch.
+	ending: &'static str,
 	pub rows: u64,
 }
 
@@ -97,48 +99,61 @@ impl Inserts {
 			open: 0,
 			begun: false,
 			length: 0,
+			ending: "GO\n",
 			rows: 0,
 		})
+	}
+
+	/// Ends each batch with this instead of `GO`.
+	#[must_use]
+	pub(crate) fn ending(mut self, ending: &'static str) -> Self {
+		self.ending = ending;
+		self
 	}
 
 	/// Adds rows to `out`.
 	pub fn add(&mut self, batch: &RowBatch, out: &mut String) {
 		for row in 0..batch.len() {
-			if !self.begun {
-				self.begun = true;
-				if self.if_missing {
-					let _ = writeln!(out, "IF EXISTS (SELECT 1 FROM {}) SET NOEXEC ON;\nGO", self.name);
-				}
-				if self.identity {
-					let _ = writeln!(out, "SET IDENTITY_INSERT {} ON;\nGO", self.name);
-				}
+			self.row(batch, row, out);
+		}
+	}
+
+	pub(crate) fn row(&mut self, batch: &RowBatch, row: usize, out: &mut String) {
+		if !self.begun {
+			self.begun = true;
+			if self.if_missing {
+				let _ = writeln!(out, "IF EXISTS (SELECT 1 FROM {}) SET NOEXEC ON;\nGO", self.name);
 			}
-			let before = out.len();
-			if self.open == 0 {
-				out.push_str(&self.start);
-				out.push_str("\n\t(");
-			} else {
-				out.push_str(",\n\t(");
+			if self.identity {
+				let _ = writeln!(out, "SET IDENTITY_INSERT {} ON;\nGO", self.name);
 			}
-			for (at, kind) in self.kinds.iter().enumerate() {
-				if at > 0 {
-					out.push_str(", ");
-				}
-				value(batch.cell(row, at), kind, out);
+		}
+		let before = out.len();
+		if self.open == 0 {
+			out.push_str(&self.start);
+			out.push_str("\n\t(");
+		} else {
+			out.push_str(",\n\t(");
+		}
+		for (at, kind) in self.kinds.iter().enumerate() {
+			if at > 0 {
+				out.push_str(", ");
 			}
-			out.push(')');
-			self.open += 1;
-			self.rows += 1;
-			self.length += out.len() - before;
-			if self.open == self.most || self.length >= LONG {
-				self.close(out);
-			}
+			value(batch.cell(row, at), kind, out);
+		}
+		out.push(')');
+		self.open += 1;
+		self.rows += 1;
+		self.length += out.len() - before;
+		if self.open == self.most || self.length >= LONG {
+			self.close(out);
 		}
 	}
 
 	fn close(&mut self, out: &mut String) {
 		if self.open > 0 {
-			out.push_str(";\nGO\n");
+			out.push_str(";\n");
+			out.push_str(self.ending);
 		}
 		self.open = 0;
 		self.length = 0;

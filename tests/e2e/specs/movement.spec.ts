@@ -213,3 +213,110 @@ serverTest('a file into a new table, then into it again, and its rows out of it'
 	await window.getByRole('button', { name: /Execute/ }).click()
 	await expect(window.getByRole('status')).toContainText('Query executed successfully')
 })
+
+serverTest('two databases side by side: structure and rows, made the same by the scripts', async ({ page, tree }) => {
+	const stamp = Date.now()
+	const [source, target] = [`SsmwCompareA${stamp}`, `SsmwCompareB${stamp}`]
+	const window = queryWindow(page)
+	const run = async (text?: string) => {
+		await expect(window.getByRole('status')).toContainText(/Ready|Query executed/, { timeout: 20_000 })
+		if (text) {
+			await write(page, window, text)
+			await page.keyboard.press('Escape')
+		}
+		await window.getByRole('button', { name: /Execute/ }).click()
+		await expect(window.getByRole('status')).toContainText('Query executed successfully', { timeout: 60_000 })
+	}
+	const table = (columns: string) =>
+		`CREATE TABLE dbo.Item (Id int NOT NULL CONSTRAINT PK_Item PRIMARY KEY, ${columns});`
+	await page.getByRole('button', { name: 'New Query' }).click()
+	await run(`CREATE DATABASE [${source}];
+GO
+CREATE DATABASE [${target}];
+GO
+USE [${source}];
+GO
+${table('Name nvarchar(50) NOT NULL, Price decimal(9, 2) NULL')}
+INSERT dbo.Item VALUES (1, N'Tea', 2.5), (2, N'Coffee', 3), (3, N'Milk', NULL);
+GO
+CREATE VIEW dbo.Names AS SELECT Name FROM dbo.Item WHERE Price > 1;
+GO
+CREATE VIEW dbo.Spaces AS SELECT 1 AS One;
+GO
+USE [${target}];
+GO
+${table('Name nvarchar(20) NOT NULL')}
+CREATE TABLE dbo.Old (Id int);
+INSERT dbo.Item VALUES (1, N'Tea'), (2, N'coffee'), (9, N'Gone');
+GO
+CREATE VIEW dbo.Names AS SELECT Name FROM dbo.Item;
+GO
+CREATE   VIEW dbo.Spaces AS -- the same
+SELECT 1 AS One;
+GO
+USE master;`)
+	await closeTab(page)
+	await tree
+		.getByRole('button', { name: /^Databases/ })
+		.first()
+		.click()
+	await contextMenu(page, tree.getByRole('button', { name: new RegExp(source) }), 'Compare…')
+	const form = pageForm(page, 'Compare')
+	const status = form.locator('.page-status')
+	const compare = form.getByRole('button', { name: 'Compare', exact: true })
+	const other = form.getByRole('group', { name: 'Target', exact: true })
+	await expect(compare).toBeDisabled()
+	await other.getByLabel('Database').selectOption(target)
+	await compare.click()
+
+	// The view that differs in spaces only isn't in the list; what only the target has isn't ticked.
+	const list = form.getByRole('group', { name: 'Differences' })
+	await expect(list).toContainText('3 of 4 objects differ', { timeout: 20_000 })
+	await expect(list.getByRole('row', { name: /dbo\.Old/ })).toContainText('Only in the target')
+	await expect(list.getByRole('checkbox', { name: 'dbo.Old into the script' })).not.toBeChecked()
+	await expect(list.getByRole('checkbox', { name: 'dbo.Item into the script' })).toBeChecked()
+	await list.getByRole('button', { name: 'dbo.Names' }).click()
+	const beside = form.getByRole('region', { name: 'Definitions of dbo.Names' })
+	await expect(beside.locator('ins').last()).toContainText('WHERE Price > 1')
+	await expect(beside.locator('del').last()).not.toContainText('WHERE')
+	await form.getByRole('checkbox', { name: 'Spaces and comments in code' }).uncheck()
+	await expect(list).toContainText('4 of 4 objects differ')
+	await form.getByRole('checkbox', { name: 'Spaces and comments in code' }).check()
+	await expect(list).toContainText('3 of 4 objects differ')
+	await form.getByRole('button', { name: 'Script', exact: true }).click()
+	await expect(window.locator('.cm-content')).toContainText(`USE [${target}]`, { timeout: 20_000 })
+	await run()
+
+	// Only the table that was left is still there.
+	const back = () => page.getByRole('tab', { name: /^Compare/ }).click()
+	await back()
+	await compare.click()
+	await expect(list).toContainText('1 of 4 objects differ', { timeout: 20_000 })
+
+	// The rows.
+	await form.getByRole('radio', { name: 'Rows', exact: true }).check()
+	const tables = form.getByRole('group', { name: 'Tables' })
+	const item = tables.getByRole('row', { name: /dbo\.Item/ })
+	await expect(item).toBeVisible({ timeout: 20_000 })
+	await compare.click()
+	await expect(item).toContainText('Different: 2 · Only in the source: 1 · Only in the target: 1')
+	await item.getByRole('button', { name: 'Show the rows of dbo.Item' }).click()
+	const rows = form.getByRole('region', { name: 'Rows that differ' }).last()
+	await expect(rows.getByRole('row')).toHaveCount(5)
+	await expect(rows.getByRole('row').filter({ hasText: 'Coffee' }).locator('del').first()).toHaveText('coffee')
+	await form.getByRole('checkbox', { name: 'Delete rows only the target has' }).check()
+	await form.getByRole('button', { name: 'Script', exact: true }).click()
+	await expect(window.locator('.cm-content')).toContainText('BEGIN TRANSACTION', { timeout: 20_000 })
+	await run()
+	await back()
+	await compare.click()
+	await expect(status).toContainText('Tables compared: 1, with different rows: 0.', { timeout: 20_000 })
+	await expect(item).toContainText('The same')
+
+	await page.getByRole('button', { name: 'New Query' }).click()
+	await run(`USE master;
+ALTER DATABASE [${source}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+DROP DATABASE [${source}];
+ALTER DATABASE [${target}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+DROP DATABASE [${target}];`)
+})

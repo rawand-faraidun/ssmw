@@ -329,6 +329,28 @@ pub(crate) fn movement_document(
 	Suspend::new(async move { movement_panel(connection, database, tool).await })
 }
 
+/// Compare.
+#[lazy]
+fn compare_panel(connection: ssmw_protocol::ConnectionId, database: String) -> AnyView {
+	view! { <crate::features::movement::compare::ComparePage connection=connection database=database /> }.into_any()
+}
+
+/// A lazily loaded Compare page.
+pub(crate) fn compare_document(connection: ssmw_protocol::ConnectionId, database: String) -> impl IntoView {
+	Suspend::new(async move { compare_panel(connection, database).await })
+}
+
+/// One script on several servers.
+#[lazy]
+fn many_servers_panel(doc: u32, chosen: Vec<ssmw_domain::RegistrationId>) -> AnyView {
+	view! { <crate::features::query::many::ManyServers doc=doc chosen=chosen /> }.into_any()
+}
+
+/// A lazily loaded query window for several servers.
+pub(crate) fn many_servers_document(doc: u32, chosen: Vec<ssmw_domain::RegistrationId>) -> impl IntoView {
+	Suspend::new(async move { many_servers_panel(doc, chosen).await })
+}
+
 /// A lazily loaded permissions page.
 pub(crate) fn permissions_document(
 	doc: u32,

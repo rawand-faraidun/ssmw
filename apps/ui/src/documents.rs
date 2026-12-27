@@ -41,6 +41,10 @@ pub(crate) enum DocKind {
 		/// The Object Explorer folder reloaded once the first run ends (a page's Delete… ran it).
 		reload: Option<ObjectKind>,
 	},
+	/// One script on several servers: these are ticked to begin with.
+	ManyServers {
+		chosen: Vec<ssmw_domain::RegistrationId>,
+	},
 	/// The user's query history.
 	History,
 	/// The user's saved scripts.
@@ -298,7 +302,7 @@ impl DocKind {
 			| Self::AttachDatabase { connection }
 			| Self::Details { connection, .. }
 			| Self::FindObject { connection } => Some(*connection),
-			Self::Home | Self::History | Self::Scripts | Self::Templates | Self::Settings => None,
+			Self::Home | Self::ManyServers { .. } | Self::History | Self::Scripts | Self::Templates | Self::Settings => None,
 		}
 	}
 
@@ -342,7 +346,7 @@ impl DocKind {
 			Self::Credential { .. } | Self::Key { .. } => "key-round",
 			Self::Encryption { .. } => "lock-keyhole",
 			Self::Masking { .. } => "eye",
-			Self::ServerProperties { .. } => "server-cog",
+			Self::ServerProperties { .. } | Self::ManyServers { .. } => "server-cog",
 			Self::LinkedServer { .. } => "link",
 			Self::AgentObject { kind, .. } => match kind {
 				ObjectKind::Alert => "zap",
@@ -613,6 +617,11 @@ impl Documents {
 				reload: None,
 			},
 		);
+	}
+
+	/// Opens a query window that runs its script on several servers.
+	pub(crate) fn open_many_servers(self, chosen: Vec<ssmw_domain::RegistrationId>) {
+		self.push(t!("Several Servers").to_owned(), DocKind::ManyServers { chosen });
 	}
 
 	/// Opens a query window with `text` and runs it once connected.

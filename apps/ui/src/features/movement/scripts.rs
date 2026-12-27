@@ -37,7 +37,7 @@ const COLUMNS: [HeadColumn; 5] = [
 /// Rows of the list shown at once: the filter finds the rest.
 const SHOWN: usize = 500;
 /// What an editor takes without getting slow.
-const WINDOW: usize = 8 << 20;
+pub(super) const WINDOW: usize = 8 << 20;
 /// Text gathered before the browser gets it as one part of a file.
 const PART: usize = 1 << 20;
 

@@ -253,6 +253,9 @@ fn commands(actions: ShellActions) -> Vec<Command> {
 	list.push(command(t!("Query History"), "", move || docs.open_history()));
 	list.push(command(t!("Settings"), "", move || docs.open_settings()));
 	if can_query {
+		list.push(command(t!("New Query on Several Servers"), "", move || {
+			docs.open_many_servers(Vec::new());
+		}));
 		list.push(command(t!("Scripts"), "", move || docs.open_scripts()));
 	}
 	if can_write {

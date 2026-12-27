@@ -7,6 +7,7 @@ pub(crate) mod edit_rows;
 pub(crate) mod editor;
 pub(crate) mod export;
 pub(crate) mod history;
+pub(crate) mod many;
 pub(crate) mod options;
 pub(crate) mod plan;
 pub(crate) mod pretty;

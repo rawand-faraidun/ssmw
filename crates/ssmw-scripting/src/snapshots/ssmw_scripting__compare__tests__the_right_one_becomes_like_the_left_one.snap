@@ -1,0 +1,54 @@
+---
+source: crates/ssmw-scripting/src/compare.rs
+expression: sync.script
+---
+USE [Live];
+GO
+-- dbo.Customer: The values in Fax are lost.
+-- dbo.Old: The table is dropped with its rows.
+DROP VIEW IF EXISTS [dbo].[OldView];
+GO
+SET ANSI_NULLS ON;
+GO
+SET QUOTED_IDENTIFIER ON;
+GO
+CREATE TABLE [dbo].[New] (
+	[Id] int NOT NULL,
+	CONSTRAINT [PK_New] PRIMARY KEY CLUSTERED ([Id] ASC)
+);
+GO
+ALTER SEQUENCE [dbo].[Numbers]
+	INCREMENT BY 2;
+GO
+SET ANSI_NULLS, ANSI_PADDING, ANSI_WARNINGS, ARITHABORT, CONCAT_NULL_YIELDS_NULL, QUOTED_IDENTIFIER ON;
+SET NUMERIC_ROUNDABORT OFF;
+SET XACT_ABORT ON;
+GO
+BEGIN TRY
+	BEGIN TRANSACTION;
+	ALTER TABLE [dbo].[customer] DROP COLUMN [Fax];
+	ALTER TABLE [dbo].[customer] ALTER COLUMN [Name] nvarchar(100) NULL;
+	COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+	IF XACT_STATE() <> 0
+		ROLLBACK TRANSACTION;
+	THROW;
+END CATCH;
+GO
+SET ANSI_NULLS ON;
+GO
+SET QUOTED_IDENTIFIER ON;
+GO
+CREATE FUNCTION [dbo].[Fresh]() RETURNS int AS BEGIN RETURN 1 END
+GO
+SET ANSI_NULLS ON;
+GO
+SET QUOTED_IDENTIFIER ON;
+GO
+ALTER view [dbo].[Names] as -- all
+	select Name, Country from dbo.Customer
+GO
+DROP TABLE IF EXISTS [dbo].[Old];
+GO
+-- Left out: dbo.Email: SSMW doesn't change this kind of object: others may stand on it

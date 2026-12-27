@@ -15,7 +15,7 @@ const LOCALES: &str = "apps/ui/www/locales";
 const SOURCES: [&str; 2] = ["apps/ui/src", "crates/ssmw-ui-kit/src"];
 
 /// Functions of other crates whose strings are shown: the web app translates what they return with `known`.
-const SHOWN: [(&str, &[&str]); 21] = [
+const SHOWN: [(&str, &[&str]); 23] = [
 	("crates/ssmw-domain/src/objects.rs", &["kind_label", "folder_label"]),
 	(
 		"crates/ssmw-domain/src/backup.rs",
@@ -72,6 +72,11 @@ const SHOWN: [(&str, &[&str]); 21] = [
 	("crates/ssmw-domain/src/xevents.rs", &["problems"]),
 	("crates/ssmw-scripting/src/rows.rs", &["no_rows"]),
 	("crates/ssmw-scripting/src/import.rs", &["made"]),
+	(
+		"crates/ssmw-scripting/src/compare.rs",
+		&["same_module", "compare", "sync", "change"],
+	),
+	("crates/ssmw-scripting/src/data.rs", &["new"]),
 	(
 		"crates/ssmw-tabular/src/json.rs",
 		&[
