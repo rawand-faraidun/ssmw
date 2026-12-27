@@ -50,7 +50,7 @@ pub(crate) fn maybe(value: Option<impl Into<String>>) -> Value {
 
 /// A file name from the report and the database, without the characters file systems refuse (nor the trailing dots
 /// and spaces Windows drops), at most 120 characters.
-fn file_name(stem: &str, extension: &str) -> String {
+pub(crate) fn file_name(stem: &str, extension: &str) -> String {
 	let clean: String = stem
 		.chars()
 		.map(|c| {

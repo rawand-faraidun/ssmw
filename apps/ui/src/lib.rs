@@ -24,6 +24,7 @@ mod settings;
 mod updates;
 mod window_handle;
 mod workspace;
+mod zip;
 
 use wasm_bindgen::prelude::wasm_bindgen;
 

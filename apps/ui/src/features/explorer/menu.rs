@@ -17,6 +17,7 @@ use ssmw_ui_kit::{Menu, MenuItem};
 
 use crate::connection::{Api, use_link};
 use crate::documents::{Documents, use_documents};
+use crate::features::movement::Tool;
 use crate::workspace::use_open_servers;
 
 /// Rows "Select Top N Rows" fetches (SSMS's default).
@@ -607,6 +608,23 @@ pub(crate) fn panel(request: MenuRequest) -> AnyView {
 				}
 			}));
 		}
+		if matches!(kind, ObjectKind::Table | ObjectKind::View)
+			&& let (Some(db), Some(schema), Some(name)) = (
+				database.clone(),
+				node.reference.schema.clone(),
+				node.reference.name.clone(),
+			) {
+			if can_write && kind == ObjectKind::Table {
+				let (db, table) = (db.clone(), Some((schema.clone(), name.clone())));
+				items.push(MenuItem::new("file-input", t!("Import Data…"), move || {
+					docs.open_movement(connection, db.clone(), Tool::Import { table: table.clone() });
+				}));
+			}
+			items.push(MenuItem::new("download", t!("Export Data…"), move || {
+				let (schema, name) = (schema.clone(), name.clone());
+				docs.open_movement(connection, db.clone(), Tool::Export { schema, name });
+			}));
+		}
 		// Readers may look at it.
 		if kind == ObjectKind::Table {
 			let r = node.reference.clone();
@@ -892,6 +910,25 @@ pub(crate) fn panel(request: MenuRequest) -> AnyView {
 						docs.open_database_properties(connection, db);
 					}
 				}),
+				MenuItem::new("workflow", t!("Database Diagram"), move || {
+					if let Some(db) = db.get_value() {
+						docs.open_movement(connection, db, Tool::Diagram);
+					}
+				}),
+				MenuItem::new("file-code", t!("Generate Scripts…"), move || {
+					if let Some(db) = db.get_value() {
+						docs.open_movement(connection, db, Tool::Scripts);
+					}
+				}),
+			]);
+			if can_write {
+				items.push(MenuItem::new("file-input", t!("Import Data…"), move || {
+					if let Some(db) = db.get_value() {
+						docs.open_movement(connection, db, Tool::Import { table: None });
+					}
+				}));
+			}
+			items.extend([
 				MenuItem::sub("wrench", t!("Tasks"), database_tasks(docs, connection, db, on_premises)),
 				MenuItem::new("pencil", t!("Rename…"), move || {
 					if let Some(db) = db.get_value() {

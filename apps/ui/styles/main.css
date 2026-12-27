@@ -7111,6 +7111,7 @@
 	}
 
 	.move-page tbody th {
+		border-block-end-color: var(--line);
 		background: none;
 		font-weight: 400;
 		text-align: var(--start);
@@ -7150,5 +7151,195 @@
 		.securables {
 			grid-template-columns: minmax(0, 1fr);
 		}
+	}
+}
+
+/* A database's diagram: the sheet takes what the tab has. */
+@layer components {
+	.diagram-page {
+		display: grid;
+		grid-template-rows: auto minmax(0, 1fr);
+		height: 100%;
+	}
+
+	.diagram-toolbar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.04rem 0.1rem;
+		padding: 0.05rem 0.12rem;
+		border-bottom: 1px solid var(--line);
+		background: var(--leaf2);
+	}
+
+	.diagram-toolbar label {
+		display: flex;
+		align-items: center;
+		gap: 0.06rem;
+		color: var(--ink2);
+	}
+
+	.diagram-zoom {
+		display: inline-flex;
+		align-items: center;
+	}
+
+	.diagram-body {
+		display: flex;
+		min-height: 0;
+	}
+
+	.diagram-list {
+		display: flex;
+		flex: none;
+		flex-direction: column;
+		gap: 0.08rem;
+		width: 2.4rem;
+		padding: 0.1rem;
+		border-inline-end: 1px solid var(--line);
+		background: var(--leaf);
+	}
+
+	.diagram-list ul {
+		flex: 1;
+		min-height: 0;
+		margin: 0;
+		padding: 0;
+		overflow: auto;
+		list-style: none;
+	}
+
+	.diagram-list li label {
+		overflow: hidden;
+		padding-block: 0.02rem;
+		white-space: nowrap;
+	}
+
+	.diagram-list li bdi {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.diagram-sheet {
+		flex: 1;
+		min-width: 0;
+		overflow: auto;
+		background: var(--desk);
+		cursor: grab;
+		direction: ltr;
+	}
+
+	.diagram-sheet:active {
+		cursor: grabbing;
+	}
+
+	.diagram-sheet svg {
+		display: block;
+		font-size: 12px;
+		user-select: none;
+	}
+
+	.diagram-sheet text {
+		fill: var(--ink);
+	}
+
+	.diagram-box {
+		fill: var(--leaf);
+		stroke: var(--line3);
+	}
+
+	.diagram-head {
+		fill: var(--soft);
+		stroke: var(--line3);
+	}
+
+	.diagram-sheet .diagram-title {
+		font-weight: 600;
+	}
+
+	.diagram-sheet .diagram-mark {
+		fill: var(--accent-text);
+		font-size: 9px;
+		font-weight: 600;
+	}
+
+	.diagram-sheet .diagram-type {
+		fill: var(--ink3);
+	}
+
+	.diagram-table {
+		cursor: move;
+		outline: none;
+		touch-action: none;
+	}
+
+	.diagram-table.is-active .diagram-head {
+		fill: var(--soft2);
+	}
+
+	.diagram-table:focus-visible .diagram-box,
+	.diagram-table.is-active .diagram-box {
+		stroke: var(--focus);
+		stroke-width: 2;
+	}
+
+	.diagram-line {
+		fill: none;
+		stroke: var(--ink3);
+	}
+
+	.diagram-line.is-disabled {
+		stroke-dasharray: 4 3;
+	}
+
+	.diagram-line.is-active {
+		stroke: var(--focus);
+		stroke-width: 2;
+	}
+}
+
+/* Import Data. */
+@layer components {
+	.import-options {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.12rem;
+	}
+
+	.import-options > label {
+		flex: 0 1 2rem;
+	}
+
+	.import-options input.one-sign {
+		width: 0.6rem;
+		text-align: center;
+	}
+
+	.import-preview {
+		max-height: 2.6rem;
+	}
+
+	.import-preview td {
+		max-width: 2.4rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.move-page .import-preview tr > :first-child {
+		width: 0.6rem;
+	}
+
+	.move-page .import-there tr > :first-child {
+		width: auto;
+	}
+
+	.move-page .import-there select {
+		width: 2rem;
+	}
+
+	/* Not a field with its label above. */
+	.page-form label.button-like {
+		display: inline-flex;
 	}
 }

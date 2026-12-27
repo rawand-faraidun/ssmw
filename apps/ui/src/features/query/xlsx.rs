@@ -1,12 +1,12 @@
 //! "Save as… Excel": a result set as an `.xlsx` workbook built in the browser — one sheet, a bold, frozen header
-//! row, numbers as numbers and everything else as text. The zip is written without compression (no deflate code in
-//! the page); spreadsheet programs open it as usual.
+//! row, numbers as numbers and everything else as text.
 
 use std::fmt::Write as _;
 
-use ssmw_domain::query::{Cell, TextKind};
+use ssmw_domain::query::{Cell, Column, RowBatch, TextKind};
 
 use crate::features::query::results::{Grid, cell_text};
+use crate::zip::{ZipFile, zip};
 
 /// Rows a sheet holds (Excel's limit, header included).
 pub(crate) const MAX_ROWS: usize = 1_048_576;
@@ -67,110 +67,162 @@ fn cell(out: &mut String, value: Cell<'_>) {
 	}
 }
 
-/// The worksheet: header row, then the rows the browser holds (at most [`MAX_ROWS`] in all).
-fn sheet(grid: &Grid) -> String {
-	let mut out = String::from(
-		r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetData><row>"#,
-	);
-	for (i, c) in grid.columns.iter().enumerate() {
-		let name = if c.name.is_empty() {
-			format!("Column{}", i + 1)
+const SHEET: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetData>"#;
+const SHEET_END: &str = "</sheetData></worksheet>";
+
+/// What a sheet begins with: the names of the columns.
+fn sheet_start(out: &mut String, columns: &[Column]) {
+	out.push_str(SHEET);
+	out.push_str("<row>");
+	for (i, c) in columns.iter().enumerate() {
+		if c.name.is_empty() {
+			text_cell(out, &format!("Column{}", i + 1), 1);
 		} else {
-			c.name.clone()
-		};
-		text_cell(&mut out, &name, 1);
+			text_cell(out, &c.name, 1);
+		}
 	}
 	out.push_str("</row>");
+}
+
+fn row<'a>(out: &mut String, cells: impl Iterator<Item = Cell<'a>>) {
+	out.push_str("<row>");
+	cells.for_each(|c| cell(out, c));
+	out.push_str("</row>");
+}
+
+/// The worksheet: header row, then the rows the browser holds (at most [`MAX_ROWS`] in all).
+fn sheet(grid: &Grid) -> String {
+	let mut out = String::new();
+	sheet_start(&mut out, &grid.columns);
 	for r in 0..grid.loaded.min(MAX_ROWS - 1) {
-		out.push_str("<row>");
-		for c in 0..grid.columns.len() {
-			cell(&mut out, grid.cell(r, c));
-		}
-		out.push_str("</row>");
+		row(&mut out, (0..grid.columns.len()).map(|c| grid.cell(r, c)));
 	}
-	out.push_str("</sheetData></worksheet>");
+	out.push_str(SHEET_END);
 	out
 }
 
-const CONTENT_TYPES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>"#;
+/// The parts every workbook has: what is in it, for so many sheets.
+fn about(sheets: usize) -> [(&'static str, String); 5] {
+	const HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+	let each = |with: &dyn Fn(usize) -> String| (1..=sheets).map(with).collect::<String>();
+	let types = each(&|n| {
+		format!(
+			r#"<Override PartName="/xl/worksheets/sheet{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#
+		)
+	});
+	let names = each(&|n| {
+		let name = if n == 1 {
+			"Results".to_owned()
+		} else {
+			format!("Results {n}")
+		};
+		format!(r#"<sheet name="{name}" sheetId="{n}" r:id="rId{n}"/>"#)
+	});
+	let places = each(&|n| {
+		format!(
+			r#"<Relationship Id="rId{n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{n}.xml"/>"#
+		)
+	});
+	[
+		(
+			"[Content_Types].xml",
+			format!(
+				r#"{HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>{types}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>"#
+			),
+		),
+		("_rels/.rels", RELS.to_owned()),
+		(
+			"xl/workbook.xml",
+			format!(
+				r#"{HEAD}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>{names}</sheets></workbook>"#
+			),
+		),
+		(
+			"xl/_rels/workbook.xml.rels",
+			format!(
+				r#"{HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{places}<Relationship Id="rId{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
+				sheets + 1
+			),
+		),
+		("xl/styles.xml", STYLES.to_owned()),
+	]
+}
+
 const RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
-const WORKBOOK: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Results" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
-const WORKBOOK_RELS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
 /// Style 0: plain; style 1: bold (the header).
 const STYLES: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>"#;
-
-/// CRC-32 (IEEE), as zip wants it.
-fn crc32(bytes: &[u8]) -> u32 {
-	let mut crc = !0_u32;
-	for &b in bytes {
-		crc ^= u32::from(b);
-		for _ in 0..8 {
-			crc = if crc & 1 == 1 {
-				(crc >> 1) ^ 0xEDB8_8320
-			} else {
-				crc >> 1
-			};
-		}
-	}
-	!crc
-}
-
-/// A zip of stored (uncompressed) files. `None` past the 4 GiB a zip without its 64-bit extension can hold.
-fn zip(files: &[(&str, &[u8])]) -> Option<Vec<u8>> {
-	let mut out = Vec::new();
-	let mut central = Vec::new();
-	for (name, data) in files {
-		let offset = u32::try_from(out.len()).ok()?;
-		let size = u32::try_from(data.len()).ok()?;
-		let name_len = u16::try_from(name.len()).ok()?;
-		let crc = crc32(data);
-		// Local header: signature, version 2.0, no flags, stored, no time, CRC, sizes, name.
-		out.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
-		out.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0]);
-		out.extend_from_slice(&crc.to_le_bytes());
-		out.extend_from_slice(&size.to_le_bytes());
-		out.extend_from_slice(&size.to_le_bytes());
-		out.extend_from_slice(&name_len.to_le_bytes());
-		out.extend_from_slice(&0_u16.to_le_bytes());
-		out.extend_from_slice(name.as_bytes());
-		out.extend_from_slice(data);
-		// Central directory entry.
-		central.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
-		central.extend_from_slice(&[20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0]);
-		central.extend_from_slice(&crc.to_le_bytes());
-		central.extend_from_slice(&size.to_le_bytes());
-		central.extend_from_slice(&size.to_le_bytes());
-		central.extend_from_slice(&name_len.to_le_bytes());
-		central.extend_from_slice(&[0; 12]);
-		central.extend_from_slice(&offset.to_le_bytes());
-		central.extend_from_slice(name.as_bytes());
-	}
-	let at = u32::try_from(out.len()).ok()?;
-	let count = u16::try_from(files.len()).ok()?;
-	let central_len = u32::try_from(central.len()).ok()?;
-	out.extend_from_slice(&central);
-	out.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
-	out.extend_from_slice(&[0; 4]);
-	out.extend_from_slice(&count.to_le_bytes());
-	out.extend_from_slice(&count.to_le_bytes());
-	out.extend_from_slice(&central_len.to_le_bytes());
-	out.extend_from_slice(&at.to_le_bytes());
-	out.extend_from_slice(&[0; 2]);
-	u32::try_from(out.len()).ok()?;
-	Some(out)
-}
 
 /// The workbook, or `None` when it would be too large for a zip.
 pub(crate) fn workbook(grid: &Grid) -> Option<Vec<u8>> {
 	let sheet = sheet(grid);
-	zip(&[
-		("[Content_Types].xml", CONTENT_TYPES.as_bytes()),
-		("_rels/.rels", RELS.as_bytes()),
-		("xl/workbook.xml", WORKBOOK.as_bytes()),
-		("xl/_rels/workbook.xml.rels", WORKBOOK_RELS.as_bytes()),
-		("xl/styles.xml", STYLES.as_bytes()),
-		("xl/worksheets/sheet1.xml", sheet.as_bytes()),
-	])
+	let about = about(1);
+	let mut files: Vec<(&str, &[u8])> = about.iter().map(|(name, text)| (*name, text.as_bytes())).collect();
+	files.push(("xl/worksheets/sheet1.xml", sheet.as_bytes()));
+	zip(&files)
+}
+
+/// A workbook that is written while its rows are read. Rows that don't fit on a sheet go on with the next one.
+pub(crate) struct WorkbookFile {
+	zip: ZipFile,
+	columns: Vec<Column>,
+	text: String,
+	sheets: usize,
+	/// On the sheet in work, with the header.
+	rows: usize,
+}
+
+impl WorkbookFile {
+	pub(crate) fn new(columns: Vec<Column>) -> Self {
+		let mut file = Self {
+			zip: ZipFile::new(),
+			columns,
+			text: String::new(),
+			sheets: 0,
+			rows: 0,
+		};
+		file.next_sheet();
+		file
+	}
+
+	fn flush(&mut self) {
+		self.zip.add(self.text.as_bytes());
+		self.text.clear();
+	}
+
+	fn next_sheet(&mut self) {
+		if self.sheets > 0 {
+			self.text.push_str(SHEET_END);
+			self.flush();
+		}
+		self.sheets += 1;
+		self.rows = 1;
+		self.zip.file(&format!("xl/worksheets/sheet{}.xml", self.sheets));
+		sheet_start(&mut self.text, &self.columns);
+	}
+
+	pub(crate) fn rows(&mut self, batch: &RowBatch) {
+		for r in 0..batch.len() {
+			if self.rows == MAX_ROWS {
+				self.next_sheet();
+			}
+			self.rows += 1;
+			row(&mut self.text, (0..self.columns.len()).map(|c| batch.cell(r, c)));
+			if self.text.len() >= 1 << 20 {
+				self.flush();
+			}
+		}
+	}
+
+	/// The parts to save; `None`: too large for a zip.
+	pub(crate) fn finish(mut self) -> Option<js_sys::Array> {
+		self.text.push_str(SHEET_END);
+		self.flush();
+		for (name, text) in about(self.sheets) {
+			self.zip.file(name);
+			self.zip.add(text.as_bytes());
+		}
+		self.zip.finish()
+	}
 }
 
 #[cfg(test)]
@@ -178,11 +230,6 @@ mod tests {
 	use ssmw_domain::query::{Column, RowBatch, Value};
 
 	use super::*;
-
-	#[test]
-	fn crc_matches_the_standard_check_value() {
-		assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
-	}
 
 	#[test]
 	fn cells_keep_numbers_exact_and_text_safe() {

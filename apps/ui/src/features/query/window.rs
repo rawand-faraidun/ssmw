@@ -419,7 +419,14 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 	let results_hidden = RwSignal::new(false);
 
 	spawn_local(async move {
-		match api.call(QueryCall::Open { connection, database }).await {
+		match api
+			.call(QueryCall::Open {
+				connection,
+				database,
+				quiet: false,
+			})
+			.await
+		{
 			Ok(Reply::QueryOpened { query, database, spid }) => {
 				// The window was closed meanwhile: nobody else knows of this connection.
 				if session.try_get_untracked().is_none() {

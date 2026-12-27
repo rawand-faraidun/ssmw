@@ -65,6 +65,11 @@ pub(crate) fn csv_name(name: &str) -> String {
 	field(&harmless(name.to_owned()), ',')
 }
 
+/// A text in a CSV file as it is, for programs that read data and not for spreadsheets.
+pub(crate) fn csv_exact(text: &str) -> String {
+	field(text, ',')
+}
+
 /// A value in a CSV file; numbers are left alone.
 pub(crate) fn csv_cell(cell: Cell<'_>) -> String {
 	let text = cell_text(cell);
@@ -130,30 +135,38 @@ fn json_string(out: &mut String, s: &str) {
 	out.push('"');
 }
 
-/// An array of objects keyed by column name; exact numerics stay strings so no precision is lost.
+/// A row as an object keyed by column name; exact numerics stay strings so no precision is lost.
+pub(crate) fn json_row<'a>(out: &mut String, names: impl Iterator<Item = &'a str>, cell: impl Fn(usize) -> Cell<'a>) {
+	out.push('{');
+	for (c, name) in names.enumerate() {
+		if c > 0 {
+			out.push_str(", ");
+		}
+		json_string(out, name);
+		out.push_str(": ");
+		match cell(c) {
+			Cell::Null => out.push_str("null"),
+			Cell::Bool(b) => out.push_str(if b { "true" } else { "false" }),
+			Cell::Int(n) => {
+				let _ = write!(out, "{n}");
+			}
+			Cell::Float(f) if f.is_finite() => {
+				let _ = write!(out, "{f}");
+			}
+			other => json_string(out, &cell_text(other)),
+		}
+	}
+	out.push('}');
+}
+
+/// An array of objects.
 fn json(grid: &Grid) -> String {
 	let mut out = String::from("[");
 	for r in 0..grid.loaded {
-		out.push_str(if r == 0 { "\n  {" } else { ",\n  {" });
-		for (c, column) in grid.columns.iter().enumerate() {
-			if c > 0 {
-				out.push_str(", ");
-			}
-			json_string(&mut out, &column.name);
-			out.push_str(": ");
-			match grid.cell(r, c) {
-				Cell::Null => out.push_str("null"),
-				Cell::Bool(b) => out.push_str(if b { "true" } else { "false" }),
-				Cell::Int(n) => {
-					let _ = write!(out, "{n}");
-				}
-				Cell::Float(f) if f.is_finite() => {
-					let _ = write!(out, "{f}");
-				}
-				other => json_string(&mut out, &cell_text(other)),
-			}
-		}
-		out.push('}');
+		out.push_str(if r == 0 { "\n  " } else { ",\n  " });
+		json_row(&mut out, grid.columns.iter().map(|c| c.name.as_str()), |c| {
+			grid.cell(r, c)
+		});
 	}
 	out.push_str(if grid.loaded == 0 { "]\n" } else { "\n]\n" });
 	out
@@ -167,7 +180,7 @@ pub(crate) fn literal(cell: Cell<'_>) -> String {
 		Cell::Int(n) => n.to_string(),
 		Cell::Float(f) => f.to_string(),
 		Cell::Text(TextKind::Decimal, s) => s.to_owned(),
-		Cell::Text(_, s) => ssmw_tsql::quote_string(s),
+		Cell::Text(_, s) => ssmw_tsql::quote_text(s),
 		binary @ Cell::Binary(_) => cell_text(binary),
 	}
 }

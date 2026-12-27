@@ -21,6 +21,7 @@ serde = { workspace = true }
 ssmw-domain = { workspace = true }
 ssmw-protocol = { workspace = true }
 ssmw-scripting = { workspace = true }
+ssmw-tabular = { workspace = true }
 ssmw-tsql = { workspace = true }
 ssmw-ui-kit = { workspace = true }
 wasm-bindgen = { workspace = true }
@@ -29,6 +30,7 @@ web-sys = { workspace = true, features = [
 	"BinaryType",
 	"Blob",
 	"BlobPropertyBag",
+	"CanvasRenderingContext2d",
 	"ClipboardEvent",
 	"CloseEvent",
 	"CssStyleDeclaration",
@@ -41,8 +43,10 @@ web-sys = { workspace = true, features = [
 	"FileList",
 	"Headers",
 	"HtmlAnchorElement",
+	"HtmlCanvasElement",
 	"HtmlDocument",
 	"HtmlElement",
+	"HtmlImageElement",
 	"HtmlInputElement",
 	"HtmlSelectElement",
 	"HtmlTextAreaElement",
@@ -56,12 +60,15 @@ web-sys = { workspace = true, features = [
 	"NotificationPermission",
 	"PointerEvent",
 	"ProgressEvent",
+	"ReadableStream",
 	"Request",
 	"RequestInit",
 	"Response",
 	"ScrollIntoViewOptions",
 	"ScrollLogicalPosition",
 	"Storage",
+	"TextDecodeOptions",
+	"TextDecoder",
 	"Url",
 	"WebSocket",
 	"Window",

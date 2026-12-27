@@ -231,6 +231,12 @@ pub(crate) enum DocKind {
 		schema: String,
 		name: Option<String>,
 	},
+	/// A page that takes structure or rows somewhere else.
+	Movement {
+		connection: ConnectionId,
+		database: String,
+		tool: crate::features::movement::Tool,
+	},
 	/// The permissions of a principal, or on a securable, in a database or (`None`) on the server.
 	Permissions {
 		connection: ConnectionId,
@@ -272,6 +278,7 @@ impl DocKind {
 			| Self::Schema { connection, .. }
 			| Self::MoveObjects { connection, .. }
 			| Self::TableDesign { connection, .. }
+			| Self::Movement { connection, .. }
 			| Self::Permissions { connection, .. }
 			| Self::Credential { connection, .. }
 			| Self::Key { connection, .. }
@@ -330,6 +337,7 @@ impl DocKind {
 			Self::Role { .. } => "users",
 			Self::Schema { .. } | Self::MoveObjects { .. } => "layers",
 			Self::TableDesign { .. } => "table-2",
+			Self::Movement { tool, .. } => tool.icon(),
 			Self::Permissions { .. } => "shield-check",
 			Self::Credential { .. } | Self::Key { .. } => "key-round",
 			Self::Encryption { .. } => "lock-keyhole",
@@ -1382,6 +1390,18 @@ impl Documents {
 		if let Some(id) = found {
 			self.close(id);
 		}
+	}
+
+	/// Opens Generate Scripts and its like.
+	pub(crate) fn open_movement(self, connection: ConnectionId, database: String, tool: crate::features::movement::Tool) {
+		self.push(
+			tool.title(&database),
+			DocKind::Movement {
+				connection,
+				database,
+				tool,
+			},
+		);
 	}
 
 	fn table_design_title(schema: &str, name: Option<&str>) -> String {

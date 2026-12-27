@@ -310,6 +310,25 @@ pub(crate) fn table_design_document(
 	Suspend::new(async move { table_design_panel(doc, connection, database, schema, name).await })
 }
 
+/// Generate Scripts and its like.
+#[lazy]
+fn movement_panel(
+	connection: ssmw_protocol::ConnectionId,
+	database: String,
+	tool: crate::features::movement::Tool,
+) -> AnyView {
+	crate::features::movement::page(connection, database, tool)
+}
+
+/// A lazily loaded page of these.
+pub(crate) fn movement_document(
+	connection: ssmw_protocol::ConnectionId,
+	database: String,
+	tool: crate::features::movement::Tool,
+) -> impl IntoView {
+	Suspend::new(async move { movement_panel(connection, database, tool).await })
+}
+
 /// A lazily loaded permissions page.
 pub(crate) fn permissions_document(
 	doc: u32,

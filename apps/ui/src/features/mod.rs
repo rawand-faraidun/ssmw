@@ -5,6 +5,7 @@ pub(crate) mod backup;
 pub(crate) mod design;
 pub(crate) mod explorer;
 pub(crate) mod monitoring;
+pub(crate) mod movement;
 pub(crate) mod query;
 pub(crate) mod servers;
 pub(crate) mod settings;

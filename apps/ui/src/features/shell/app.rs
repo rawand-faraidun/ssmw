@@ -863,6 +863,9 @@ fn DocumentPanels(docs: Documents) -> impl IntoView {
 					DocKind::TableDesign { connection, database, schema, name } => {
 						crate::lazy::table_design_document(doc.id, connection, database, schema, name).into_any()
 					}
+					DocKind::Movement { connection, database, tool } => {
+						crate::lazy::movement_document(connection, database, tool).into_any()
+					}
 					DocKind::Permissions { connection, database, subject } => {
 						crate::lazy::permissions_document(doc.id, connection, database, subject).into_any()
 					}

@@ -427,6 +427,66 @@ data file and the others picked on the server (or makes a new log file for a dat
 a name and an owner. SQL Server's own databases, databases in an availability group, mirrored, published or with
 snapshots can't be taken offline, renamed, detached or deleted; Azure has no offline, detach or attach.
 
+### Database diagrams
+
+**Database Diagram** on a database draws its tables and the foreign keys between them. A line starts at the column that
+points and ends at the one it points at: a crow's foot where many rows can be, a bar where there is one, a circle when the
+column may be NULL; a dashed line is a key that is turned off.
+
+- With more than 60 tables, those with the most keys show first. The list on the left ticks others, **Add its neighbours**
+  those beside the chosen table. **Columns** shows all, only those in keys, or none.
+- Drag a table, or use the arrow keys (with Shift one pixel at a time). Drag the sheet to move around, Ctrl+wheel zooms, **Fit** shows
+  everything, **Arrange** finds new places. Enter or a double-click opens the table's designer; Delete takes the table off the
+  diagram, never out of the database.
+- **SVG** and **PNG** save the picture. Which tables show, and where, is remembered for each server and database in this
+  browser (or by the app). Diagrams made in SSMS aren't read.
+
+### Generate Scripts
+
+**Generate Scripts…** on a database writes a script that makes it again: all of it, or the objects ticked in the list
+(by kind, by name, one by one).
+
+- **Structure**, **Structure and rows** or only **Rows**. Indexes, foreign keys, permissions, descriptions, and
+  filegroups with partitions can be left out; without the last one, everything goes to the default filegroup of the new
+  database.
+- **Only what isn't there yet** leaves existing objects alone (and tables that have rows); **Drop everything first**
+  drops the ticked objects, with their rows, before it makes them. To script into a database of another name, turn off
+  **Begin with USE** and run the script there.
+- The script goes into a query window, one `.sql` file, or a `.zip` with a file for each object, for source control.
+  The page can be used again right away, and **Cancel** stops a long one.
+- Everything comes in an order that runs: users, roles and schemas, types, tables, functions, views and procedures by
+  what needs what, then the rows, foreign keys, triggers, role members and permissions. Rows are `INSERT` statements of up to
+  1,000 rows; computed, generated and `rowversion` columns are SQL Server's own to fill.
+- What can't be scripted is named at the end of the script and on the page, with the reason: encrypted modules, CLR
+  modules, rows of columns that are always encrypted. Logins, jobs, row-level security policies, full-text
+  indexes and the database's own options aren't part of the script.
+
+### Import Data
+
+**Import Data…** on a database puts the rows of a file into a new table, or into one that is there; on a table, into that
+one. The file is read in the page itself, never kept by SSMW.
+
+- **Files**: CSV and other text with separators (of any size), JSON (a list of objects, or an object on each line) and
+  Excel workbooks (`.xlsx`), these two up to 200 MB.
+- SSMW finds the encoding, the separator and whether the first row has the names; what it got wrong can be changed. The
+  first rows show, and the types of a new table's columns come from *all* values of the file: `0123` stays text, a column
+  with `1.5` in the last row is a `decimal`.
+- **Existing table**: each column gets the column of the file with the same name (`Customer Id` fits `customer_id`), or
+  the one you choose. Values for an `IDENTITY` column are kept. **Delete the rows that are there first** replaces them.
+- **Dates and decimals**: a file says `1/2/2026` and doesn't say which number is the day. SSMW looks at the whole column, and
+  tells you when it can't know. Then choose it under *Values*.
+- **All or nothing**: the rows go into a temporary table first, where SQL Server converts them; then one transaction moves
+  them all. Rows that SQL Server refuses are listed with their line and the reason, and can be saved as CSV. *Rows that may
+  be left out* says how many of them are acceptable; with one more, nothing is imported.
+
+The account needs the permission to insert into the table (and to create one). Triggers and constraints work as for any
+other insert.
+
+### Export Data
+
+**Export Data…** on a table or a view saves all of its rows as CSV, an Excel workbook, JSON or (tables) an `INSERT` script,
+without showing them first. Choose the columns to take. An Excel sheet holds 1,048,576 rows: more go on with the next sheet.
+
 ### Logins
 
 **New Login…** on the *Logins* folder and **Properties** on a login open the Login page (SSMS: Login - New / Login
