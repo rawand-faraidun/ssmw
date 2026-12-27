@@ -1,5 +1,5 @@
 //! Script As CREATE / DROP for the objects SSMW scripts on the server's side: logins and users (see
-//! [`crate::principal`]), schemas, synonyms, sequences, alias types, roles and Agent jobs — written like SSMS's
+//! [`crate::principal`]), schemas, synonyms, sequences, types, roles and Agent jobs — written like SSMS's
 //! Script As.
 
 use std::fmt::Write as _;
@@ -52,7 +52,7 @@ GO
 		ScriptFacts::Schema(s) => schema(s)?,
 		ScriptFacts::Synonym(s) => synonym(s)?,
 		ScriptFacts::Sequence(s) => sequence(s)?,
-		ScriptFacts::Type(t) => alias_type(t)?,
+		ScriptFacts::Type(t) => user_type(t)?,
 		ScriptFacts::Role(r) => role(r)?,
 		ScriptFacts::Columns(_) | ScriptFacts::Procedure(_) => {
 			return Err(ObjectScriptError::Unsupported(
@@ -168,7 +168,13 @@ fn sequence(s: &SequenceDefinition) -> Result<DropCreate, ObjectScriptError> {
 	Ok((format!("DROP SEQUENCE IF EXISTS {name};"), create))
 }
 
-fn alias_type(t: &TypeDefinition) -> Result<DropCreate, ObjectScriptError> {
+fn user_type(t: &TypeDefinition) -> Result<DropCreate, ObjectScriptError> {
+	if let (Some(table), None) = (&t.table, &t.unsupported) {
+		return Ok((
+			format!("DROP TYPE IF EXISTS {};", two_part(&t.schema, &t.name)?),
+			crate::table::create_table_type(&t.schema, &t.name, table)?,
+		));
+	}
 	let (Some(base), None) = (&t.base, &t.unsupported) else {
 		return Err(ObjectScriptError::Unsupported(
 			t.unsupported.clone().unwrap_or_else(|| format!("the type {}", t.name)),
@@ -261,23 +267,24 @@ mod tests {
 			name: "Email".into(),
 			base: Some("nvarchar(320)".into()),
 			nullable: true,
+			table: None,
 			unsupported: None,
 		});
 		assert_eq!(
 			script_object(&email, ScriptAction::Create, None).expect("type"),
 			"CREATE TYPE [dbo].[Email] FROM nvarchar(320) NULL;\nGO\n"
 		);
-		let table_type = ScriptFacts::Type(TypeDefinition {
+		let clr = ScriptFacts::Type(TypeDefinition {
 			base: None,
-			unsupported: Some("user-defined table types".into()),
+			unsupported: Some("CLR types (they come from an assembly)".into()),
 			..match email {
 				ScriptFacts::Type(t) => t,
 				_ => unreachable!(),
 			}
 		});
 		assert_eq!(
-			script_object(&table_type, ScriptAction::Create, None).map_err(|e| e.to_string()),
-			Err("SSMW can't script user-defined table types.".to_owned())
+			script_object(&clr, ScriptAction::Create, None).map_err(|e| e.to_string()),
+			Err("SSMW can't script CLR types (they come from an assembly).".to_owned())
 		);
 		let role = RoleDefinition {
 			name: "auditors".into(),

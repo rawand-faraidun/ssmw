@@ -253,9 +253,7 @@ async fn script_facts(session: &mut dyn SqlSession, node: &ObjectRef) -> Result<
 		K::Sequence => (include_str!("../sql/script/sequence.sql"), false, |s| {
 			first_row(s).and_then(sequence_row)
 		}),
-		K::Type => (include_str!("../sql/script/type.sql"), false, |s| {
-			first_row(s).and_then(type_row)
-		}),
+		K::Type => (include_str!("../sql/script/type.sql"), false, type_facts),
 		K::Table | K::View => (include_str!("../sql/script/columns.sql"), false, columns_facts),
 		K::StoredProcedure => (include_str!("../sql/script/parameters.sql"), false, procedure_facts),
 		_ => {
@@ -281,7 +279,7 @@ async fn script_facts(session: &mut dyn SqlSession, node: &ObjectRef) -> Result<
 		} else {
 			"@name sysname"
 		};
-		run_in_database(session, database, &Plan { sql, declare, params }, MAX_SCRIPT_ROWS).await?
+		read_in_database(session, database, &Plan { sql, declare, params }, MAX_SCRIPT_ROWS).await?
 	};
 	Ok(parse(&sets))
 }
@@ -483,9 +481,11 @@ fn sequence_row(row: Row<'_>) -> Option<ScriptFacts> {
 	}))
 }
 
-fn type_row(row: Row<'_>) -> Option<ScriptFacts> {
-	let unsupported = if row.flag("is_table_type") {
-		Some("user-defined table types".to_owned())
+fn type_facts(sets: &[Rows]) -> Option<ScriptFacts> {
+	let row = first_row(sets)?;
+	let is_table = row.flag("is_table_type");
+	let unsupported = if is_table {
+		row.text("unsupported")
 	} else if row.flag("is_assembly_type") {
 		Some("CLR types (they come from an assembly)".to_owned())
 	} else if row.flag("bound") {
@@ -493,27 +493,33 @@ fn type_row(row: Row<'_>) -> Option<ScriptFacts> {
 	} else {
 		None
 	};
-	let base = row.text("base_name").filter(|_| unsupported.is_none()).map(|b| {
-		let length = int_of(row, "max_length").unwrap_or_default();
-		let size = |n: i64| if length == -1 { "max".to_owned() } else { n.to_string() };
-		match b.as_str() {
-			"varchar" | "char" | "varbinary" | "binary" => format!("{b}({})", size(length)),
-			"nvarchar" | "nchar" => format!("{b}({})", size(length / 2)),
-			"decimal" | "numeric" => format!(
-				"{b}({}, {})",
-				int_of(row, "precision").unwrap_or_default(),
-				int_of(row, "scale").unwrap_or_default()
-			),
-			"datetime2" | "time" | "datetimeoffset" => format!("{b}({})", int_of(row, "scale").unwrap_or_default()),
-			"float" => format!("{b}({})", int_of(row, "precision").unwrap_or(53)),
-			_ => b,
-		}
-	});
+	let table = (is_table && unsupported.is_none())
+		.then(|| Box::new(table::assemble_type(row.flag("is_memory_optimized"), &sets[1..])));
+	let base = row
+		.text("base_name")
+		.filter(|_| !is_table && unsupported.is_none())
+		.map(|b| {
+			let length = int_of(row, "max_length").unwrap_or_default();
+			let size = |n: i64| if length == -1 { "max".to_owned() } else { n.to_string() };
+			match b.as_str() {
+				"varchar" | "char" | "varbinary" | "binary" => format!("{b}({})", size(length)),
+				"nvarchar" | "nchar" => format!("{b}({})", size(length / 2)),
+				"decimal" | "numeric" => format!(
+					"{b}({}, {})",
+					int_of(row, "precision").unwrap_or_default(),
+					int_of(row, "scale").unwrap_or_default()
+				),
+				"datetime2" | "time" | "datetimeoffset" => format!("{b}({})", int_of(row, "scale").unwrap_or_default()),
+				"float" => format!("{b}({})", int_of(row, "precision").unwrap_or(53)),
+				_ => b,
+			}
+		});
 	Some(ScriptFacts::Type(TypeDefinition {
 		schema: row.text("schema_name")?,
 		name: row.text("name")?,
 		base,
 		nullable: row.flag("is_nullable"),
+		table,
 		unsupported,
 	}))
 }
@@ -692,6 +698,31 @@ async fn run_in_database(
 	session.query(&batch, &hop, max_rows).await
 }
 
+/// How often a read is tried when SQL Server picks it as the victim of a deadlock.
+const READ_TRIES: u32 = 3;
+
+/// Whether to read again after `result`: the catalog is locked for a moment by whoever changes it.
+fn reads_again<T>(result: &Result<T>, tried: u32) -> bool {
+	tried < READ_TRIES && matches!(result, Err(Error::Sql { number: 1205, .. }))
+}
+
+/// [`run_in_database`] for what only reads: tried again after a deadlock.
+async fn read_in_database(
+	session: &mut dyn SqlSession,
+	database: &str,
+	plan: &Plan,
+	max_rows: usize,
+) -> Result<Vec<Rows>> {
+	let mut tried = 1;
+	loop {
+		let result = run_in_database(session, database, plan, max_rows).await;
+		if !reads_again(&result, tried) {
+			return result;
+		}
+		tried += 1;
+	}
+}
+
 /// SQL Server errors that just mean "you can't see this" — the folder shows empty instead of failing.
 fn is_permission_error(err: &Error) -> bool {
 	matches!(
@@ -811,14 +842,21 @@ impl ObjectBrowser for MssqlBrowser {
 		let result = match scope {
 			Scope::Server => {
 				let params: Vec<(&str, SqlParam)> = plan.params.iter().map(|(n, v)| (*n, v.clone())).collect();
-				session.query(plan.sql, &params, MAX_NODES).await
+				let mut tried = 1;
+				loop {
+					let result = session.query(plan.sql, &params, MAX_NODES).await;
+					if !reads_again(&result, tried) {
+						break result;
+					}
+					tried += 1;
+				}
 			}
 			Scope::Database | Scope::Object => {
 				let database = folder
 					.database
 					.as_deref()
 					.ok_or_else(|| Error::Invalid("node has no database".into()))?;
-				run_in_database(session, database, &plan, MAX_NODES).await
+				read_in_database(session, database, &plan, MAX_NODES).await
 			}
 		};
 		match result {
@@ -901,7 +939,7 @@ impl ObjectBrowser for MssqlBrowser {
 		// The version first: a change while the metadata loads shows as a newer version on the next check. Without
 		// one (e.g. it waited too long behind DDL) the next check simply reloads.
 		let version = self.metadata_version(session, database).await.unwrap_or_default();
-		let sets = run_in_database(session, database, &plan, MAX_COLUMNS + 1).await?;
+		let sets = read_in_database(session, database, &plan, MAX_COLUMNS + 1).await?;
 		// Server-wide, on its own: completion works without it when it fails.
 		let databases = session
 			.query(include_str!("../sql/intellisense/databases.sql"), &[], MAX_DATABASES)
@@ -929,7 +967,7 @@ impl ObjectBrowser for MssqlBrowser {
 			declare: "",
 			params: Vec::new(),
 		};
-		let sets = run_in_database(session, database, &plan, 1).await?;
+		let sets = read_in_database(session, database, &plan, 1).await?;
 		Ok(
 			sets
 				.first()
@@ -955,7 +993,7 @@ impl ObjectBrowser for MssqlBrowser {
 				("name", SqlParam::Text(name.to_owned())),
 			],
 		};
-		let sets = run_in_database(session, database, &plan, TABLE_ROW_CAP).await?;
+		let sets = read_in_database(session, database, &plan, TABLE_ROW_CAP).await?;
 		Ok(table::assemble(schema, name.to_owned(), &sets))
 	}
 
@@ -980,7 +1018,7 @@ impl ObjectBrowser for MssqlBrowser {
 				("database_trigger", SqlParam::Bool(database_trigger)),
 			],
 		};
-		let sets = run_in_database(session, database, &plan, 1).await?;
+		let sets = read_in_database(session, database, &plan, 1).await?;
 		let Some(rows) = sets.first() else {
 			return Ok(None);
 		};
@@ -1019,7 +1057,7 @@ impl ObjectBrowser for MssqlBrowser {
 				("top", SqlParam::Int(i64::from(top))),
 			],
 		};
-		let sets = run_in_database(session, database, &plan, usize::try_from(top).unwrap_or(usize::MAX)).await?;
+		let sets = read_in_database(session, database, &plan, usize::try_from(top).unwrap_or(usize::MAX)).await?;
 		Ok(edit::table(&sets))
 	}
 
@@ -1034,7 +1072,7 @@ impl ObjectBrowser for MssqlBrowser {
 			declare: "@tsql nvarchar(max)",
 			params: vec![("tsql", SqlParam::Text(statement.to_owned()))],
 		};
-		let sets = run_in_database(session, database, &plan, 4096).await?;
+		let sets = read_in_database(session, database, &plan, 4096).await?;
 		let Some(described) = sets.first().and_then(|rows| edit::described(rows, database)) else {
 			return Ok(None);
 		};
@@ -1049,7 +1087,7 @@ impl ObjectBrowser for MssqlBrowser {
 			],
 		};
 		// Not a user table after all (a table-valued function, an external table): view only.
-		let sets = match run_in_database(session, &described.database, &plan, 4096).await {
+		let sets = match read_in_database(session, &described.database, &plan, 4096).await {
 			Err(Error::Sql { number: 50_000, .. }) => return Ok(None),
 			other => other?,
 		};
@@ -1154,7 +1192,7 @@ impl BackupCatalog for MssqlBrowser {
 			declare: "",
 			params: vec![],
 		};
-		let sets = run_in_database(session, database, &plan, 32_767).await?;
+		let sets = read_in_database(session, database, &plan, 32_767).await?;
 		let Some(rows) = sets.into_iter().next() else {
 			return Ok(DatabaseFiles::default());
 		};
@@ -1782,7 +1820,7 @@ impl ServerDiagnostics for MssqlBrowser {
 			),
 		};
 		let plan = Plan { sql, declare, params };
-		let sets = run_in_database(session, database, &plan, 1000).await?;
+		let sets = read_in_database(session, database, &plan, 1000).await?;
 		Ok(querystore::top(&sets))
 	}
 
@@ -1801,7 +1839,7 @@ impl ServerDiagnostics for MssqlBrowser {
 				("hours", SqlParam::Int(i64::from(hours))),
 			],
 		};
-		let sets = run_in_database(session, database, &plan, 1000).await?;
+		let sets = read_in_database(session, database, &plan, 1000).await?;
 		Ok(querystore::plans(&sets))
 	}
 
@@ -1870,7 +1908,7 @@ impl ServerDiagnostics for MssqlBrowser {
 			declare: "",
 			params: vec![],
 		};
-		let sets = run_in_database(session, database, &plan, 1000).await?;
+		let sets = read_in_database(session, database, &plan, 1000).await?;
 		Ok(reports::disk_usage(&sets))
 	}
 
@@ -1885,7 +1923,7 @@ impl ServerDiagnostics for MssqlBrowser {
 			declare: "@fragmentation bit",
 			params: vec![("fragmentation", SqlParam::Bool(fragmentation))],
 		};
-		let sets = run_in_database(session, database, &plan, 2000).await?;
+		let sets = read_in_database(session, database, &plan, 2000).await?;
 		Ok(reports::index_stats(&sets))
 	}
 

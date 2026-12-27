@@ -2,7 +2,8 @@
 
 use ssmw_application::ports::{Rows, Value};
 use ssmw_domain::metadata::{
-	CheckConstraint, ForeignKey, IndexKind, Storage, TableColumn, TableDefinition, TableIndex,
+	CheckConstraint, ColumnEncryption, Durability, ForeignKey, HistoryTable, IndexKind, RowTime, Storage, TableColumn,
+	TableDefinition, TableIndex, TableType, XmlSchema,
 };
 
 fn text(rows: &Rows, row: &[Value], name: &str) -> String {
@@ -60,11 +61,33 @@ fn column(rows: &Rows, row: &[Value]) -> TableColumn {
 		rowguidcol: flag(rows, row, "is_rowguidcol"),
 		sparse: flag(rows, row, "is_sparse"),
 		mask: opt(rows, row, "mask"),
+		generated: match int(rows, row, "generated") {
+			1 => Some(RowTime::Start),
+			2 => Some(RowTime::End),
+			_ => None,
+		},
+		hidden: flag(rows, row, "is_hidden"),
+		xml_schema: opt(rows, row, "xml_schema").map(|schema| XmlSchema {
+			schema,
+			name: text(rows, row, "xml_collection"),
+			document: flag(rows, row, "is_xml_document"),
+		}),
+		column_set: flag(rows, row, "is_column_set"),
+		encryption: opt(rows, row, "encryption_key").map(|key| ColumnEncryption {
+			key,
+			deterministic: flag(rows, row, "encryption_deterministic"),
+			algorithm: text(rows, row, "encryption_algorithm"),
+		}),
 	}
 }
 
-fn indexes(sets: &[Rows]) -> Vec<TableIndex> {
-	let (Some(list), Some(cols)) = (sets.get(2), sets.get(3)) else {
+/// The columns, in order.
+fn columns(rows: Option<&Rows>) -> Vec<TableColumn> {
+	rows.map_or_else(Vec::new, |c| c.rows.iter().map(|r| column(c, r)).collect())
+}
+
+fn indexes(list: Option<&Rows>, cols: Option<&Rows>) -> Vec<TableIndex> {
+	let (Some(list), Some(cols)) = (list, cols) else {
 		return Vec::new();
 	};
 	list
@@ -89,6 +112,7 @@ fn indexes(sets: &[Rows]) -> Vec<TableIndex> {
 					2 => IndexKind::Nonclustered,
 					5 => IndexKind::ClusteredColumnstore,
 					6 => IndexKind::NonclusteredColumnstore,
+					7 => IndexKind::Hash,
 					_ => IndexKind::Other,
 				},
 				unique: flag(list, row, "is_unique"),
@@ -108,6 +132,7 @@ fn indexes(sets: &[Rows]) -> Vec<TableIndex> {
 				statistics_norecompute: flag(list, row, "no_recompute"),
 				compression_delay: rows_u32(list, row, "compression_delay").filter(|d| *d > 0),
 				optimize_for_sequential_key: flag(list, row, "sequential_key"),
+				buckets: Some(int(list, row, "bucket_count")).filter(|n| *n > 0),
 			}
 		})
 		.collect()
@@ -148,9 +173,6 @@ fn foreign_keys(sets: &[Rows]) -> Vec<ForeignKey> {
 pub(super) fn assemble(schema: String, name: String, sets: &[Rows]) -> Option<TableDefinition> {
 	let table = sets.first()?;
 	let row = table.rows.first()?;
-	let columns = sets
-		.get(1)
-		.map_or_else(Vec::new, |c| c.rows.iter().map(|r| column(c, r)).collect());
 	let checks = sets.get(6).map_or_else(Vec::new, |c| {
 		c.rows
 			.iter()
@@ -179,9 +201,33 @@ pub(super) fn assemble(schema: String, name: String, sets: &[Rows]) -> Option<Ta
 		}),
 		lock_escalation: opt(table, row, "lock_escalation"),
 		system_versioned: flag(table, row, "system_versioned"),
-		columns,
-		indexes: indexes(sets),
+		history: opt(table, row, "history_schema").map(|schema| HistoryTable {
+			schema,
+			name: text(table, row, "history_table"),
+			retention: opt(table, row, "history_retention"),
+		}),
+		memory: flag(table, row, "is_memory_optimized").then(|| {
+			if text(table, row, "durability") == "SCHEMA_ONLY" {
+				Durability::SchemaOnly
+			} else {
+				Durability::SchemaAndData
+			}
+		}),
+		columns: columns(sets.get(1)),
+		indexes: indexes(sets.get(2), sets.get(3)),
 		foreign_keys: foreign_keys(sets),
 		checks,
 	})
+}
+
+/// A user-defined table type from the result sets of `sql/script/type.sql` after its first.
+pub(super) fn assemble_type(memory_optimized: bool, sets: &[Rows]) -> TableType {
+	TableType {
+		memory_optimized,
+		columns: columns(sets.first()),
+		indexes: indexes(sets.get(1), sets.get(2)),
+		checks: sets
+			.get(3)
+			.map_or_else(Vec::new, |c| c.rows.iter().map(|r| text(c, r, "definition")).collect()),
+	}
 }

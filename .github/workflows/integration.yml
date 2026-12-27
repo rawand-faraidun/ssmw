@@ -65,5 +65,6 @@ jobs:
       - name: Integration tests
         env:
           SSMW_TEST_SQL_SERVER: localhost,1433
+          SSMW_TEST_MEMORY_OPTIMIZED: "1"
         # Tests that need SQL Server read SSMW_TEST_SQL_SERVER and skip themselves when it is unset.
         run: cargo nextest run --workspace --locked --no-tests=pass

@@ -130,6 +130,40 @@ pub struct TableColumn {
 	pub sparse: bool,
 	/// Dynamic data masking function, e.g. `default()` or `partial(1, "xxx", 1)`.
 	pub mask: Option<String>,
+	/// `GENERATED ALWAYS AS ROW START / END`: a side of the table's period.
+	pub generated: Option<RowTime>,
+	/// `HIDDEN`: left out of `SELECT *`.
+	pub hidden: bool,
+	pub xml_schema: Option<XmlSchema>,
+	/// `COLUMN_SET FOR ALL_SPARSE_COLUMNS`.
+	pub column_set: bool,
+	/// Always Encrypted.
+	pub encryption: Option<ColumnEncryption>,
+}
+
+/// Which side of a system-versioned table's period a column holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RowTime {
+	Start,
+	End,
+}
+
+/// The XML schema collection a typed `xml` column checks its values with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XmlSchema {
+	pub schema: String,
+	pub name: String,
+	/// One top element (`DOCUMENT`); else fragments too (`CONTENT`).
+	pub document: bool,
+}
+
+/// How Always Encrypted keeps a column.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColumnEncryption {
+	pub key: String,
+	/// The same value always looks the same, so it can be compared.
+	pub deterministic: bool,
+	pub algorithm: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +172,8 @@ pub enum IndexKind {
 	Nonclustered,
 	ClusteredColumnstore,
 	NonclusteredColumnstore,
+	/// Memory-optimized tables: `NONCLUSTERED HASH`.
+	Hash,
 	/// XML, spatial, …: not scripted yet.
 	Other,
 }
@@ -170,6 +206,8 @@ pub struct TableIndex {
 	pub compression_delay: Option<u32>,
 	/// `OPTIMIZE_FOR_SEQUENTIAL_KEY = ON` (2019+).
 	pub optimize_for_sequential_key: bool,
+	/// Hash indexes: `BUCKET_COUNT`.
+	pub buckets: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,10 +253,29 @@ pub struct TableDefinition {
 	pub lock_escalation: Option<String>,
 	/// A system-versioned temporal table (dropping it needs versioning off first).
 	pub system_versioned: bool,
+	/// The table that keeps its old rows.
+	pub history: Option<HistoryTable>,
+	pub memory: Option<Durability>,
 	pub columns: Vec<TableColumn>,
 	pub indexes: Vec<TableIndex>,
 	pub foreign_keys: Vec<ForeignKey>,
 	pub checks: Vec<CheckConstraint>,
+}
+
+/// Where a system-versioned table keeps its old rows, and for how long.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryTable {
+	pub schema: String,
+	pub name: String,
+	/// e.g. `6 MONTH`; `None`: for ever.
+	pub retention: Option<String>,
+}
+
+/// What a memory-optimized table still has after a restart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Durability {
+	SchemaAndData,
+	SchemaOnly,
 }
 
 /// What a login or database user is, as `sys.server_principals` / `sys.database_principals` `type` says.
@@ -373,7 +430,7 @@ pub struct SequenceDefinition {
 	pub cache: Option<Option<String>>,
 }
 
-/// A user-defined type for Script As. Alias types only so far: `base` is `None` for table and CLR types, and
+/// A user-defined type for Script As: `base` for an alias type, `table` for a table type. Neither for the others, and
 /// `unsupported` says why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypeDefinition {
@@ -382,7 +439,18 @@ pub struct TypeDefinition {
 	/// e.g. `nvarchar(320)`.
 	pub base: Option<String>,
 	pub nullable: bool,
+	pub table: Option<Box<TableType>>,
 	pub unsupported: Option<String>,
+}
+
+/// What a user-defined table type is made of. Its constraints have names SQL Server gave them; no script can.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableType {
+	pub memory_optimized: bool,
+	pub columns: Vec<TableColumn>,
+	pub indexes: Vec<TableIndex>,
+	/// The conditions, as stored: parenthesised.
+	pub checks: Vec<String>,
 }
 
 /// A database or server role for Script As (not its members).

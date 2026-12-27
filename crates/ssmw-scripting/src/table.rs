@@ -5,9 +5,10 @@
 use std::fmt::Write as _;
 
 use ssmw_domain::metadata::{
-	CheckConstraint, ForeignKey, IndexKind, Storage, TableColumn, TableDefinition, TableIndex,
+	CheckConstraint, Durability, ForeignKey, IndexKind, RowTime, Storage, TableColumn, TableDefinition, TableIndex,
+	TableType,
 };
-use ssmw_tsql::{QuoteError, quote_ident};
+use ssmw_tsql::{QuoteError, quote_ident, quote_string};
 
 /// Why a table can't be scripted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -56,13 +57,22 @@ fn type_sql(c: &TableColumn) -> Result<String, QuoteError> {
 		"datetime2" | "time" | "datetimeoffset" => format!("{}({})", c.type_name, c.scale),
 		"float" if c.precision != 53 => format!("float({})", c.precision),
 		"timestamp" => "rowversion".to_owned(),
+		"xml" => match &c.xml_schema {
+			Some(x) => format!(
+				"xml({} {})",
+				if x.document { "DOCUMENT" } else { "CONTENT" },
+				two_part(&x.schema, &x.name)?
+			),
+			None => "xml".to_owned(),
+		},
 		// Stored as 8 header bytes + 4 per float32 dimension.
 		"vector" => format!("vector({})", (c.max_length - 8) / 4),
 		other => other.to_owned(),
 	})
 }
 
-fn column_sql(c: &TableColumn) -> Result<String, QuoteError> {
+/// A column of a table (`named`: its default is a constraint with a name) or of a table type.
+fn column_sql(c: &TableColumn, named: bool) -> Result<String, QuoteError> {
 	let mut out = q(&c.name)?;
 	if let Some(expr) = &c.computed {
 		let _ = write!(out, " AS {expr}");
@@ -78,11 +88,33 @@ fn column_sql(c: &TableColumn) -> Result<String, QuoteError> {
 	if let Some(collation) = &c.collation {
 		let _ = write!(out, " COLLATE {collation}");
 	}
+	if c.column_set {
+		out.push_str(" COLUMN_SET FOR ALL_SPARSE_COLUMNS");
+		return Ok(out);
+	}
 	if c.sparse {
 		out.push_str(" SPARSE");
 	}
 	if let Some(mask) = &c.mask {
 		let _ = write!(out, " MASKED WITH (FUNCTION = '{}')", mask.replace('\'', "''"));
+	}
+	if let Some(e) = &c.encryption {
+		let _ = write!(
+			out,
+			" ENCRYPTED WITH (COLUMN_ENCRYPTION_KEY = {}, ENCRYPTION_TYPE = {}, ALGORITHM = {})",
+			q(&e.key)?,
+			if e.deterministic { "DETERMINISTIC" } else { "RANDOMIZED" },
+			quote_string(&e.algorithm).trim_start_matches('N')
+		);
+	}
+	if let Some(time) = c.generated {
+		out.push_str(match time {
+			RowTime::Start => " GENERATED ALWAYS AS ROW START",
+			RowTime::End => " GENERATED ALWAYS AS ROW END",
+		});
+		if c.hidden {
+			out.push_str(" HIDDEN");
+		}
 	}
 	if let Some((seed, increment)) = &c.identity {
 		let _ = write!(out, " IDENTITY({seed}, {increment})");
@@ -95,7 +127,10 @@ fn column_sql(c: &TableColumn) -> Result<String, QuoteError> {
 	}
 	out.push_str(if c.nullable { " NULL" } else { " NOT NULL" });
 	if let Some((name, expr)) = &c.default {
-		let _ = write!(out, " CONSTRAINT {} DEFAULT {expr}", q(name)?);
+		if named {
+			let _ = write!(out, " CONSTRAINT {}", q(name)?);
+		}
+		let _ = write!(out, " DEFAULT {expr}");
 	}
 	Ok(out)
 }
@@ -228,7 +263,117 @@ fn index_sql(i: &TableIndex, table: &str, storage: &Storage) -> Result<Option<St
 				key_list(&i.keys)?
 			))
 		}
-		IndexKind::Other => None,
+		// Memory-optimized tables have their indexes inside.
+		IndexKind::Hash | IndexKind::Other => None,
+	})
+}
+
+/// `NONCLUSTERED HASH ([a], [b]) … WITH (…)`: what follows an index's or key's name inside `CREATE TABLE` and
+/// `CREATE TYPE … AS TABLE`. Table types and memory-optimized tables take few options.
+fn inline_keys(i: &TableIndex) -> Result<String, QuoteError> {
+	let mut out = match i.kind {
+		IndexKind::ClusteredColumnstore => {
+			return Ok(match i.compression_delay {
+				Some(delay) => format!("CLUSTERED COLUMNSTORE WITH (COMPRESSION_DELAY = {delay})"),
+				None => "CLUSTERED COLUMNSTORE".to_owned(),
+			});
+		}
+		IndexKind::Hash => {
+			let columns: Vec<String> = i.keys.iter().map(|(name, _)| name.clone()).collect();
+			format!("NONCLUSTERED HASH ({})", name_list(&columns)?)
+		}
+		IndexKind::Clustered => format!("CLUSTERED ({})", key_list(&i.keys)?),
+		_ => format!("NONCLUSTERED ({})", key_list(&i.keys)?),
+	};
+	if !i.included.is_empty() {
+		let _ = write!(out, " INCLUDE ({})", name_list(&i.included)?);
+	}
+	if let Some(filter) = &i.filter {
+		let _ = write!(out, " WHERE {filter}");
+	}
+	if let Some(buckets) = i.buckets {
+		let _ = write!(out, " WITH (BUCKET_COUNT = {buckets})");
+	} else if i.ignore_dup_key {
+		out.push_str(" WITH (IGNORE_DUP_KEY = ON)");
+	}
+	Ok(out)
+}
+
+/// A key or index inside `CREATE TABLE` (`named`: keys keep their names) or `CREATE TYPE … AS TABLE`.
+fn inline_index(i: &TableIndex, named: bool) -> Result<String, QuoteError> {
+	let keys = inline_keys(i)?;
+	let constraint = if named {
+		format!("CONSTRAINT {} ", q(&i.name)?)
+	} else {
+		String::new()
+	};
+	Ok(if i.primary_key {
+		format!("{constraint}PRIMARY KEY {keys}")
+	} else if i.unique_constraint {
+		format!("{constraint}UNIQUE {keys}")
+	} else {
+		format!("INDEX {} {}{keys}", q(&i.name)?, if i.unique { "UNIQUE " } else { "" })
+	})
+}
+
+/// `CREATE TYPE … AS TABLE`. Its constraints have no names: SQL Server doesn't take any there.
+///
+/// # Errors
+/// Names SQL Server can't have.
+pub fn create_table_type(schema: &str, name: &str, t: &TableType) -> Result<String, QuoteError> {
+	let mut lines: Vec<String> = t
+		.columns
+		.iter()
+		.map(|c| column_sql(c, false))
+		.collect::<Result<_, _>>()?;
+	for i in &t.indexes {
+		lines.push(inline_index(i, false)?);
+	}
+	lines.extend(t.checks.iter().map(|check| format!("CHECK {check}")));
+	Ok(format!(
+		"CREATE TYPE {} AS TABLE (\n\t{}\n){};",
+		two_part(schema, name)?,
+		lines.join(",\n\t"),
+		if t.memory_optimized {
+			" WITH (MEMORY_OPTIMIZED = ON)"
+		} else {
+			""
+		}
+	))
+}
+
+/// `WITH (…)` of `CREATE TABLE` (empty when there is nothing to say).
+fn table_options(t: &TableDefinition) -> Result<String, QuoteError> {
+	let mut o = Vec::new();
+	if let Some(durability) = t.memory {
+		o.push("MEMORY_OPTIMIZED = ON".to_owned());
+		o.push(format!(
+			"DURABILITY = {}",
+			match durability {
+				Durability::SchemaAndData => "SCHEMA_AND_DATA",
+				Durability::SchemaOnly => "SCHEMA_ONLY",
+			}
+		));
+	}
+	// A heap's compression; a clustered index carries its own.
+	let clustered = t
+		.indexes
+		.iter()
+		.any(|i| matches!(i.kind, IndexKind::Clustered | IndexKind::ClusteredColumnstore));
+	if !clustered && let Some(c) = t.compression.as_deref().filter(|c| matches!(*c, "ROW" | "PAGE")) {
+		o.push(format!("DATA_COMPRESSION = {c}"));
+	}
+	if let Some(h) = &t.history {
+		let mut history = format!("HISTORY_TABLE = {}", two_part(&h.schema, &h.name)?);
+		if let Some(retention) = &h.retention {
+			let _ = write!(history, ", HISTORY_RETENTION_PERIOD = {retention}");
+		}
+		o.push(format!("SYSTEM_VERSIONING = ON ({history})"));
+	}
+	Ok(if o.is_empty() {
+		String::new()
+	} else {
+		format!(" WITH ({})", o.join(", "))
 	})
 }
 
@@ -291,30 +436,38 @@ pub fn create_table(t: &TableDefinition) -> Result<String, TableScriptError> {
 		return Err(TableScriptError::Unsupported(why.clone()));
 	}
 	let table = two_part(&t.schema, &t.name)?;
-	let mut lines: Vec<String> = t.columns.iter().map(column_sql).collect::<Result<_, _>>()?;
-	for i in t.indexes.iter().filter(|i| i.primary_key || i.unique_constraint) {
-		lines.push(constraint_sql(i, &t.storage)?);
+	let mut lines: Vec<String> = t
+		.columns
+		.iter()
+		.map(|c| column_sql(c, true))
+		.collect::<Result<_, _>>()?;
+	for i in &t.indexes {
+		if t.memory.is_some() {
+			lines.push(inline_index(i, true)?);
+		} else if i.primary_key || i.unique_constraint {
+			lines.push(constraint_sql(i, &t.storage)?);
+		}
+	}
+	let period = |side| t.columns.iter().find(|c| c.generated == Some(side)).map(|c| q(&c.name));
+	if let (Some(start), Some(end)) = (period(RowTime::Start), period(RowTime::End)) {
+		lines.push(format!("PERIOD FOR SYSTEM_TIME ({}, {})", start?, end?));
 	}
 	for ck in t.checks.iter().filter(|c| check_inline(c)) {
 		lines.push(check_sql(ck)?);
 	}
 	let mut out = format!(
-		"SET ANSI_NULLS {};\nGO\nSET QUOTED_IDENTIFIER ON;\nGO\nCREATE TABLE {table} (\n\t{}\n) ON {}",
+		"SET ANSI_NULLS {};\nGO\nSET QUOTED_IDENTIFIER ON;\nGO\nCREATE TABLE {table} (\n\t{}\n)",
 		if t.ansi_nulls { "ON" } else { "OFF" },
 		lines.join(",\n\t"),
-		storage_sql(&t.storage)?
 	);
+	// A memory-optimized table is in no filegroup one could name.
+	if t.memory.is_none() {
+		let _ = write!(out, " ON {}", storage_sql(&t.storage)?);
+	}
 	if let Some(lob) = &t.text_image_space {
 		let _ = write!(out, " TEXTIMAGE_ON {}", q(lob)?);
 	}
-	// A heap's compression; a clustered index carries its own.
-	let clustered = t
-		.indexes
-		.iter()
-		.any(|i| matches!(i.kind, IndexKind::Clustered | IndexKind::ClusteredColumnstore));
-	if !clustered && let Some(c) = t.compression.as_deref().filter(|c| *c != "NONE") {
-		let _ = write!(out, " WITH (DATA_COMPRESSION = {c})");
-	}
+	out.push_str(&table_options(t)?);
 	out.push_str(";\nGO\n");
 	for ck in &t.checks {
 		if !check_inline(ck) {
@@ -324,7 +477,11 @@ pub fn create_table(t: &TableDefinition) -> Result<String, TableScriptError> {
 		}
 	}
 	// Indexes first: a foreign key may reference a unique index.
-	for i in t.indexes.iter().filter(|i| !i.primary_key && !i.unique_constraint) {
+	for i in t
+		.indexes
+		.iter()
+		.filter(|i| t.memory.is_none() && !i.primary_key && !i.unique_constraint)
+	{
 		match index_sql(i, &table, &t.storage)? {
 			Some(sql) => {
 				let _ = writeln!(out, "{sql}\nGO");
@@ -363,7 +520,22 @@ pub fn script_part(t: &TableDefinition, part: &str, create: bool, drop: bool) ->
 	let table = two_part(&t.schema, &t.name)?;
 	let name = q(part)?;
 	let drop_constraint = format!("ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name};\nGO\n");
-	let (dropped, created) = if let Some(i) = t.indexes.iter().find(|i| i.name == part) {
+	let (dropped, created) = if let Some(i) = t.indexes.iter().find(|i| i.name == part && t.memory.is_some()) {
+		let dropped = if i.primary_key || i.unique_constraint {
+			drop_constraint
+		} else {
+			format!(
+				"IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID({}) AND name = {})\n\tALTER TABLE {table} \
+				 DROP INDEX {name};\nGO\n",
+				quote_string(&table),
+				quote_string(part)
+			)
+		};
+		(
+			dropped,
+			format!("ALTER TABLE {table} ADD {};\nGO\n", inline_index(i, true)?),
+		)
+	} else if let Some(i) = t.indexes.iter().find(|i| i.name == part) {
 		let created = if i.primary_key || i.unique_constraint {
 			format!("ALTER TABLE {table} ADD {};\nGO\n", constraint_sql(i, &t.storage)?)
 		} else {
@@ -449,6 +621,11 @@ mod tests {
 			sparse: false,
 			identity_not_for_replication: false,
 			mask: None,
+			generated: None,
+			hidden: false,
+			xml_schema: None,
+			column_set: false,
+			encryption: None,
 		}
 	}
 
@@ -476,6 +653,7 @@ mod tests {
 			statistics_norecompute: false,
 			compression_delay: None,
 			optimize_for_sequential_key: false,
+			buckets: None,
 		}
 	}
 
@@ -494,6 +672,8 @@ mod tests {
 			unsupported: None,
 			lock_escalation: None,
 			system_versioned: false,
+			history: None,
+			memory: None,
 			columns: vec![
 				TableColumn {
 					identity: Some(("1".into(), "1".into())),
@@ -640,13 +820,198 @@ mod tests {
 			drop_table("sales", "Or]der", false).expect("drop"),
 			"DROP TABLE IF EXISTS [sales].[Or]]der];\nGO\n"
 		);
-		let temporal = TableDefinition {
-			unsupported: Some("system-versioned (temporal) tables".into()),
+		let ledger = TableDefinition {
+			unsupported: Some("ledger tables".into()),
 			..t
 		};
 		assert_eq!(
-			create_table(&temporal).map_err(|e| e.to_string()),
-			Err("SSMW can't script system-versioned (temporal) tables yet.".to_owned())
+			create_table(&ledger).map_err(|e| e.to_string()),
+			Err("SSMW can't script ledger tables yet.".to_owned())
+		);
+	}
+
+	#[test]
+	fn temporal_tables_with_their_history() {
+		let period = |name: &str, side| TableColumn {
+			scale: 7,
+			generated: Some(side),
+			hidden: side == RowTime::Start,
+			..column(name, "datetime2")
+		};
+		let t = TableDefinition {
+			name: "Price".into(),
+			text_image_space: None,
+			system_versioned: true,
+			compression: Some("PAGE".into()),
+			history: Some(ssmw_domain::metadata::HistoryTable {
+				schema: "old".into(),
+				name: "Price".into(),
+				retention: Some("6 MONTH".into()),
+			}),
+			columns: vec![
+				column("Id", "int"),
+				period("From", RowTime::Start),
+				period("To", RowTime::End),
+			],
+			indexes: vec![TableIndex {
+				primary_key: true,
+				..index("PK_Price", IndexKind::Nonclustered, &["Id"])
+			}],
+			foreign_keys: Vec::new(),
+			checks: Vec::new(),
+			..sample()
+		};
+		assert_eq!(
+			create_table(&t).expect("script"),
+			"SET ANSI_NULLS ON;\nGO\nSET QUOTED_IDENTIFIER ON;\nGO\nCREATE TABLE [sales].[Price] (\n\t[Id] int NOT NULL,\n\
+			 \t[From] datetime2(7) GENERATED ALWAYS AS ROW START HIDDEN NOT NULL,\n\
+			 \t[To] datetime2(7) GENERATED ALWAYS AS ROW END NOT NULL,\n\
+			 \tCONSTRAINT [PK_Price] PRIMARY KEY NONCLUSTERED ([Id] ASC),\n\
+			 \tPERIOD FOR SYSTEM_TIME ([From], [To])\n) ON [PRIMARY] WITH (DATA_COMPRESSION = PAGE, SYSTEM_VERSIONING = ON \
+			 (HISTORY_TABLE = [old].[Price], HISTORY_RETENTION_PERIOD = 6 MONTH));\nGO\n"
+		);
+	}
+
+	#[test]
+	fn memory_optimized_tables_and_their_indexes() {
+		let hash = |name: &str, keys: &[&str], buckets| TableIndex {
+			buckets: Some(buckets),
+			allow_row_locks: false,
+			..index(name, IndexKind::Hash, keys)
+		};
+		let t = TableDefinition {
+			name: "Cache".into(),
+			text_image_space: None,
+			storage: Storage::default(),
+			memory: Some(Durability::SchemaOnly),
+			columns: vec![column("Id", "int"), column("Kind", "int")],
+			indexes: vec![
+				TableIndex {
+					primary_key: true,
+					unique: true,
+					..hash("PK_Cache", &["Id"], 1024)
+				},
+				index("IX_Kind", IndexKind::Nonclustered, &["Kind"]),
+				hash("IX_Both", &["Kind", "Id"], 64),
+			],
+			foreign_keys: Vec::new(),
+			checks: Vec::new(),
+			..sample()
+		};
+		assert_eq!(
+			create_table(&t).expect("script"),
+			"SET ANSI_NULLS ON;\nGO\nSET QUOTED_IDENTIFIER ON;\nGO\nCREATE TABLE [sales].[Cache] (\n\t[Id] int NOT NULL,\n\
+			 \t[Kind] int NOT NULL,\n\
+			 \tCONSTRAINT [PK_Cache] PRIMARY KEY NONCLUSTERED HASH ([Id]) WITH (BUCKET_COUNT = 1024),\n\
+			 \tINDEX [IX_Kind] NONCLUSTERED ([Kind] ASC),\n\
+			 \tINDEX [IX_Both] NONCLUSTERED HASH ([Kind], [Id]) WITH (BUCKET_COUNT = 64)\n\
+			 ) WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_ONLY);\nGO\n"
+		);
+		assert_eq!(
+			script_part(&t, "IX_Kind", true, true).expect("index"),
+			"IF EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'[sales].[Cache]') AND name = N'IX_Kind')\n\
+			 \tALTER TABLE [sales].[Cache] DROP INDEX [IX_Kind];\nGO\n\
+			 ALTER TABLE [sales].[Cache] ADD INDEX [IX_Kind] NONCLUSTERED ([Kind] ASC);\nGO\n"
+		);
+	}
+
+	#[test]
+	fn typed_xml_column_sets_and_encrypted_columns() {
+		let t = TableDefinition {
+			columns: vec![
+				TableColumn {
+					nullable: true,
+					xml_schema: Some(ssmw_domain::metadata::XmlSchema {
+						schema: "dbo".into(),
+						name: "Orders".into(),
+						document: true,
+					}),
+					..column("Doc", "xml")
+				},
+				TableColumn {
+					nullable: true,
+					column_set: true,
+					..column("Rest", "xml")
+				},
+				TableColumn {
+					max_length: 11,
+					collation: Some("Latin1_General_BIN2".into()),
+					encryption: Some(ssmw_domain::metadata::ColumnEncryption {
+						key: "CEK1".into(),
+						deterministic: true,
+						algorithm: "AEAD_AES_256_CBC_HMAC_SHA_256".into(),
+					}),
+					..column("Ssn", "char")
+				},
+			],
+			..sample()
+		};
+		let script = create_table(&t).expect("script");
+		for part in [
+			"[Doc] xml(DOCUMENT [dbo].[Orders]) NULL,",
+			"[Rest] xml COLUMN_SET FOR ALL_SPARSE_COLUMNS,",
+			"[Ssn] char(11) COLLATE Latin1_General_BIN2 ENCRYPTED WITH (COLUMN_ENCRYPTION_KEY = [CEK1], ENCRYPTION_TYPE = \
+			 DETERMINISTIC, ALGORITHM = 'AEAD_AES_256_CBC_HMAC_SHA_256') NOT NULL,",
+		] {
+			assert!(script.contains(part), "{part}\n---\n{script}");
+		}
+	}
+
+	#[test]
+	fn table_types_without_constraint_names() {
+		let t = TableType {
+			memory_optimized: false,
+			columns: vec![
+				TableColumn {
+					identity: Some(("5".into(), "2".into())),
+					..column("Id", "int")
+				},
+				TableColumn {
+					default: Some(("DF__TT_x".into(), "(newid())".into())),
+					rowguidcol: true,
+					..column("Row", "uniqueidentifier")
+				},
+			],
+			indexes: vec![
+				TableIndex {
+					primary_key: true,
+					unique: true,
+					ignore_dup_key: true,
+					..index("PK__TT_x", IndexKind::Clustered, &["Id"])
+				},
+				TableIndex {
+					unique_constraint: true,
+					unique: true,
+					..index("UQ__TT_x", IndexKind::Nonclustered, &["Row"])
+				},
+				TableIndex {
+					unique: true,
+					included: vec!["Id".into()],
+					filter: Some("([Id]>(1))".into()),
+					..index("IX_Row", IndexKind::Nonclustered, &["Row"])
+				},
+			],
+			checks: vec!["([Id]>(0))".into()],
+		};
+		assert_eq!(
+			create_table_type("sales", "Li]st", &t).expect("script"),
+			"CREATE TYPE [sales].[Li]]st] AS TABLE (\n\t[Id] int IDENTITY(5, 2) NOT NULL,\n\
+			 \t[Row] uniqueidentifier ROWGUIDCOL NOT NULL DEFAULT (newid()),\n\
+			 \tPRIMARY KEY CLUSTERED ([Id] ASC) WITH (IGNORE_DUP_KEY = ON),\n\
+			 \tUNIQUE NONCLUSTERED ([Row] ASC),\n\
+			 \tINDEX [IX_Row] UNIQUE NONCLUSTERED ([Row] ASC) INCLUDE ([Id]) WHERE ([Id]>(1)),\n\
+			 \tCHECK ([Id]>(0))\n);"
+		);
+		let memory = TableType {
+			memory_optimized: true,
+			indexes: Vec::new(),
+			checks: Vec::new(),
+			..t
+		};
+		assert!(
+			create_table_type("sales", "List", &memory)
+				.expect("script")
+				.ends_with("\n) WITH (MEMORY_OPTIMIZED = ON);")
 		);
 	}
 

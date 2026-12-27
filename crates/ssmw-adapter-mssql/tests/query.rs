@@ -2148,7 +2148,12 @@ async fn scripted_edge_case_tables_round_trip_or_refuse() {
 		..ObjectRef::server()
 	};
 	let setup = "CREATE PARTITION FUNCTION PF (int) AS RANGE RIGHT FOR VALUES (10, 20);\nGO\n\
-		 CREATE PARTITION SCHEME PS AS PARTITION PF ALL TO ([PRIMARY]);\nGO\n";
+		 CREATE PARTITION SCHEME PS AS PARTITION PF ALL TO ([PRIMARY]);\nGO\n\
+		 CREATE XML SCHEMA COLLECTION dbo.Notes AS N'<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element \
+		 name=\"n\" type=\"xs:string\"/></xs:schema>';\nGO\n\
+		 CREATE COLUMN MASTER KEY CMK WITH (KEY_STORE_PROVIDER_NAME = N'MSSQL_CERTIFICATE_STORE', KEY_PATH = N'x');\nGO\n\
+		 CREATE COLUMN ENCRYPTION KEY CEK WITH VALUES (COLUMN_MASTER_KEY = CMK, ALGORITHM = 'RSA_OAEP', ENCRYPTED_VALUE = \
+		 0x0102);\nGO\n";
 	run_script(
 		&mut s,
 		&format!(
@@ -2162,12 +2167,20 @@ async fn scripted_edge_case_tables_round_trip_or_refuse() {
 			 CREATE TABLE dbo.Parted (Id int NOT NULL, Notes nvarchar(max) NULL) ON PS (Id);\nGO\n\
 			 CREATE TABLE dbo.WasLob (Id int NOT NULL, Gone nvarchar(max) NULL);\nGO\n\
 			 ALTER TABLE dbo.WasLob DROP COLUMN Gone;\nGO\n\
+			 CREATE TABLE dbo.Price (Id int NOT NULL CONSTRAINT PK_Price PRIMARY KEY, Amount money NULL,\n\
+			 \tValidFrom datetime2(3) GENERATED ALWAYS AS ROW START HIDDEN NOT NULL,\n\
+			 \tValidTo datetime2(3) GENERATED ALWAYS AS ROW END NOT NULL, PERIOD FOR SYSTEM_TIME (ValidFrom, ValidTo))\n\
+			 \tWITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = dbo.PriceBefore, HISTORY_RETENTION_PERIOD = 3 WEEKS));\nGO\n\
+			 CREATE TABLE dbo.Special (Id int NOT NULL, Doc xml(DOCUMENT dbo.Notes) NULL, Part xml(dbo.Notes) NULL,\n\
+			 \tA int SPARSE NULL, B int SPARSE NULL, Rest xml COLUMN_SET FOR ALL_SPARSE_COLUMNS,\n\
+			 \tSsn char(11) COLLATE Latin1_General_BIN2 ENCRYPTED WITH (COLUMN_ENCRYPTION_KEY = CEK, ENCRYPTION_TYPE =\n\
+			 \tDETERMINISTIC, ALGORITHM = 'AEAD_AES_256_CBC_HMAC_SHA_256') NULL);\nGO\n\
 			 CREATE USER SsmwPeek WITHOUT LOGIN;\nGO\nGRANT SELECT ON dbo.Opts TO SsmwPeek;\nGO\nUSE [master];"
 		),
 	)
 	.await;
 	let mut failures = Vec::new();
-	for name in ["Masked", "Opts", "Parted", "WasLob"] {
+	for name in ["Masked", "Opts", "Parted", "WasLob", "PriceBefore", "Price", "Special"] {
 		let def = MssqlBrowser
 			.table_definition(&mut *s, &table(&src, name))
 			.await
@@ -2181,8 +2194,9 @@ async fn scripted_edge_case_tables_round_trip_or_refuse() {
 				.await
 				.expect("definition")
 				.expect("created");
-			if ssmw_scripting::table::create_table(&again).expect("script") != script {
-				created.push(format!("{name} scripts back differently"));
+			let again = ssmw_scripting::table::create_table(&again).expect("script");
+			if again != script {
+				created.push(format!("{name} scripts back differently:\n{script}\n---\n{again}"));
 			}
 		}
 		failures.extend(created.into_iter().map(|e| format!("{name}: {e}")));
@@ -2204,6 +2218,104 @@ async fn scripted_edge_case_tables_round_trip_or_refuse() {
 	assert_eq!(failures, Vec::<String>::new());
 	let peek = peek.expect("read").expect("visible with SELECT");
 	assert_eq!(peek.unsupported.as_deref(), Some("tables you lack VIEW DEFINITION on"));
+}
+
+/// Asked for on its own (`SSMW_TEST_MEMORY_OPTIMIZED=1`): SQL Server compiles these tables to machine code, which now and
+/// then stops the whole server where it runs emulated (its container on Apple silicon).
+#[tokio::test]
+async fn memory_optimized_tables_and_types_round_trip() {
+	use ssmw_adapter_mssql::MssqlBrowser;
+	use ssmw_application::ports::ObjectBrowser;
+	use ssmw_domain::metadata::ScriptAction;
+	use ssmw_domain::objects::{ObjectKind, ObjectRef};
+	if std::env::var_os("SSMW_TEST_MEMORY_OPTIMIZED").is_none() {
+		eprintln!("skipped: SSMW_TEST_MEMORY_OPTIMIZED not set");
+		return;
+	}
+	let (server, password) = require_server!();
+	let mut s = window(&server, &password).await;
+	let stamp = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.expect("time")
+		.as_millis();
+	let db = format!("SsmwMemory{stamp}");
+	let node = |kind: ObjectKind, name: &str| ObjectRef {
+		kind,
+		database: Some(db.clone()),
+		schema: Some("dbo".to_owned()),
+		name: Some(name.to_owned()),
+		..ObjectRef::server()
+	};
+	// Without data: SQL Server's own files for tables that keep it don't work in every container.
+	run_script(
+		&mut s,
+		&format!(
+			"CREATE DATABASE [{db}];\nGO\nALTER DATABASE [{db}] ADD FILEGROUP Mem CONTAINS MEMORY_OPTIMIZED_DATA;\nGO\n\
+			 ALTER DATABASE [{db}] ADD FILE (NAME = N'Mem', FILENAME = N'/var/opt/mssql/data/{db}_mem') TO FILEGROUP Mem;\n\
+			 GO\nUSE [{db}];\nGO\n\
+			 CREATE TABLE dbo.Kind (Id int NOT NULL CONSTRAINT PK_Kind PRIMARY KEY NONCLUSTERED HASH WITH (BUCKET_COUNT = 64))\n\
+			 \tWITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_ONLY);\nGO\n\
+			 CREATE TABLE dbo.Cache (Id int IDENTITY(1, 1) NOT NULL CONSTRAINT PK_Cache PRIMARY KEY NONCLUSTERED, KindId int\n\
+			 \tNOT NULL CONSTRAINT FK_Kind REFERENCES dbo.Kind (Id), Name nvarchar(20) NOT NULL CONSTRAINT DF_Name DEFAULT N'x'\n\
+			 \tCONSTRAINT CK_Name CHECK (Name <> N''), CONSTRAINT UQ_Name UNIQUE NONCLUSTERED HASH (Name, KindId) WITH\n\
+			 \t(BUCKET_COUNT = 128), INDEX IX_Kind NONCLUSTERED (KindId DESC)) WITH (MEMORY_OPTIMIZED = ON, DURABILITY =\n\
+			 \tSCHEMA_ONLY);\nGO\n\
+			 CREATE TYPE dbo.Ids AS TABLE (Id int NOT NULL, Name nvarchar(20) NULL, PRIMARY KEY NONCLUSTERED HASH (Id) WITH\n\
+			 \t(BUCKET_COUNT = 256), INDEX [by name] NONCLUSTERED (Name)) WITH (MEMORY_OPTIMIZED = ON);\nGO\nUSE [master];"
+		),
+	)
+	.await;
+	let mut scripts = Vec::new();
+	for name in ["Kind", "Cache"] {
+		let def = MssqlBrowser
+			.table_definition(&mut *s, &node(ObjectKind::Table, name))
+			.await
+			.expect("definition")
+			.expect("exists");
+		scripts.push(ssmw_scripting::table::create_table(&def).expect("script"));
+	}
+	run_script(
+		&mut s,
+		&format!(
+			"USE [{db}];\nGO\nDROP TABLE dbo.Cache;\nDROP TABLE dbo.Kind;\nGO\n{}{}",
+			scripts[0], scripts[1]
+		),
+	)
+	.await;
+	parts_round_trip(&mut s, &node(ObjectKind::Table, "Cache")).await;
+	let def = MssqlBrowser
+		.table_definition(&mut *s, &node(ObjectKind::Table, "Cache"))
+		.await
+		.expect("definition")
+		.expect("created");
+	let again = ssmw_scripting::table::create_table(&def).expect("script");
+	let ids = node(ObjectKind::Type, "Ids");
+	let mut types = Vec::new();
+	for _ in 0..2 {
+		let facts = MssqlBrowser
+			.script_facts(&mut *s, &ids)
+			.await
+			.expect("facts")
+			.expect("found");
+		let script = ssmw_scripting::object::script_object(&facts, ScriptAction::DropAndCreate, Some(&db)).expect("script");
+		run_script(&mut s, &script).await;
+		types.push(script);
+	}
+	run_script(&mut s, &format!("USE [master];\nGO\nDROP DATABASE [{db}];")).await;
+	s.close().await;
+	assert_eq!(scripts[1], again);
+	assert!(
+		again.contains("CONSTRAINT [UQ_Name] UNIQUE NONCLUSTERED HASH ([Name], [KindId]) WITH (BUCKET_COUNT = 128)")
+			&& again.contains(") WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_ONLY);"),
+		"{again}"
+	);
+	assert_eq!(types[0], types[1]);
+	assert!(
+		types[0].contains("\tPRIMARY KEY NONCLUSTERED HASH ([Id]) WITH (BUCKET_COUNT = 256),")
+			&& types[0].contains("\n) WITH (MEMORY_OPTIMIZED = ON);"),
+		"{}",
+		types[0]
+	);
 }
 
 /// Runs a script batch by batch and returns SQL Server's error messages instead of failing.

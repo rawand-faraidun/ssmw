@@ -1353,7 +1353,11 @@ async fn schemas_synonyms_sequences_types_and_roles_script_back() {
 		&format!(
 			"USE [tempdb];\nGO\nCREATE ROLE [{role}];\nGO\nCREATE SCHEMA [{schema}] AUTHORIZATION [{role}];\nGO\n\
 			 CREATE TYPE [{schema}].[Email] FROM nvarchar(320) NOT NULL;\nGO\nCREATE TYPE [{schema}].[Counter] FROM bigint;\nGO\n\
-			 CREATE TYPE [{schema}].[Rows] AS TABLE (id int);\nGO\n\
+			 CREATE TYPE [{schema}].[Rows] AS TABLE (id int IDENTITY(5, 2) NOT NULL PRIMARY KEY CLUSTERED (id DESC) \
+			 WITH (IGNORE_DUP_KEY = ON), g uniqueidentifier ROWGUIDCOL NOT NULL DEFAULT (NEWID()), n nvarchar(20) COLLATE \
+			 Latin1_General_BIN2 NULL CHECK (n <> N''), a int NOT NULL, b [{schema}].[Counter] NULL, c AS (a * 2) \
+			 PERSISTED NOT NULL, UNIQUE NONCLUSTERED (a, g DESC), INDEX [by b] UNIQUE NONCLUSTERED (b DESC) INCLUDE (n) \
+			 WHERE b > 1, CHECK (a < 10));\nGO\n\
 			 CREATE SEQUENCE [{schema}].[Seq] AS decimal(12, 0) START WITH 5 INCREMENT BY -2 MINVALUE -100 MAXVALUE 100 CYCLE CACHE 7;\nGO\n\
 			 CREATE SEQUENCE [{schema}].[Plain] AS [{schema}].[Counter];\nGO\n\
 			 CREATE SYNONYM [{schema}].[Far] FOR [SsmwFixtures]..[Customer];\nGO\n\
@@ -1426,7 +1430,30 @@ async fn schemas_synonyms_sequences_types_and_roles_script_back() {
 		.await
 		.expect("rows")
 		.expect("found");
-	assert!(script_object(&table_type, ScriptAction::Create, None).is_err());
+	let script = script_object(&table_type, ScriptAction::DropAndCreate, Some("tempdb")).expect("script");
+	run_batches(&mut s, &script).await;
+	let again = MssqlBrowser
+		.script_facts(&mut *s, &node(ObjectKind::Type, Some(&schema), "Rows"))
+		.await
+		.expect("rows")
+		.expect("back");
+	assert_eq!(
+		script,
+		script_object(&again, ScriptAction::DropAndCreate, Some("tempdb")).expect("script")
+	);
+	for part in [
+		"\t[id] int IDENTITY(5, 2) NOT NULL,\n".to_owned(),
+		"\t[g] uniqueidentifier ROWGUIDCOL NOT NULL DEFAULT (newid()),\n".to_owned(),
+		"\t[n] nvarchar(20) COLLATE Latin1_General_BIN2 NULL,\n".to_owned(),
+		format!("\t[b] [{schema}].[Counter] NULL,\n"),
+		"\t[c] AS ([a]*(2)) PERSISTED NOT NULL,\n".to_owned(),
+		"\tPRIMARY KEY CLUSTERED ([id] DESC) WITH (IGNORE_DUP_KEY = ON),\n".to_owned(),
+		"\tUNIQUE NONCLUSTERED ([a] ASC, [g] DESC),\n".to_owned(),
+		"\tINDEX [by b] UNIQUE NONCLUSTERED ([b] DESC) INCLUDE ([n]) WHERE ([b]>(1)),\n".to_owned(),
+		"\tCHECK ([n]<>N''),\n\tCHECK ([a]<(10))\n);".to_owned(),
+	] {
+		assert!(script.contains(&part), "{part}\n---\n{script}");
+	}
 	for (kind, name) in [(ObjectKind::Schema, "dbo"), (ObjectKind::DatabaseRole, "db_owner")] {
 		let f = MssqlBrowser
 			.script_facts(&mut *s, &node(kind, None, name))
@@ -1464,7 +1491,7 @@ async fn schemas_synonyms_sequences_types_and_roles_script_back() {
 		&mut s,
 		&format!(
 			"USE [tempdb];\nGO\nDROP SYNONYM [{schema}].[Far];\nDROP SEQUENCE [{schema}].[Seq];\n\
-			 DROP SEQUENCE [{schema}].[Plain];\nDROP TYPE [{schema}].[Email];\nDROP TYPE [{schema}].[Counter];\nDROP TYPE [{schema}].[Rows];\n\
+			 DROP SEQUENCE [{schema}].[Plain];\nDROP TYPE [{schema}].[Email];\nDROP TYPE [{schema}].[Rows];\nDROP TYPE [{schema}].[Counter];\n\
 			 DROP SCHEMA [{schema}];\nDROP ROLE [{role}];"
 		),
 	)
@@ -3593,10 +3620,21 @@ async fn database_encryption_shows_the_key_and_its_protector() {
 		(cert.as_str(), "certificate")
 	);
 	assert!(protector.private_key_backup.is_none() && !protector.expired);
-	let tempdb = MssqlBrowser
+	// SQL Server encrypts tempdb a moment after the first database.
+	let mut tempdb = MssqlBrowser
 		.database_encryption(&mut *s, "tempdb")
 		.await
 		.expect("tempdb");
+	for _ in 0..50 {
+		if tempdb.encrypted {
+			break;
+		}
+		tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+		tempdb = MssqlBrowser
+			.database_encryption(&mut *s, "tempdb")
+			.await
+			.expect("tempdb");
+	}
 	assert!(tempdb.tempdb && tempdb.encrypted);
 	assert_eq!(s.database(), "master");
 	s.query(&format!("DROP DATABASE [{db}]; DROP CERTIFICATE [{cert}];"), &[], 0)
