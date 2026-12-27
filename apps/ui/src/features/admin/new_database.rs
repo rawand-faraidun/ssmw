@@ -4,6 +4,7 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use ssmw_domain::database::{Growth, NewDatabase, NewFile, RecoveryModel};
+use ssmw_domain::objects::ObjectKind;
 use ssmw_domain::server::{Engine, ServerPaths};
 use ssmw_protocol::{ConnectionId, Reply, ServerCall};
 use ssmw_scripting::database::create_database_script;
@@ -152,7 +153,13 @@ pub(crate) fn NewDatabaseView(connection: ConnectionId) -> impl IntoView {
 		let Ok(db) = database() else { return };
 		let Ok(text) = create_database_script(&db) else { return };
 		if run {
-			docs.open_query_and_run(connection, server.get_value(), Some("master".into()), text);
+			docs.open_query_and_run_then(
+				connection,
+				server.get_value(),
+				Some("master".into()),
+				text,
+				ObjectKind::DatabasesFolder,
+			);
 		} else {
 			docs.open_query(connection, server.get_value(), Some("master".into()), Some(text));
 		}

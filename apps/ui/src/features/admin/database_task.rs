@@ -7,6 +7,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use ssmw_domain::database::{AttachDatabase, DatabaseProperties, DatabaseTask, ShrinkFile, TaskKind, UserAccess};
 use ssmw_domain::identity::{Permission, Role};
+use ssmw_domain::objects::ObjectKind;
 use ssmw_domain::server::Engine;
 use ssmw_protocol::{ConnectionId, Reply, ServerCall};
 use ssmw_scripting::database::{TaskContext, attach_database_script, database_task_script};
@@ -235,7 +236,7 @@ pub(crate) fn DatabaseTaskView(connection: ConnectionId, database: String, kind:
 			(TaskKind::Shrink, _) => (t!("Shrink {0}?", 0 = name), t!("Shrink"), false),
 		};
 		crate::workspace::confirm_change(confirm, open, connection, &question, action, always, move || {
-			docs.open_query_and_run(connection, server.get_value(), home, text);
+			docs.open_query_and_run_then(connection, server.get_value(), home, text, ObjectKind::DatabasesFolder);
 			sent.set(true);
 		});
 	};
@@ -624,7 +625,13 @@ pub(crate) fn AttachView(connection: ConnectionId) -> impl IntoView {
 		}
 		let question = t!("Attach {0}?", 0 = name.get_untracked().trim());
 		crate::workspace::confirm_change(confirm, open, connection, &question, t!("Attach"), false, move || {
-			docs.open_query_and_run(connection, server.get_value(), Some("master".into()), text);
+			docs.open_query_and_run_then(
+				connection,
+				server.get_value(),
+				Some("master".into()),
+				text,
+				ObjectKind::DatabasesFolder,
+			);
 			sent.set(true);
 		});
 	};

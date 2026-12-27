@@ -341,7 +341,13 @@ pub(crate) fn JobView(
 			t!("Change the job {0}?", 0 = name)
 		};
 		crate::workspace::confirm_change(confirm, open, connection, &question, t!("Apply"), false, move || {
-			docs.open_query_and_run(connection, server.get_value(), Some("msdb".into()), text);
+			docs.open_query_and_run_then(
+				connection,
+				server.get_value(),
+				Some("msdb".into()),
+				text,
+				ObjectKind::JobsFolder,
+			);
 			sent.set(true);
 			// A new job is known by its name until it is read back; an existing one keeps its id.
 			if wanted.with_value(|(id, _)| id.is_none()) {

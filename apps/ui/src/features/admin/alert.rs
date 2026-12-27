@@ -195,7 +195,13 @@ pub(crate) fn AlertView(doc: u32, connection: ConnectionId, name: Option<String>
 			t!("Change the alert {0}?", 0 = name)
 		};
 		crate::workspace::confirm_change(confirm, open, connection, &question, t!("Apply"), false, move || {
-			docs.open_query_and_run(connection, server.get_value(), Some("msdb".into()), text);
+			docs.open_query_and_run_then(
+				connection,
+				server.get_value(),
+				Some("msdb".into()),
+				text,
+				ObjectKind::AlertsFolder,
+			);
 			sent.set(true);
 			wanted.set_value(Some(name.clone()));
 		});

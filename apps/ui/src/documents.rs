@@ -633,7 +633,8 @@ impl Documents {
 	) {
 		let text = steps.iter().map(|s| s.text.as_str()).collect();
 		self.open_query(connection, server, database, Some(text));
-		self.run_active(steps, None);
+		// Only a restore goes step by step.
+		self.run_active(steps, Some(ObjectKind::DatabasesFolder));
 	}
 
 	/// The query window just opened runs its script once connected.

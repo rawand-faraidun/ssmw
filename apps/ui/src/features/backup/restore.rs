@@ -8,6 +8,7 @@ use ssmw_domain::backup::{
 	Recovery, RestorePlan, RestoreScope, RestoreStep, StopMark, chain_reaches, format_timestamp, mark_place,
 	media_problem, point_in_time, restore_chain, restore_chain_from, restore_chain_to_mark, timestamp_seconds,
 };
+use ssmw_domain::objects::ObjectKind;
 use ssmw_domain::server::{Engine, ServerPaths};
 use ssmw_protocol::{BackupCall, ConnectionId, Reply, ServerCall};
 
@@ -711,7 +712,7 @@ pub(crate) fn RestoreDialog(doc: u32, connection: ConnectionId, database: Option
 					.collect();
 				docs.open_query_steps(connection, server, master, steps);
 			} else {
-				docs.open_query_and_run(connection, server, master, text);
+				docs.open_query_and_run_then(connection, server, master, text, ObjectKind::DatabasesFolder);
 			}
 			docs.close(doc);
 		} else {
