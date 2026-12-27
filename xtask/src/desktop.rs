@@ -126,8 +126,12 @@ fn e2e(root: &Path, rest: &[String]) -> Result<()> {
 	let mut specs: Vec<PathBuf> = std::fs::read_dir(root.join("tests/e2e/specs"))?
 		.filter_map(|e| e.ok().map(|e| e.path()))
 		.filter(|p| p.to_string_lossy().ends_with(".spec.ts"))
-		// The web product's ways to sign in.
-		.filter(|p| !["accounts.spec.ts", "modes.spec.ts"].iter().any(|f| p.ends_with(f)))
+		// The web product's ways to sign in, to SSMW and to SQL Server.
+		.filter(|p| {
+			!["accounts.spec.ts", "entra.spec.ts", "kerberos.spec.ts", "modes.spec.ts"]
+				.iter()
+				.any(|f| p.ends_with(f))
+		})
 		.filter(|p| {
 			names.is_empty()
 				|| names
