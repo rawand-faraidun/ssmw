@@ -147,6 +147,7 @@ fn completion_result(text: &str, completion: &Completion) -> JsValue {
 		&JsValue::from_f64(byte_to_utf16(text, completion.from) as f64),
 	);
 	set(&result, "options", &options);
+	set(&result, "more", &completion.more.into());
 	result.into()
 }
 

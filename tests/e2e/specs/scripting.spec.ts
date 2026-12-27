@@ -9,6 +9,13 @@ serverTest('completion, hover and parameter info know the database', async ({ pa
 	const suggestions = window.locator('.cm-tooltip-autocomplete')
 	await expect(suggestions).toContainText('Customer', { timeout: 10_000 })
 	await page.keyboard.press('Escape')
+	// And without the schema, which is added where it is needed.
+	await write(page, window, 'SELECT * FROM ')
+	await page.keyboard.type('cust')
+	await expect(suggestions.locator('[aria-selected="true"]')).toContainText('Customer')
+	await page.waitForTimeout(150)
+	await page.keyboard.press('Enter')
+	await expect(window.locator('.cm-content')).toContainText('SELECT * FROM sales.Customer')
 	await write(page, window, 'SELECT c. FROM sales.Customer AS c')
 	await page.keyboard.press('Home')
 	for (let i = 0; i < 'SELECT c.'.length; i++) await page.keyboard.press('ArrowRight')

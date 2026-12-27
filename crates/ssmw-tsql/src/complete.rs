@@ -56,6 +56,8 @@ pub struct Item {
 pub struct Completion {
 	pub from: usize,
 	pub items: Vec<Item>,
+	/// There were more than [`MAX_ITEMS`]: ask again when more is typed, instead of narrowing these down.
+	pub more: bool,
 	/// A database the statement names (`Db.` / `Db.schema.`) whose metadata the caller didn't pass: load it and ask
 	/// again.
 	pub missing: Option<String>,
@@ -748,23 +750,54 @@ fn statement_bounds(tokens: &[Token], src: &str, cursor: usize) -> (usize, usize
 	(start, end)
 }
 
-fn object_item(o: &DbObject, qualified: bool) -> Item {
-	let label = if qualified {
-		o.name.clone()
-	} else {
-		format!("{}.{}", o.schema, o.name)
-	};
-	let insert = if qualified {
-		insertion(&o.name)
-	} else {
-		format!("{}.{}", insertion(&o.schema), insertion(&o.name))
-	};
+/// An object by its name alone (its schema was typed already, or isn't needed).
+fn object_item(o: &DbObject) -> Item {
 	Item {
-		label,
-		insert,
+		label: o.name.clone(),
+		insert: insertion(&o.name),
 		kind: o.kind.into(),
 		detail: o.schema.clone(),
 	}
+}
+
+/// The objects whose name, or whose `schema.name`, starts with `prefix` (lower case), by name first.
+///
+/// `dbo.T` is written `T`, which SQL Server finds for every login, unless another schema has a `T` too (it could be the
+/// login's own schema) or `always_schema`: a scalar function can't be called without one. Others get their schema.
+fn object_items(
+	meta: &DatabaseMetadata,
+	prefix: &str,
+	always_schema: bool,
+	fits: impl Fn(ObjectType) -> bool,
+) -> Vec<Item> {
+	let is_dbo = |o: &DbObject| o.schema.eq_ignore_ascii_case("dbo");
+	let by_name = |o: &DbObject| o.name.to_lowercase().starts_with(prefix);
+	let elsewhere: std::collections::HashSet<String> = meta
+		.objects
+		.iter()
+		.filter(|o| !is_dbo(o) && by_name(o))
+		.map(|o| o.name.to_lowercase())
+		.collect();
+	let qualified = |o: &DbObject| format!("{}.{}", insertion(&o.schema), insertion(&o.name));
+	let mut items = Vec::new();
+	let mut by_schema = Vec::new();
+	for o in meta.objects.iter().filter(|o| fits(o.kind)) {
+		if by_name(o) {
+			let alone = is_dbo(o) && !always_schema && !elsewhere.contains(&o.name.to_lowercase());
+			items.push(Item {
+				insert: if alone { insertion(&o.name) } else { qualified(o) },
+				..object_item(o)
+			});
+		} else if format!("{}.{}", o.schema, o.name).to_lowercase().starts_with(prefix) {
+			by_schema.push(Item {
+				label: format!("{}.{}", o.schema, o.name),
+				insert: qualified(o),
+				..object_item(o)
+			});
+		}
+	}
+	items.append(&mut by_schema);
+	items
 }
 
 fn column_items<'o>(o: &'o DbObject, owner: &str) -> impl Iterator<Item = Item> + 'o {
@@ -821,17 +854,73 @@ fn database_items(meta: &DatabaseMetadata) -> impl Iterator<Item = Item> + '_ {
 	})
 }
 
-/// Everything that fits the context, before filtering by what was typed. `path`: the names before the cursor's `.`
-/// (`["Db", "sales"]` for `Db.sales.|`, `["Db", ""]` for `Db..|`).
-fn candidates(path: &[String], clause: Option<&str>, statement: &[Token], src: &str, ctx: &Ctx<'_>) -> Vec<Item> {
+/// What a name at the cursor stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wanted {
+	/// A table, view, … to read or change.
+	RowSource,
+	/// The same, or a keyword: `DELETE [FROM] t`, `INSERT [INTO] t`.
+	RowSourceOrKeyword,
+	/// An object of this kind.
+	Object(ObjectType),
+	/// Any function: `DROP FUNCTION`.
+	AnyFunction,
+	/// An object that doesn't exist yet: only its schema can be suggested.
+	New,
+	/// A database.
+	Database,
+	/// A column, a function or a keyword.
+	Expression,
+	/// The start of a statement.
+	Statement,
+}
+
+/// What fits after `before` (the statement's tokens up to the name being typed), in this clause.
+fn wanted(before: &[&Token], src: &str, clause: Option<&str>) -> Wanted {
+	let word = |back: usize| before.len().checked_sub(back).and_then(|i| upper(before[i], src));
+	// `DROP VIEW IF EXISTS v`
+	let skip = if word(1).as_deref() == Some("EXISTS") && word(2).as_deref() == Some("IF") {
+		2
+	} else {
+		0
+	};
+	let (last, verb) = (word(1 + skip), word(2 + skip));
+	let creates = verb.as_deref() == Some("CREATE");
+	match last.as_deref() {
+		Some("TABLE" | "VIEW" | "PROCEDURE" | "PROC" | "FUNCTION") if creates => return Wanted::New,
+		Some("VIEW") => return Wanted::Object(ObjectType::View),
+		Some("PROCEDURE" | "PROC") => return Wanted::Object(ObjectType::Procedure),
+		Some("FUNCTION") => return Wanted::AnyFunction,
+		Some("DELETE" | "INSERT" | "MERGE") => return Wanted::RowSourceOrKeyword,
+		_ => {}
+	}
+	match clause {
+		Some(w) if ROW_SOURCE.contains(&w) => Wanted::RowSource,
+		Some("EXEC" | "EXECUTE") => Wanted::Object(ObjectType::Procedure),
+		Some("USE") => Wanted::Database,
+		Some(_) => Wanted::Expression,
+		None => Wanted::Statement,
+	}
+}
+
+/// Everything that fits the context. `path`: the names before the cursor's `.` (`["Db", "sales"]` for `Db.sales.|`,
+/// `["Db", ""]` for `Db..|`). `prefix`, what was typed of the name, already narrows down objects without a path.
+fn candidates(
+	path: &[String],
+	prefix: &str,
+	wanted: Wanted,
+	statement: &[Token],
+	src: &str,
+	ctx: &Ctx<'_>,
+) -> Vec<Item> {
 	let meta = ctx.meta;
-	let procedures = matches!(clause, Some("EXEC" | "EXECUTE"));
+	let procedures = wanted == Wanted::Object(ObjectType::Procedure);
 	let objects_in = |m: &DatabaseMetadata, schema: &str| -> Vec<Item> {
 		m.objects
 			.iter()
 			.filter(|o| o.schema.eq_ignore_ascii_case(schema))
 			.filter(|o| !procedures || o.kind == ObjectType::Procedure)
-			.map(|o| object_item(o, true))
+			.map(object_item)
 			.collect()
 	};
 	let mut items: Vec<Item> = Vec::new();
@@ -858,37 +947,37 @@ fn candidates(path: &[String], clause: Option<&str>, statement: &[Token], src: &
 			items.extend(schema_items(m));
 		}
 	} else {
-		match clause {
-			Some(w) if ROW_SOURCE.contains(&w) => {
-				items.extend(
-					meta
-						.objects
-						.iter()
-						.filter(|o| o.kind.is_row_source())
-						.map(|o| object_item(o, false)),
-				);
+		let objects = |fits: fn(ObjectType) -> bool| object_items(meta, prefix, false, fits);
+		match wanted {
+			Wanted::RowSource => {
+				items = objects(ObjectType::is_row_source);
 				items.extend(schema_items(meta));
 				items.extend(database_items(meta));
 			}
-			Some("EXEC" | "EXECUTE") => {
-				items.extend(
-					meta
-						.objects
-						.iter()
-						.filter(|o| o.kind == ObjectType::Procedure)
-						.map(|o| object_item(o, false)),
-				);
+			Wanted::RowSourceOrKeyword => {
+				items = objects(ObjectType::is_row_source);
+				items.extend(schema_items(meta));
+				items.extend(keyword_items());
+			}
+			Wanted::Object(kind) => {
+				items = object_items(meta, prefix, false, |k| k == kind);
 				items.extend(schema_items(meta));
 			}
-			Some("USE") => {}
-			Some(_) => {
+			Wanted::AnyFunction => {
+				items = objects(|k| matches!(k, ObjectType::ScalarFunction | ObjectType::TableFunction));
+				items.extend(schema_items(meta));
+			}
+			Wanted::New => items.extend(schema_items(meta)),
+			Wanted::Database => items.extend(database_items(meta)),
+			Wanted::Expression => {
 				for source in sources(statement, src, ctx) {
 					let owner = source.alias.clone().unwrap_or_else(|| source.object.name.clone());
 					items.extend(column_items(&source.object, &owner));
 				}
+				items.extend(object_items(meta, prefix, true, |k| k == ObjectType::ScalarFunction));
 				items.extend(keyword_items());
 			}
-			None => items.extend(keyword_items()),
+			Wanted::Statement => items.extend(keyword_items()),
 		}
 	}
 
@@ -1052,18 +1141,26 @@ pub fn complete_in(src: &str, cursor: usize, meta: &DatabaseMetadata, others: &[
 			return Completion {
 				from,
 				items,
+				more: false,
 				missing: None,
 			};
 		}
 	}
-	let mut items = candidates(&path, clause.as_deref(), &statement, src, &ctx);
+	let name_starts = before[..k]
+		.iter()
+		.rposition(|t| t.span.start < start)
+		.map_or(0, |i| i + 1);
+	let wanted = wanted(&before[name_starts..k], src, clause.as_deref());
+	let mut items = candidates(&path, &prefix, wanted, &statement, src, &ctx);
 	if !prefix.is_empty() {
 		items.retain(|i| i.label.to_lowercase().starts_with(&prefix) || i.insert.to_lowercase().starts_with(&prefix));
 	}
+	let more = items.len() > MAX_ITEMS;
 	items.truncate(MAX_ITEMS);
 	Completion {
 		from,
 		items,
+		more,
 		missing: ctx.missing.into_inner(),
 	}
 }
@@ -1504,11 +1601,81 @@ mod tests {
 		assert_eq!(labels(&c), vec!["sales.Customer", "sales.Order", "sales"]);
 		assert_eq!(c.from, 14);
 		let c = at("SELECT * FROM sales.Customer c JOIN |");
-		assert!(labels(&c).contains(&"sales.Order"));
-		assert!(!labels(&c).contains(&"dbo.usp_Report"));
+		assert!(labels(&c).contains(&"Order"));
+		assert!(!labels(&c).contains(&"usp_Report"));
 		// `Order` is a keyword, so it is inserted bracketed.
-		let order = c.items.iter().find(|i| i.label == "sales.Order").expect("order");
-		assert_eq!(order.insert, "sales.[Order]");
+		let order = c.items.iter().find(|i| i.label == "Order").expect("order");
+		assert_eq!(
+			(order.insert.as_str(), order.detail.as_str()),
+			("sales.[Order]", "sales")
+		);
+	}
+
+	#[test]
+	fn names_are_found_without_their_schema() {
+		let object = |schema: &str, name: &str, kind| DbObject {
+			schema: schema.into(),
+			name: name.into(),
+			kind,
+			columns: vec![],
+			parameters: vec![],
+		};
+		let mut meta = meta();
+		meta.objects.extend([
+			object("dbo", "Invoice", ObjectType::Table),
+			object("dbo", "Customer", ObjectType::View),
+			object("dbo", "fn_Vat", ObjectType::ScalarFunction),
+		]);
+		let inserts = |sql: &str| -> Vec<String> {
+			let cursor = sql.find('|').expect("cursor");
+			let c = complete(&sql.replace('|', ""), cursor, &meta);
+			c.items.into_iter().map(|i| i.insert).collect()
+		};
+		assert_eq!(inserts("SELECT * FROM inv|"), ["Invoice"]);
+		// Two schemas have one: each says which.
+		assert_eq!(inserts("SELECT * FROM cust|"), ["sales.Customer", "dbo.Customer"]);
+		for sql in [
+			"DELETE inv|",
+			"INSERT inv|",
+			"UPDATE inv|",
+			"TRUNCATE TABLE inv|",
+			"DROP TABLE IF EXISTS inv|",
+		] {
+			assert_eq!(inserts(sql), ["Invoice"], "{sql}");
+		}
+		assert_eq!(inserts("EXEC usp|"), ["usp_Report"]);
+		assert_eq!(inserts("ALTER PROCEDURE usp|"), ["usp_Report"]);
+		assert_eq!(inserts("DROP VIEW IF EXISTS c|"), ["dbo.Customer"]);
+		assert_eq!(inserts("DROP FUNCTION fn|"), ["fn_Vat"]);
+		assert_eq!(
+			inserts("SELECT fn|"),
+			["dbo.fn_Vat"],
+			"can't be called without its schema"
+		);
+		assert_eq!(inserts("CREATE TABLE inv|"), Vec::<String>::new());
+		assert_eq!(inserts("CREATE TABLE s|"), ["sales"]);
+		assert_eq!(inserts("USE arc|"), ["Archive"]);
+		assert_eq!(inserts("SELECT * FROM inv; DELETE inv|"), ["Invoice"]);
+	}
+
+	#[test]
+	fn long_lists_say_that_there_is_more() {
+		let mut meta = DatabaseMetadata::default();
+		for i in 0..=MAX_ITEMS {
+			meta.objects.push(DbObject {
+				schema: "dbo".into(),
+				name: format!("T{i}"),
+				kind: ObjectType::Table,
+				columns: vec![],
+				parameters: vec![],
+			});
+		}
+		let sql = "SELECT * FROM T";
+		let all = complete(sql, sql.len(), &meta);
+		assert!(all.more && all.items.len() == MAX_ITEMS);
+		let sql = "SELECT * FROM T500";
+		let one = complete(sql, sql.len(), &meta);
+		assert_eq!((one.more, labels(&one)), (false, vec!["T500"]));
 	}
 
 	#[test]
@@ -1521,7 +1688,7 @@ mod tests {
 
 	#[test]
 	fn procedures_after_exec() {
-		assert_eq!(labels(&at("EXEC |")), vec!["dbo.usp_Report", "dbo", "sales"]);
+		assert_eq!(labels(&at("EXEC |")), vec!["usp_Report", "dbo", "sales"]);
 	}
 
 	#[test]

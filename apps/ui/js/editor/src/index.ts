@@ -66,7 +66,7 @@ export interface EditorOptions {
 	/** Rust lexical checks (ssmw-tsql): problems in `doc` (UTF-16 offsets). */
 	lint?: (doc: string) => Diagnostic[]
 	/** Rust completion engine (ssmw-tsql): suggestions at `pos` in `doc`, or null. */
-	complete?: (doc: string, pos: number) => CompletionResult | null
+	complete?: (doc: string, pos: number) => (CompletionResult & { more: boolean }) | null
 	/** Rust signature help: the function call around `pos`, or null. */
 	signature?: (doc: string, pos: number) => Signature | null
 	/** Rust hover text for the word at `pos`, or null. */
@@ -284,7 +284,9 @@ function completionSource(complete: NonNullable<EditorOptions['complete']>) {
 		if (!ctx.explicit && !typedWord && !afterDot) return null
 		const statement = !afterDot && result.options.some(o => o.type === 'keyword')
 		const options = statement ? [...result.options, ...snippets()] : result.options
-		return { ...result, options, validFor }
+		// Typing on narrows the list down here, unless it was cut: then Rust is asked again.
+		const { from, more } = result
+		return more ? { from, options } : { from, options, validFor }
 	}
 }
 

@@ -582,14 +582,16 @@ and open transactions belong to the window. New windows get SSMS's default `SET`
 - **F5** / **Ctrl+E** / **▶ Execute** runs the selection, or the whole script. `GO` (and `GO n`) separates batches;
   an error doesn't stop the script, as in SSMS.
 - **Completion (IntelliSense)** knows the window's database: tables and views after `FROM` / `JOIN` / `INTO` /
-  `UPDATE`, procedures after `EXEC`, objects after `schema.`, columns after `alias.` (also when the alias is defined
-  later in the statement, and for CTEs and derived tables: the columns their query names), and columns of the statement's tables, keywords and built-in functions elsewhere. Other
-  databases work by name too: database names after `FROM`, then `Db.` (its schemas), `Db.schema.` / `Db..` (its
-  objects) and the columns of `Db.schema.table` aliases — their objects load the first time a statement needs them. It pops
-  up while typing a word or after a dot; **Ctrl+Space** or **Ctrl+J** asks anywhere. The list is refreshed when the
-  database changes, after scripts with `CREATE` / `ALTER` / `DROP`, and on **Ctrl+Shift+R**. Changes made
-  elsewhere (another window or tool) are noticed when you come back to the window: a quick check (at most every 20
-  seconds) reloads the list if the database's objects changed.
+  `UPDATE`, procedures after `EXEC`, each by its name or by `schema.name`. A name is enough: `cust` finds
+  `sales.Customer` and writes it with its schema; objects of `dbo` are written without it, unless another schema has
+  one of that name. Also objects after `schema.`, columns after `alias.` (also when the alias is defined later in the
+  statement, and for CTEs and derived tables: the columns their query names), and columns of the statement's tables,
+  keywords and built-in functions elsewhere. Other databases work by name too: database names after `FROM`, then `Db.`
+  (its schemas), `Db.schema.` / `Db..` (its objects) and the columns of `Db.schema.table` aliases — their objects load
+  the first time a statement needs them. It pops up while typing a word or after a dot; **Ctrl+Space** or **Ctrl+J**
+  asks anywhere. The list is refreshed when the database changes, after scripts with `CREATE` / `ALTER` / `DROP`, and
+  on **Ctrl+Shift+R**. Changes made elsewhere (another window or tool) are noticed when you come back to the window: a
+  quick check (at most every 20 seconds) reloads the list if the database's objects changed.
 - SSMS's other query keys work too: **Ctrl+F5** parses, **Ctrl+R** hides / shows the results, **Ctrl+D** results to
   grid, **Alt+F1** runs `sp_help` on the selected name, **Ctrl+G** goes to a line, **Ctrl+K Ctrl+K** sets or removes a
   bookmark (◆ in the margin; **F2** / **Shift+F2** jump between them, **Ctrl+K Ctrl+L** clears them). **View › Split editor**
