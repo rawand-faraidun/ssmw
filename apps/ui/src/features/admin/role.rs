@@ -432,10 +432,7 @@ pub(crate) fn RoleView(
 								docs.open_permissions(connection, db.clone(), who.clone());
 							};
 							view! {
-								<button
-									class="flat"
-									on:click=securables
-								>
+								<button class="flat" on:click=securables>
 									{icon("shield-check")}
 									{t!("Securables")}
 								</button>

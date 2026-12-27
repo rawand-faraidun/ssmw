@@ -319,11 +319,7 @@ serverTest('a table moves to another schema', async ({ page, tree }) => {
 		.getByRole('button', { name: /Tables$/ })
 		.first()
 		.click()
-	await contextMenu(
-		page,
-		tree.getByRole('button', { name: new RegExp(`^dbo\\.${table}`) }),
-		'Move to Another Schema…'
-	)
+	await contextMenu(page, tree.getByRole('button', { name: new RegExp(`^dbo\\.${table}`) }), 'Move to Another Schema…')
 	const move = page.getByRole('form', { name: 'Move to another schema' })
 	await expect(move.getByRole('checkbox', { name: `Move ${table}` })).toBeChecked({ timeout: 15_000 })
 	await expect(move.getByRole('button', { name: 'Move', exact: true })).toBeDisabled()

@@ -149,7 +149,10 @@ serverTest('the server: its properties, and a linked server', async ({ page, nam
 	await folder.click()
 	const node = tree.getByRole('button', { name: new RegExp(`^${to}`) })
 	await expect(node).toBeVisible({ timeout: 20_000 })
-	await page.getByRole('form', { name: `Linked Server Properties · ${to}` }).getByRole('button', { name: 'Delete…' }).click()
+	await page
+		.getByRole('form', { name: `Linked Server Properties · ${to}` })
+		.getByRole('button', { name: 'Delete…' })
+		.click()
 	await answer(page, 'Delete')
 	await expect(node).toHaveCount(0, { timeout: 20_000 })
 })

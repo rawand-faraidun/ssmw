@@ -523,10 +523,7 @@ pub(crate) fn UserView(doc: u32, connection: ConnectionId, database: String, nam
 								docs.open_permissions(connection, Some(database.get_value()), who.clone());
 							};
 							view! {
-								<button
-									class="flat"
-									on:click=securables
-								>
+								<button class="flat" on:click=securables>
 									{icon("shield-check")}
 									{t!("Securables")}
 								</button>

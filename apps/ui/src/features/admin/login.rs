@@ -597,10 +597,7 @@ pub(crate) fn LoginView(doc: u32, connection: ConnectionId, name: Option<String>
 								docs.open_permissions(connection, None, who.clone());
 							};
 							view! {
-								<button
-									class="flat"
-									on:click=securables
-								>
+								<button class="flat" on:click=securables>
 									{icon("shield-check")}
 									{t!("Securables")}
 								</button>
