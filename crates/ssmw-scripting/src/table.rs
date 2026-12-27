@@ -21,17 +21,17 @@ pub enum TableScriptError {
 	Name(#[from] QuoteError),
 }
 
-fn q(name: &str) -> Result<String, QuoteError> {
+pub(crate) fn q(name: &str) -> Result<String, QuoteError> {
 	quote_ident(name)
 }
 
 /// `[schema].[name]`.
-fn two_part(schema: &str, name: &str) -> Result<String, QuoteError> {
+pub(crate) fn two_part(schema: &str, name: &str) -> Result<String, QuoteError> {
 	Ok(format!("{}.{}", q(schema)?, q(name)?))
 }
 
 /// The column's type as written in `CREATE TABLE`.
-fn type_sql(c: &TableColumn) -> Result<String, QuoteError> {
+pub(crate) fn type_sql(c: &TableColumn) -> Result<String, QuoteError> {
 	if c.user_type {
 		return two_part(&c.type_schema, &c.type_name);
 	}
@@ -72,7 +72,7 @@ fn type_sql(c: &TableColumn) -> Result<String, QuoteError> {
 }
 
 /// A column of a table (`named`: its default is a constraint with a name) or of a table type.
-fn column_sql(c: &TableColumn, named: bool) -> Result<String, QuoteError> {
+pub(crate) fn column_sql(c: &TableColumn, named: bool) -> Result<String, QuoteError> {
 	let mut out = q(&c.name)?;
 	if let Some(expr) = &c.computed {
 		let _ = write!(out, " AS {expr}");
@@ -127,7 +127,8 @@ fn column_sql(c: &TableColumn, named: bool) -> Result<String, QuoteError> {
 	}
 	out.push_str(if c.nullable { " NULL" } else { " NOT NULL" });
 	if let Some((name, expr)) = &c.default {
-		if named {
+		// Without one SQL Server makes a name up.
+		if named && !name.is_empty() {
 			let _ = write!(out, " CONSTRAINT {}", q(name)?);
 		}
 		let _ = write!(out, " DEFAULT {expr}");
@@ -202,16 +203,16 @@ fn name_list(names: &[String]) -> Result<String, QuoteError> {
 		.map(|v| v.join(", "))
 }
 
-/// `ON …` when it differs from the table's own storage.
+/// `ON …` when it differs from the table's own storage, and somebody said where.
 fn on_clause(i: &TableIndex, table: &Storage) -> Result<String, QuoteError> {
-	if i.storage == *table {
+	if i.storage == *table || i.storage.name.is_empty() {
 		Ok(String::new())
 	} else {
 		Ok(format!(" ON {}", storage_sql(&i.storage)?))
 	}
 }
 
-fn constraint_sql(i: &TableIndex, table: &Storage) -> Result<String, QuoteError> {
+pub(crate) fn constraint_sql(i: &TableIndex, table: &Storage) -> Result<String, QuoteError> {
 	Ok(format!(
 		"CONSTRAINT {} {} {} ({}){}{}",
 		q(&i.name)?,
@@ -227,7 +228,7 @@ fn constraint_sql(i: &TableIndex, table: &Storage) -> Result<String, QuoteError>
 	))
 }
 
-fn index_sql(i: &TableIndex, table: &str, storage: &Storage) -> Result<Option<String>, QuoteError> {
+pub(crate) fn index_sql(i: &TableIndex, table: &str, storage: &Storage) -> Result<Option<String>, QuoteError> {
 	let name = q(&i.name)?;
 	let tail = format!("{}{}", index_options(i), on_clause(i, storage)?);
 	Ok(match i.kind {
@@ -387,7 +388,7 @@ fn action(desc: &str) -> Option<&'static str> {
 	}
 }
 
-fn foreign_key_sql(fk: &ForeignKey, table: &str) -> Result<String, QuoteError> {
+pub(crate) fn foreign_key_sql(fk: &ForeignKey, table: &str) -> Result<String, QuoteError> {
 	let mut out = format!(
 		"ALTER TABLE {table} WITH {} ADD CONSTRAINT {} FOREIGN KEY ({}) REFERENCES {} ({})",
 		if fk.not_trusted { "NOCHECK" } else { "CHECK" },
@@ -417,7 +418,7 @@ fn check_inline(ck: &CheckConstraint) -> bool {
 	!ck.not_trusted || ck.not_for_replication || ck.disabled
 }
 
-fn check_sql(ck: &CheckConstraint) -> Result<String, QuoteError> {
+pub(crate) fn check_sql(ck: &CheckConstraint) -> Result<String, QuoteError> {
 	Ok(format!(
 		"CONSTRAINT {} CHECK {}{}",
 		q(&ck.name)?,
@@ -461,7 +462,7 @@ pub fn create_table(t: &TableDefinition) -> Result<String, TableScriptError> {
 		lines.join(",\n\t"),
 	);
 	// A memory-optimized table is in no filegroup one could name.
-	if t.memory.is_none() {
+	if t.memory.is_none() && !t.storage.name.is_empty() {
 		let _ = write!(out, " ON {}", storage_sql(&t.storage)?);
 	}
 	if let Some(lob) = &t.text_image_space {
@@ -503,6 +504,13 @@ pub fn create_table(t: &TableDefinition) -> Result<String, TableScriptError> {
 	}
 	if let Some(escalation) = &t.lock_escalation {
 		let _ = writeln!(out, "ALTER TABLE {table} SET (LOCK_ESCALATION = {escalation});\nGO");
+	}
+	let about = crate::alter::Described::new(&t.schema, &t.name);
+	let columns = t.columns.iter().map(|c| (Some(c.name.as_str()), &c.description));
+	for (column, text) in [(None, &t.description)].into_iter().chain(columns) {
+		if let Some(sql) = about.change(column, None, text.as_deref()) {
+			let _ = writeln!(out, "{sql}\nGO");
+		}
 	}
 	Ok(out)
 }
@@ -626,34 +634,18 @@ mod tests {
 			xml_schema: None,
 			column_set: false,
 			encryption: None,
+			description: None,
 		}
 	}
 
 	fn index(name: &str, kind: IndexKind, keys: &[&str]) -> TableIndex {
+		let primary = Storage {
+			name: "PRIMARY".into(),
+			partition_column: None,
+		};
 		TableIndex {
-			name: name.into(),
-			kind,
-			unique: false,
-			primary_key: false,
-			unique_constraint: false,
-			fill_factor: 0,
-			padded: false,
-			ignore_dup_key: false,
-			allow_row_locks: true,
-			allow_page_locks: true,
-			filter: None,
-			storage: Storage {
-				name: "PRIMARY".into(),
-				partition_column: None,
-			},
 			compression: Some("NONE".into()),
-			keys: keys.iter().map(|k| ((*k).to_owned(), false)).collect(),
-			included: Vec::new(),
-			disabled: false,
-			statistics_norecompute: false,
-			compression_delay: None,
-			optimize_for_sequential_key: false,
-			buckets: None,
+			..TableIndex::new(name, kind, keys, primary)
 		}
 	}
 
@@ -745,6 +737,7 @@ mod tests {
 				not_trusted: true,
 				not_for_replication: false,
 			}],
+			description: None,
 			checks: vec![CheckConstraint {
 				name: "CK_Price".into(),
 				definition: "([Price]>=(0))".into(),
@@ -859,6 +852,7 @@ mod tests {
 			}],
 			foreign_keys: Vec::new(),
 			checks: Vec::new(),
+			description: None,
 			..sample()
 		};
 		assert_eq!(
@@ -896,6 +890,7 @@ mod tests {
 			],
 			foreign_keys: Vec::new(),
 			checks: Vec::new(),
+			description: None,
 			..sample()
 		};
 		assert_eq!(

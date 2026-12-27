@@ -278,6 +278,38 @@ fn permissions_panel(
 	.into_any()
 }
 
+/// The table designer.
+#[lazy]
+fn table_design_panel(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	database: String,
+	schema: String,
+	name: Option<String>,
+) -> AnyView {
+	view! {
+		<crate::features::design::table::TableDesigner
+			doc=doc
+			connection=connection
+			database=database
+			schema=schema
+			name=name
+		/>
+	}
+	.into_any()
+}
+
+/// A lazily loaded table designer.
+pub(crate) fn table_design_document(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	database: String,
+	schema: String,
+	name: Option<String>,
+) -> impl IntoView {
+	Suspend::new(async move { table_design_panel(doc, connection, database, schema, name).await })
+}
+
 /// A lazily loaded permissions page.
 pub(crate) fn permissions_document(
 	doc: u32,

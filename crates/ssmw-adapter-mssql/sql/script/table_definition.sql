@@ -9,13 +9,14 @@
 --          partition_column, text_image_space (a filegroup, only with LOB columns on an unpartitioned table),
 --          compression (heap/clustered; MIXED when partitions differ), lock_escalation (when not TABLE),
 --          system_versioned, history_schema, history_table, history_retention (e.g. '6 MONTH'; NULL: for ever),
---          is_memory_optimized, durability (SCHEMA_ONLY / SCHEMA_AND_DATA), unsupported (why it can't be scripted yet,
+--          is_memory_optimized, durability (SCHEMA_ONLY / SCHEMA_AND_DATA), description, unsupported (why it can't be scripted yet,
 --          else NULL)
 -- result 2 (columns, in order): column_id, name, type_schema, type_name, user_type, max_length, precision, scale,
 --          is_nullable, identity_seed, identity_increment, identity_not_for_replication, computed, is_persisted,
 --          collation (only when it differs from the database's), default_name, default_definition, is_rowguidcol,
 --          is_sparse, mask, generated (1 row start, 2 row end of the period), is_hidden, xml_schema, xml_collection,
---          is_xml_document, is_column_set, encryption_key, encryption_deterministic, encryption_algorithm
+--          is_xml_document, is_column_set, encryption_key, encryption_deterministic, encryption_algorithm,
+--          description
 -- result 3 (indexes and key constraints): index_id, name, type (1 clustered, 2 nonclustered, 5/6 columnstore, 7 hash),
 --          is_unique, is_primary_key, is_unique_constraint, fill_factor, is_padded, ignore_dup_key, allow_row_locks,
 --          allow_page_locks, filter, data_space, partition_column, compression, is_disabled, no_recompute,
@@ -67,6 +68,8 @@ SELECT
 	@retention AS history_retention,
 	t.is_memory_optimized,
 	t.durability_desc AS durability,
+	(SELECT CONVERT(nvarchar(max), p.value) FROM sys.extended_properties AS p
+	 WHERE p.class = 1 AND p.major_id = t.object_id AND p.minor_id = 0 AND p.name = N'MS_Description') AS description,
 	CASE
 		WHEN ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(@schema) + N'.' + QUOTENAME(@name), N'OBJECT', N'VIEW DEFINITION'), 0) = 0
 			THEN N'tables you lack VIEW DEFINITION on'
@@ -140,7 +143,10 @@ SELECT
 	c.is_column_set,
 	k.name AS encryption_key,
 	CAST(IIF(c.encryption_type = 1, 1, 0) AS bit) AS encryption_deterministic,
-	c.encryption_algorithm_name AS encryption_algorithm
+	c.encryption_algorithm_name AS encryption_algorithm,
+	(SELECT CONVERT(nvarchar(max), p.value) FROM sys.extended_properties AS p
+	 WHERE p.class = 1 AND p.major_id = c.object_id AND p.minor_id = c.column_id AND p.name = N'MS_Description')
+		AS description
 FROM sys.columns AS c
 LEFT JOIN sys.types AS ty ON ty.user_type_id = c.user_type_id
 LEFT JOIN sys.identity_columns AS idc ON idc.object_id = c.object_id AND idc.column_id = c.column_id

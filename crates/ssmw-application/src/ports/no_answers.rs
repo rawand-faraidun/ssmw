@@ -38,6 +38,16 @@ impl ObjectBrowser for NoAnswers {
 		Err(silence())
 	}
 
+	async fn table_form(
+		&self,
+		_session: &mut dyn SqlSession,
+		_database: &str,
+		_schema: &str,
+		_name: Option<&str>,
+	) -> Result<ssmw_domain::design::TableForm> {
+		Err(silence())
+	}
+
 	async fn table_definition(
 		&self,
 		_session: &mut dyn SqlSession,

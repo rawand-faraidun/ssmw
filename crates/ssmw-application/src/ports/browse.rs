@@ -29,6 +29,14 @@ pub trait ObjectBrowser: Send + Sync {
 		session: &mut dyn SqlSession,
 		node: &ObjectRef,
 	) -> Result<Option<ssmw_domain::metadata::TableDefinition>>;
+	/// The table designer: that table with what is beside it; without a name only what a new table needs.
+	async fn table_form(
+		&self,
+		session: &mut dyn SqlSession,
+		database: &str,
+		schema: &str,
+		name: Option<&str>,
+	) -> Result<ssmw_domain::design::TableForm>;
 	/// The stored T-SQL of a view, procedure, function or trigger; `None` when it doesn't exist.
 	async fn definition(&self, session: &mut dyn SqlSession, node: &ObjectRef) -> Result<Option<ModuleDefinition>>;
 	/// A login or database user node's definition for Script As; `None` when it doesn't exist (or isn't visible).

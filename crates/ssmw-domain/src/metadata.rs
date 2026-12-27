@@ -139,6 +139,8 @@ pub struct TableColumn {
 	pub column_set: bool,
 	/// Always Encrypted.
 	pub encryption: Option<ColumnEncryption>,
+	/// `MS_Description`.
+	pub description: Option<String>,
 }
 
 /// Which side of a system-versioned table's period a column holds.
@@ -210,6 +212,34 @@ pub struct TableIndex {
 	pub buckets: Option<i64>,
 }
 
+impl TableIndex {
+	/// An index with SQL Server's own options.
+	pub fn new(name: &str, kind: IndexKind, keys: &[&str], storage: Storage) -> Self {
+		Self {
+			name: name.to_owned(),
+			kind,
+			unique: false,
+			primary_key: false,
+			unique_constraint: false,
+			fill_factor: 0,
+			padded: false,
+			ignore_dup_key: false,
+			allow_row_locks: true,
+			allow_page_locks: true,
+			filter: None,
+			storage,
+			compression: None,
+			keys: keys.iter().map(|k| ((*k).to_owned(), false)).collect(),
+			included: Vec::new(),
+			disabled: false,
+			statistics_norecompute: false,
+			compression_delay: None,
+			optimize_for_sequential_key: false,
+			buckets: None,
+		}
+	}
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[allow(clippy::struct_excessive_bools, reason = "one flag per sys.foreign_keys property")]
 pub struct ForeignKey {
@@ -260,6 +290,8 @@ pub struct TableDefinition {
 	pub indexes: Vec<TableIndex>,
 	pub foreign_keys: Vec<ForeignKey>,
 	pub checks: Vec<CheckConstraint>,
+	/// `MS_Description`.
+	pub description: Option<String>,
 }
 
 /// Where a system-versioned table keeps its old rows, and for how long.

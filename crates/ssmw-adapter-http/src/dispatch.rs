@@ -327,6 +327,16 @@ async fn explorer_call(state: &AppState, scope: &CallScope<'_>, call: ExplorerCa
 		ExplorerCall::TableDefinition { connection, node } => {
 			Reply::TableDefinition(explorer.table_definition(scope, connection, &node).await?.map(Box::new))
 		}
+		ExplorerCall::TableForm {
+			connection,
+			database,
+			schema,
+			name,
+		} => Reply::TableForm(Packed::new(
+			&explorer
+				.table_form(scope, connection, &database, &schema, name.as_deref())
+				.await?,
+		)),
 		ExplorerCall::Definition { connection, node } => {
 			Reply::Definition(explorer.definition(scope, connection, &node).await?)
 		}

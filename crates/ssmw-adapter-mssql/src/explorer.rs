@@ -997,6 +997,37 @@ impl ObjectBrowser for MssqlBrowser {
 		Ok(table::assemble(schema, name.to_owned(), &sets))
 	}
 
+	async fn table_form(
+		&self,
+		session: &mut dyn SqlSession,
+		database: &str,
+		schema: &str,
+		name: Option<&str>,
+	) -> Result<ssmw_domain::design::TableForm> {
+		let table = match name {
+			Some(name) => {
+				let node = ObjectRef {
+					database: Some(database.to_owned()),
+					schema: Some(schema.to_owned()),
+					name: Some(name.to_owned()),
+					..ObjectRef::server().with_kind(ObjectKind::Table)
+				};
+				self.table_definition(session, &node).await?
+			}
+			None => None,
+		};
+		let plan = Plan {
+			sql: include_str!("../sql/script/table_design.sql"),
+			declare: "@schema sysname, @name sysname",
+			params: vec![
+				("schema", SqlParam::Text(schema.to_owned())),
+				("name", name.map_or(SqlParam::Null, |n| SqlParam::Text(n.to_owned()))),
+			],
+		};
+		let sets = read_in_database(session, database, &plan, TABLE_ROW_CAP).await?;
+		Ok(table::form(table, &sets))
+	}
+
 	async fn definition(&self, session: &mut dyn SqlSession, node: &ObjectRef) -> Result<Option<ModuleDefinition>> {
 		let database_trigger = node.kind == ObjectKind::DatabaseTrigger;
 		// DML triggers sit under their table: the trigger is the child, in the table's schema.

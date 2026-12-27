@@ -224,6 +224,13 @@ pub(crate) enum DocKind {
 		kind: ssmw_domain::keys::KeyKind,
 		name: String,
 	},
+	/// The table designer; `name` `None`: a new table.
+	TableDesign {
+		connection: ConnectionId,
+		database: String,
+		schema: String,
+		name: Option<String>,
+	},
 	/// The permissions of a principal, or on a securable, in a database or (`None`) on the server.
 	Permissions {
 		connection: ConnectionId,
@@ -264,6 +271,7 @@ impl DocKind {
 			| Self::Role { connection, .. }
 			| Self::Schema { connection, .. }
 			| Self::MoveObjects { connection, .. }
+			| Self::TableDesign { connection, .. }
 			| Self::Permissions { connection, .. }
 			| Self::Credential { connection, .. }
 			| Self::Key { connection, .. }
@@ -321,6 +329,7 @@ impl DocKind {
 			Self::Login { .. } | Self::DbUser { .. } => "user",
 			Self::Role { .. } => "users",
 			Self::Schema { .. } | Self::MoveObjects { .. } => "layers",
+			Self::TableDesign { .. } => "table-2",
 			Self::Permissions { .. } => "shield-check",
 			Self::Credential { .. } | Self::Key { .. } => "key-round",
 			Self::Encryption { .. } => "lock-keyhole",
@@ -1373,6 +1382,57 @@ impl Documents {
 		if let Some(id) = found {
 			self.close(id);
 		}
+	}
+
+	fn table_design_title(schema: &str, name: Option<&str>) -> String {
+		match name {
+			Some(name) => t!("Design · {0}.{1}", 0 = schema, 1 = name),
+			None => t!("New table").to_owned(),
+		}
+	}
+
+	/// Opens the designer of a table (an existing one: at most once) or of a new one.
+	pub(crate) fn open_table_design(
+		self,
+		connection: ConnectionId,
+		database: String,
+		schema: String,
+		name: Option<String>,
+	) {
+		let title = Self::table_design_title(&schema, name.as_deref());
+		let is_new = name.is_none();
+		let kind = DocKind::TableDesign {
+			connection,
+			database,
+			schema,
+			name,
+		};
+		let found = self
+			.docs
+			.with_untracked(|d| d.iter().find(|doc| !is_new && doc.kind == kind).map(|doc| doc.id));
+		if let Some(id) = found {
+			self.switch(Some(connection));
+			self.active.set(id);
+			return;
+		}
+		self.push(title, kind);
+	}
+
+	/// A designer now shows this table (after it was made, or got another name).
+	pub(crate) fn show_table_design(self, id: u32, schema: &str, name: &str) {
+		self.docs.update(|d| {
+			if let Some(doc) = d.iter_mut().find(|doc| doc.id == id)
+				&& let DocKind::TableDesign {
+					schema: in_schema,
+					name: shown,
+					..
+				} = &mut doc.kind
+			{
+				schema.clone_into(in_schema);
+				*shown = Some(name.to_owned());
+				doc.title = Self::table_design_title(schema, Some(name));
+			}
+		});
 	}
 
 	/// The title of a permissions page and its tab.

@@ -14,6 +14,7 @@ pub mod credential;
 pub mod data_security;
 pub mod database;
 pub mod database_user;
+pub mod design;
 pub mod edit;
 pub mod governor;
 mod id;

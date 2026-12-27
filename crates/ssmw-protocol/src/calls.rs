@@ -203,6 +203,14 @@ pub enum ExplorerCall {
 	Metadata { connection: ConnectionId, database: String },
 	/// A table's columns, constraints and indexes (Script As) → [`Reply::TableDefinition`](crate::Reply::TableDefinition).
 	TableDefinition { connection: ConnectionId, node: ObjectRef },
+	/// The table designer: a table and everything beside it (`name` `None`: a new one) →
+	/// [`Reply::TableForm`](crate::Reply::TableForm).
+	TableForm {
+		connection: ConnectionId,
+		database: String,
+		schema: String,
+		name: Option<String>,
+	},
 	/// The stored T-SQL of a view, procedure, function or trigger → [`Reply::Definition`](crate::Reply::Definition).
 	Definition { connection: ConnectionId, node: ObjectRef },
 	/// A table's first rows, columns and key → [`Reply::EditRows`](crate::Reply::EditRows).

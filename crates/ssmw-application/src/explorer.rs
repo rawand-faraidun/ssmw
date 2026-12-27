@@ -150,6 +150,21 @@ impl Explorer {
 			.await
 	}
 
+	/// What the table designer needs; `name` `None`: a new table.
+	pub async fn table_form(
+		&self,
+		scope: &CallScope<'_>,
+		connection: ConnectionId,
+		database: &str,
+		schema: &str,
+		name: Option<&str>,
+	) -> Result<ssmw_domain::design::TableForm> {
+		let mut session = scope.session_in(connection, Permission::Browse, Some(database)).await?;
+		scope
+			.run(QUICK, self.browser.table_form(&mut *session, database, schema, name))
+			.await
+	}
+
 	/// SQL completion metadata of a database (large databases take a while; the tree doesn't wait for it).
 	pub async fn metadata(
 		&self,

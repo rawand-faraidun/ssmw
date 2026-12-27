@@ -1,6 +1,7 @@
 //! A [`TableDefinition`] from the seven result sets of `sql/script/table_definition.sql`.
 
 use ssmw_application::ports::{Rows, Value};
+use ssmw_domain::design::{AliasType, Reference, TableForm, TableTrigger};
 use ssmw_domain::metadata::{
 	CheckConstraint, ColumnEncryption, Durability, ForeignKey, HistoryTable, IndexKind, RowTime, Storage, TableColumn,
 	TableDefinition, TableIndex, TableType, XmlSchema,
@@ -78,6 +79,7 @@ fn column(rows: &Rows, row: &[Value]) -> TableColumn {
 			deterministic: flag(rows, row, "encryption_deterministic"),
 			algorithm: text(rows, row, "encryption_algorithm"),
 		}),
+		description: opt(rows, row, "description"),
 	}
 }
 
@@ -138,8 +140,13 @@ fn indexes(list: Option<&Rows>, cols: Option<&Rows>) -> Vec<TableIndex> {
 		.collect()
 }
 
-fn foreign_keys(sets: &[Rows]) -> Vec<ForeignKey> {
-	let (Some(list), Some(cols)) = (sets.get(4), sets.get(5)) else {
+/// Foreign keys and their columns. `whole`: the row of each key as it is in the first of the two.
+fn foreign_keys<T>(
+	list: Option<&Rows>,
+	cols: Option<&Rows>,
+	whole: impl Fn(&Rows, &[Value], ForeignKey) -> T,
+) -> Vec<T> {
+	let (Some(list), Some(cols)) = (list, cols) else {
 		return Vec::new();
 	};
 	list
@@ -153,7 +160,7 @@ fn foreign_keys(sets: &[Rows]) -> Vec<ForeignKey> {
 				.filter(|c| int(cols, c, "object_id") == id)
 				.map(|c| (text(cols, c, "column_name"), text(cols, c, "referenced_column")))
 				.unzip();
-			ForeignKey {
+			let key = ForeignKey {
 				name: text(list, row, "name"),
 				columns,
 				referenced_schema: text(list, row, "referenced_schema"),
@@ -164,9 +171,54 @@ fn foreign_keys(sets: &[Rows]) -> Vec<ForeignKey> {
 				disabled: flag(list, row, "is_disabled"),
 				not_trusted: flag(list, row, "is_not_trusted"),
 				not_for_replication: flag(list, row, "is_not_for_replication"),
-			}
+			};
+			whole(list, row, key)
 		})
 		.collect()
+}
+
+/// The table designer's data, from the result sets of `sql/script/table_design.sql`.
+pub(super) fn form(table: Option<TableDefinition>, sets: &[Rows]) -> TableForm {
+	fn each<T>(rows: Option<&Rows>, make: impl Fn(&Rows, &[Value]) -> T) -> Vec<T> {
+		rows.map_or_else(Vec::new, |rows| rows.rows.iter().map(|row| make(rows, row)).collect())
+	}
+	let head = sets.first().and_then(|rows| Some((rows, rows.rows.first()?)));
+	let mut references = foreign_keys(sets.get(4), sets.get(5), |rows, row, key| Reference {
+		schema: text(rows, row, "schema"),
+		table: text(rows, row, "table"),
+		key,
+	});
+	// They point at this table.
+	for r in &mut references {
+		if let Some(t) = &table {
+			r.key.referenced_schema.clone_from(&t.schema);
+			r.key.referenced_table.clone_from(&t.name);
+		}
+	}
+	TableForm {
+		references,
+		collation: head.map(|(rows, row)| text(rows, row, "collation")).unwrap_or_default(),
+		can_change: head.is_some_and(|(rows, row)| flag(rows, row, "can_change")),
+		schemas: each(sets.get(1), |rows, row| text(rows, row, "name")),
+		types: each(sets.get(2), |rows, row| AliasType {
+			schema: text(rows, row, "schema"),
+			name: text(rows, row, "name"),
+			max_length: i16::try_from(int(rows, row, "max_length")).unwrap_or(-1),
+			precision: u8::try_from(int(rows, row, "precision")).unwrap_or(0),
+			scale: u8::try_from(int(rows, row, "scale")).unwrap_or(0),
+			nullable: flag(rows, row, "is_nullable"),
+		}),
+		triggers: each(sets.get(3), |rows, row| TableTrigger {
+			name: text(rows, row, "name"),
+			events: text(rows, row, "events"),
+			instead_of: flag(rows, row, "instead_of"),
+			disabled: flag(rows, row, "is_disabled"),
+		}),
+		tables: each(sets.get(6), |rows, row| {
+			(text(rows, row, "schema"), text(rows, row, "name"))
+		}),
+		table,
+	}
 }
 
 /// `None` when the table doesn't exist (or isn't visible).
@@ -215,8 +267,9 @@ pub(super) fn assemble(schema: String, name: String, sets: &[Rows]) -> Option<Ta
 		}),
 		columns: columns(sets.get(1)),
 		indexes: indexes(sets.get(2), sets.get(3)),
-		foreign_keys: foreign_keys(sets),
+		foreign_keys: foreign_keys(sets.get(4), sets.get(5), |_, _, key| key),
 		checks,
+		description: opt(table, row, "description"),
 	})
 }
 

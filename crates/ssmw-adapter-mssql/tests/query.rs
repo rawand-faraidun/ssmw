@@ -1973,6 +1973,234 @@ async fn striped_compressed_backup_restores_to_a_point_in_time() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines, reason = "one table, change after change")]
+async fn a_table_becomes_what_was_designed() {
+	use ssmw_adapter_mssql::MssqlBrowser;
+	use ssmw_application::ports::ObjectBrowser;
+	use ssmw_domain::design::{TableDesign, TableForm};
+	use ssmw_domain::metadata::{CheckConstraint, ForeignKey, IndexKind, Storage, TableColumn, TableIndex};
+	use ssmw_scripting::alter::design_script;
+
+	async fn read(s: &mut Box<dyn SqlSession>, db: &str, name: &str) -> TableForm {
+		MssqlBrowser
+			.table_form(&mut **s, db, "sales", Some(name))
+			.await
+			.expect("form")
+	}
+	/// The table as a script, its lines sorted: a computed column that was made again is the last one then.
+	fn lines(t: &ssmw_domain::metadata::TableDefinition) -> Vec<String> {
+		let script = ssmw_scripting::table::create_table(t).expect("script");
+		let mut lines: Vec<String> = script
+			.replace(" ON [PRIMARY]", "")
+			.replace(" WITH (DATA_COMPRESSION = NONE)", "")
+			.lines()
+			.map(|l| l.trim().trim_end_matches(',').to_owned())
+			.collect();
+		lines.sort();
+		lines
+	}
+	async fn apply(s: &mut Box<dyn SqlSession>, db: &str, design: &TableDesign) -> TableForm {
+		let design = design.named();
+		assert_eq!(design.problems(), Vec::<String>::new());
+		let script = design_script(&design).expect("script");
+		run_script(s, &script).await;
+		let form = read(s, db, &design.now.name).await;
+		let is = form
+			.table
+			.as_ref()
+			.unwrap_or_else(|| panic!("no table after\n{script}"));
+		assert_eq!(lines(is), lines(&design.now), "{script}");
+		form
+	}
+	fn again(form: TableForm) -> TableDesign {
+		TableDesign::of(form.table.expect("table"), form.references)
+	}
+
+	let (server, password) = require_server!();
+	let mut s = window(&server, &password).await;
+	let stamp = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.expect("time")
+		.as_millis();
+	let db = format!("SsmwDesign{stamp}");
+	run_script(
+		&mut s,
+		&format!(
+			"CREATE DATABASE [{db}];\nGO\nUSE [{db}];\nGO\nCREATE SCHEMA [sales];\nGO\n\
+			 CREATE TYPE [dbo].[Email] FROM nvarchar(320) NULL;"
+		),
+	)
+	.await;
+
+	// A new table.
+	let empty = MssqlBrowser
+		.table_form(&mut *s, &db, "sales", None)
+		.await
+		.expect("form of a new table");
+	assert!(empty.table.is_none() && empty.can_change);
+	assert_eq!(empty.schemas, ["dbo", "sales"]);
+	let mut d = TableDesign::new_in("sales");
+	d.now.name = "Customer".into();
+	d.now.description = Some("Who buys, and where they're from".into());
+	let mut id = TableColumn::plain("Id", "int");
+	id.identity = Some(("1".into(), "1".into()));
+	id.nullable = false;
+	d.add_column(id);
+	d.set_in_key(0, true);
+	let mut name = TableColumn::plain("Name", "nvarchar(50)");
+	name.default = Some((String::new(), "(N'?')".into()));
+	name.description = Some("As on the passport".into());
+	d.add_column(name);
+	let mut email = TableColumn::plain("Email", "int");
+	email.set_type("Email", &empty.types).expect("alias type");
+	d.add_column(email);
+	let mut short = TableColumn::plain("Short", "int");
+	short.computed = Some("(left([Name],(3)))".into());
+	d.add_column(short);
+	d.add_column(TableColumn::plain("Country", "char(2)"));
+	d.set_unique(2, true);
+	for key in ["Name", "Short", "Country"] {
+		d.now
+			.indexes
+			.push(TableIndex::new("", IndexKind::Nonclustered, &[key], Storage::default()));
+		d.from.indexes.push(None);
+	}
+	d.now.checks.push(CheckConstraint {
+		name: String::new(),
+		definition: "(len([Name])>(0))".into(),
+		disabled: false,
+		not_trusted: false,
+		not_for_replication: false,
+	});
+	d.from.checks.push(None);
+	let form = apply(&mut s, &db, &d).await;
+	assert_eq!(again(form.clone()).changes(), 0);
+
+	// A table that points at it, a trigger, and rows.
+	run_script(
+		&mut s,
+		"CREATE TABLE [sales].[Order] ([Id] int NOT NULL PRIMARY KEY, [CustomerId] int NOT NULL,\n\
+		 CONSTRAINT [FK_Order_Customer] FOREIGN KEY ([CustomerId]) REFERENCES [sales].[Customer] ([Id]) ON DELETE CASCADE);\nGO\n\
+		 CREATE TRIGGER [sales].[Watch] ON [sales].[Customer] AFTER INSERT, DELETE AS SET NOCOUNT ON;\nGO\n\
+		 INSERT [sales].[Customer] ([Name], [Email], [Country]) VALUES (N'Ana', N'a@x', 'IQ'), (N'Bo', N'b@x', NULL);\n\
+		 INSERT [sales].[Order] VALUES (1, 1), (2, 2);",
+	)
+	.await;
+	let form = read(&mut s, &db, "Customer").await;
+	assert_eq!(form.references.len(), 1);
+	assert_eq!(form.references[0].key.referenced_columns, ["Id"]);
+	assert_eq!(
+		(form.triggers[0].name.as_str(), form.triggers[0].events.as_str()),
+		("Watch", "INSERT, DELETE")
+	);
+
+	// The key's type, with the foreign key of the other table. That one's column has to follow, so it is refused as a
+	// whole: nothing of it stays.
+	let mut d = again(form.clone());
+	d.now.columns[0].set_type("bigint", &[]).expect("type");
+	d.now.columns[4].set_type("char(3)", &[]).expect("type");
+	let errors = run_script_lenient(&mut s, &design_script(&d).expect("script")).await;
+	assert_ne!(errors, Vec::<String>::new());
+	assert_eq!(read(&mut s, &db, "Customer").await.table, form.table, "{errors:?}");
+
+	// More room, another type, a mask, sparse, a default gone; the index and the computed column come back.
+	let mut d = again(form);
+	d.now.columns[1].set_type("nvarchar(200)", &[]).expect("type");
+	d.now.columns[1].default = None;
+	d.now.columns[4].set_type("nvarchar(3)", &[]).expect("type");
+	d.now.columns[4].sparse = true;
+	d.now.columns[2].mask = Some("email()".into());
+	d.now.columns[1].description = None;
+	d.now.description = Some("Buyers".into());
+	let form = apply(&mut s, &db, &d).await;
+
+	// Names: two columns change places, the table, an index, the key and the check get new ones.
+	let mut d = again(form);
+	d.now.name = "Client".into();
+	d.rename_column(1, "x");
+	d.rename_column(3, "Name");
+	d.rename_column(1, "Country");
+	for i in &mut d.now.indexes {
+		i.name.push_str("_new");
+	}
+	d.now.checks[0].name = "CK_Client".into();
+	let form = apply(&mut s, &db, &d).await;
+	assert_eq!(form.references[0].key.referenced_table, "Client");
+
+	// What uses a column in an expression follows its new name and type.
+	let mut d = again(form);
+	d.rename_column(1, "FullName");
+	d.now.columns[1].set_type("varchar(80)", &[]).expect("type");
+	d.now.indexes[1].filter = Some("([FullName] IS NOT NULL)".into());
+	let mut long = TableColumn::plain("Long", "int");
+	long.computed = Some("(len([FullName])+len([Added]))".into());
+	d.add_column(TableColumn::plain("Added", "nvarchar(10)"));
+	d.add_column(long);
+	assert!(d.now.checks[0].definition.contains("[FullName]"));
+	let form = apply(&mut s, &db, &d).await;
+	let mut d = again(form);
+	let at = d.now.columns.iter().position(|c| c.name == "Long").expect("column");
+	d.remove_column(at);
+	let form = apply(&mut s, &db, &d).await;
+
+	// Another key: the foreign key goes and comes back as it was.
+	let mut d = again(form);
+	let key = d.now.indexes.iter().position(|i| i.primary_key).expect("key");
+	d.now.indexes[key].kind = IndexKind::Nonclustered;
+	d.now
+		.columns
+		.iter_mut()
+		.filter(|c| c.sparse)
+		.for_each(|c| c.sparse = false);
+	let at = d
+		.now
+		.columns
+		.iter()
+		.position(|c| c.computed.is_some())
+		.expect("computed");
+	d.remove_column(at);
+	let mut parent = TableColumn::plain("Parent", "int");
+	parent.sparse = true;
+	d.add_column(parent);
+	d.now.foreign_keys.push(ForeignKey {
+		name: String::new(),
+		columns: vec!["Parent".into()],
+		referenced_schema: "sales".into(),
+		referenced_table: "Client".into(),
+		referenced_columns: vec!["Id".into()],
+		on_delete: "NO_ACTION".into(),
+		on_update: "NO_ACTION".into(),
+		disabled: true,
+		not_trusted: true,
+		not_for_replication: false,
+	});
+	d.from.foreign_keys.push(None);
+	d.now.checks[0].disabled = true;
+	d.now.checks[0].not_trusted = true;
+	let form = apply(&mut s, &db, &d).await;
+	assert_eq!(form.references.len(), 1, "one from the other table, not its own");
+
+	// Everything that was switched off, on again; an index off.
+	let mut d = again(form);
+	(d.now.checks[0].disabled, d.now.checks[0].not_trusted) = (false, false);
+	(d.now.foreign_keys[0].disabled, d.now.foreign_keys[0].not_trusted) = (false, false);
+	let last = d.now.indexes.len() - 1;
+	d.now.indexes[last].disabled = true;
+	d.now.lock_escalation = Some("AUTO".into());
+	let form = apply(&mut s, &db, &d).await;
+	let mut sink = VecSink::default();
+	let count = "SELECT COUNT(*) FROM [sales].[Client] AS c JOIN [sales].[Order] AS o ON o.[CustomerId] = c.[Id]";
+	s.execute(count, 10, &CancellationToken::new(), &mut sink)
+		.await
+		.expect("count");
+	let rows = rows(&sink.0);
+	run_script(&mut s, &format!("USE [master];\nGO\nDROP DATABASE [{db}];")).await;
+	s.close().await;
+	assert!(form.table.is_some());
+	assert_eq!(rows, vec![vec![Value::Int(2)]], "every row is still there");
+}
+
+#[tokio::test]
 async fn scripted_tables_round_trip() {
 	use ssmw_adapter_mssql::MssqlBrowser;
 	use ssmw_application::ports::ObjectBrowser;

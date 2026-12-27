@@ -225,6 +225,7 @@ pub enum Reply {
 	Stopped(ssmw_domain::backup::StopOutcome),
 	SuspectPages(Vec<ssmw_domain::backup::SuspectPage>),
 	TableDefinition(Option<Box<ssmw_domain::metadata::TableDefinition>>),
+	TableForm(Packed<ssmw_domain::design::TableForm>),
 	Plan(Box<ssmw_domain::plan::Plan>),
 	Processes(ssmw_domain::activity::Processes),
 	Killed(ssmw_domain::activity::KillOutcome),
@@ -789,6 +790,13 @@ mod tests {
 				..Default::default()
 			},
 			Reply::ServerProperties,
+		);
+		round_trip_packed(
+			&ssmw_domain::design::TableForm {
+				table: Some(ssmw_domain::metadata::TableDefinition::new_in("dbo")),
+				..Default::default()
+			},
+			Reply::TableForm,
 		);
 		round_trip_packed(
 			&ssmw_domain::data_security::PolicyForm {

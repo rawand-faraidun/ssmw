@@ -2,6 +2,7 @@
 
 pub(crate) mod admin;
 pub(crate) mod backup;
+pub(crate) mod design;
 pub(crate) mod explorer;
 pub(crate) mod monitoring;
 pub(crate) mod query;

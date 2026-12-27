@@ -607,6 +607,15 @@ pub(crate) fn panel(request: MenuRequest) -> AnyView {
 				}
 			}));
 		}
+		// Readers may look at it.
+		if kind == ObjectKind::Table {
+			let r = node.reference.clone();
+			items.push(MenuItem::new("columns-3", t!("Design"), move || {
+				if let (Some(db), Some(schema)) = (r.database.clone(), r.schema.clone()) {
+					docs.open_table_design(connection, db, schema, r.name.clone());
+				}
+			}));
+		}
 		items.push(MenuItem::Rule);
 	}
 	// Everyone may look at a login; changing it needs an operator (and the dialog says so).
@@ -695,6 +704,13 @@ pub(crate) fn panel(request: MenuRequest) -> AnyView {
 		items.push(MenuItem::Rule);
 	}
 	if can_write {
+		if kind == ObjectKind::TablesFolder
+			&& let Some(db) = node.reference.database.clone()
+		{
+			items.push(MenuItem::new("table-2", t!("New Table…"), move || {
+				docs.open_table_design(connection, db.clone(), "dbo".to_owned(), None);
+			}));
+		}
 		if kind == ObjectKind::LoginsFolder {
 			items.push(MenuItem::new("user-plus", t!("New Login…"), move || {
 				docs.open_login(connection, None);

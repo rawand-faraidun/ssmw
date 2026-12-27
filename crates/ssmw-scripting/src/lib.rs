@@ -2,6 +2,7 @@
 //! compiled to reviewable scripts. Pure functions, WASM-safe.
 
 pub mod agent_objects;
+pub mod alter;
 pub mod backup;
 pub mod configure;
 pub mod credential;

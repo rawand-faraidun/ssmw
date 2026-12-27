@@ -316,6 +316,28 @@ in it), so the other databases of the logical server browse like on SQL Server �
   object, and the Properties pane follows the selection.
 - Selecting an object shows its **Properties** on the right (owner, dates, recovery model, size, row count, …).
 
+### Table designer
+
+**New Table…** on *Tables* and **Design** on a table open the designer: the columns as a grid, and below it everything
+about the chosen one. A type is typed as in T-SQL (`nvarchar(40)`, `decimal(10, 2)`, an alias type by its name) or picked;
+typing in the last row adds a column, the arrows move a new one. **Primary key**, **Unique**, **Identity**, a default, a
+formula, a collation and a description are set there too.
+
+- **Indexes**, **Keys** and **Constraints** have a list each and a form for the chosen one: key and included columns in
+  order, filter, fill factor and compression; foreign keys with what happens on delete and update, whether they are
+  enforced and whether the rows already there are checked; checks. A name left empty gets a usual one
+  (`PK_Customer`, `FK_Order_Customer`). **Triggers** lists the triggers with a script for a new one, and
+  **Permissions** opens the table's own page.
+- Taking out a column shows what goes with it (its default, keys, indexes and checks). A new name for a column is a
+  rename, and follows into the table's own keys, indexes, checks and formulas; code elsewhere keeps the old name, which
+  the question before **Apply** says.
+- The bar at the bottom counts what isn't saved. **See the script** opens the `ALTER TABLE` script instead of running it;
+  **Apply** runs it in a query window, as one transaction: it all works or nothing changed. What depends on a
+  changed column (keys, indexes, checks, foreign keys of other tables) is dropped and made again around the change.
+- What SQL Server can't change in place, such as turning identity on for a column that is there, is said and not
+  worked around: SSMW never makes a second table and copies the rows behind your back. Columns that are generated,
+  encrypted or part of a period are shown and left alone.
+
 ### Server properties
 
 **Properties** on the server opens Server Properties: its name, edition, version, operating system, processors,
