@@ -44,14 +44,15 @@ Every dialog can show the T-SQL it is about to run (**Script**) instead of runni
 
 ## Planned
 
-- **Sign-in to SQL Server** — Microsoft Entra flows (service principal, managed identity, device code) and Kerberos
+- **Sign-in to SQL Server** — Microsoft Entra flows (service principal, managed identity, device code)
 - **Designers & tools** — table designer, diagrams, Generate Scripts, import/export, schema compare
 - **Desktop app** — for macOS, Windows and Linux, with the same screens, beside the web version
 
 ## Good to know
 
 - **Sign-in to SQL Server** works with SQL Server authentication and with a Microsoft Entra access token you paste.
-  Windows authentication is not available.
+  The desktop app also signs in with your Windows account: on Windows as it is, on macOS and Linux with a Kerberos
+  ticket.
 - **Versions**: tested on SQL Server 2017, 2019, 2022 and 2025. SQL Server 2016 and Azure SQL (Database, Managed
   Instance) are written for but not covered by automated tests yet.
 - **A lost connection to SSMW doesn't lose your work**: the page reconnects on its own and finds its query windows,

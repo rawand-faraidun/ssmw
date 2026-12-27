@@ -82,7 +82,8 @@ admins also query and operate, admins administer SSMW. No use case checks a role
 - Those calls have a **deadline** (30 s; 300 s for the ones that read a lot). Reads also stop when the browser
   cancels them, closes the screen that asked, or goes away; calls that change something run to their end. Giving up
   drops the call half-way; its session is then closed instead of reused, which is what makes SQL Server stop the
-  work.
+  work. A session that is reused starts like a new one (the driver resets it with the next request), and one with a
+  transaction still open is closed.
 - Because reads are answered in parallel, the browser hands each screen its replies to the same kind of read in the
   order it asked, so the last thing asked is the last thing shown.
 - Result sets stream in columnar batches through a bounded channel; a slow browser slows the read from SQL Server

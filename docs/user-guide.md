@@ -52,12 +52,16 @@ server's version, its largest databases by name (sizes are in the server and dat
 - The server opens in its own workspace with Object Explorer and a first query window. Connecting to a server that is
   open goes back to it instead of connecting twice.
 - **New server** (and **Edit** in a card's menu) opens the form in that panel:
-  - *Server address*: `host`, `host,port`, `host:port` or `host\instance` (`tcp:` prefix accepted).
+  - *Server address*: `host`, `host,port`, `host:port` or `host\instance` (`tcp:` prefix accepted). The
+    desktop app on Windows also takes `(localdb)\MSSQLLocalDB` and named pipes (`np:host\instance`,
+    `\\host\pipe\sql\query`).
   - *Environment*: Production / Staging / Test / Development, or a custom color. It colors the server everywhere, and
     actions on a production server ask first.
   - *Logins*: add as many as you need (e.g. `sa`, a read-only user, an Entra access token). Tick **Remember
     password** to store it encrypted on the SSMW server; otherwise you're asked when connecting. The **Default**
     login is used by a plain double-click.
+  - *Sign in with*: a SQL Server login, a Microsoft Entra access token you paste, or, in the desktop app, your
+    **Windows account**. See [below](#sign-in-with-your-windows-account).
   - *Advanced*: encryption (Mandatory, Strict/TDS 8.0, Optional), trust server certificate (test servers only),
     certificate host name, timeout, application name, read-only intent, multi-subnet failover.
   - **Test** connects once and shows the version and login.
@@ -236,6 +240,17 @@ When the administrator has set up a backup share (`SSMW_BACKUP_SHARES`, see [con
   reads its backup sets. A file of the same name already there is never replaced.
 - In the server file browser, a file inside the share has a **Download** button.
 
+### Sign in with your Windows account
+
+The desktop app can sign in to SQL Server as the person who started it, without a password. It is not in the web
+version: there, SSMW runs on another computer, under an account that is not yours.
+
+- **Windows**: choose **Windows account**. Nothing else is needed; new servers start with it.
+- **macOS and Linux**: choose **Windows account (Kerberos ticket)**. SSMW uses the Kerberos ticket you have: get one
+  with `kinit name@COMPANY.EXAMPLE` (`klist` shows it), or with your company's single sign-on. The Kerberos libraries
+  must be installed (macOS has them; Debian and Ubuntu: `libgssapi-krb5-2`). Write the server by its full name, not
+  its address: `sql1.company.example`.
+
 ## Layout
 
 - **Object Explorer** (F8) and **Properties** (F4) can be hidden and shown again, from the **View** menu too.
@@ -285,9 +300,10 @@ in it), so the other databases of the logical server browse like on SQL Server �
   needs sysadmin or db_owner in msdb; Agent tokens such as `$(ESCAPE_SQUOTE(JOBID))` in step commands clash with
   SQLCMD mode, so run the script in plain mode). Tables and views also script as **INSERT**, **UPDATE** and
   **DELETE**, and procedures as **EXECUTE**: the values to fill in are template parameters (`<Name, nvarchar(100),>`,
-  `<Search Conditions,,>`); identity, computed, rowversion and GENERATED ALWAYS columns are left out (so are sparse
-  columns when the table has a column set), a graph edge's `$from_id` / `$to_id` are in INSERT, and append-only ledger
-  tables have no UPDATE or DELETE. A job script keeps its schedules' identity: running it where a schedule with the
+  `<Search Conditions,,>`); a procedure's parameters that have a default start with it. Identity, computed, rowversion
+  and GENERATED ALWAYS columns are left out (so are sparse columns when the table has a column set), a graph edge's
+  `$from_id` / `$to_id` are in INSERT, and append-only ledger tables have no UPDATE or DELETE. A job script keeps its
+  schedules' identity: running it where a schedule with the
   same identity exists reuses (and updates) that schedule, like SSMS's scripts. Everywhere
   **New Query** (in that database) and **Details (F7)**.
 - Disabled objects are shown in italics; folders you lack permission for show as empty.
@@ -623,7 +639,8 @@ and open transactions belong to the window. New windows get SSMS's default `SET`
   another table too. **Apply** runs the changes as one all-or-nothing script in a new query window, like Edit Top
   200 Rows: every value the result shows must still be as read, so a row someone changed since is not overwritten.
   **See the script** opens it without running. Running the query again asks before it drops changes not applied.
-  Copy and Save as give the values as read.
+  Copy and Save as take the values as shown, the changed ones too. **Revert the changed values** in the grid's menu
+  gives the selected cells their values back, **Revert** all of them. Closing the window asks while changes wait.
 - **XML and JSON** values open indented in that viewer: `xml` (and SQL Server 2025 `json`) columns, `FOR XML` /
   `FOR JSON` results (SQL Server cuts those into rows of about 2,000 characters; the viewer joins them back) and
   text that looks like XML or JSON. **Formatted** switches to the text exactly as stored; **Save…** downloads what is
@@ -634,7 +651,9 @@ and open transactions belong to the window. New windows get SSMS's default `SET`
   is shown as plain longitude / latitude, and circular arcs are drawn through their points.
 - **Save as…** above each grid downloads that result set as CSV, tab-separated text, JSON, an `INSERT` script or an
   **Excel workbook** (`.xlsx`: bold, frozen header row; numbers Excel can't hold exactly, like 20-digit decimals,
-  are written as text) — the rows held in the browser.
+  are written as text) — the rows held in the browser. A CSV starts with a byte order mark, so Excel reads it as
+  UTF-8, and text that would start a formula (`=`, `+`, `-`, `@`) gets a leading `'`; for text exactly as stored take
+  tab-separated text or JSON.
 - **Messages** shows `PRINT` output, `(n rows affected)` and errors with their
   editor line (`Msg 8134, Level 16, State 1, Line 5`); click an error's header to jump to that line.
 - **Options…** sets the window's `SET` options like SSMS's Query Options (ROWCOUNT, TEXTSIZE, NOCOUNT, NOEXEC,
@@ -884,5 +903,5 @@ a query window is there too, with its text under **Script**. What is recorded an
 
 - Not covered yet: Policy-Based Management, Maintenance Plans, Data Collection, Distributed Transaction Coordinator
   and replication setup; Azure SQL Database's database-scoped Extended Events sessions.
-- Windows authentication with a user name and password isn't supported by the Linux image; Microsoft Entra
-  sign-in supports access tokens only for now.
+- Windows accounts sign in from the desktop app only, never with a typed Windows password; Microsoft Entra sign-in
+  supports access tokens only for now.
