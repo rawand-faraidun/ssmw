@@ -14,5 +14,12 @@ quick-xml = { workspace = true }
 ssmw-domain = { workspace = true }
 thiserror = { workspace = true }
 
+[dev-dependencies]
+divan = { workspace = true }
+
+[[bench]]
+name = "plan"
+harness = false
+
 [lints]
 workspace = true

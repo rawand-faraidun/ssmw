@@ -24,12 +24,13 @@ RUN groupadd --gid $USER_GID $USERNAME \
 
 # Rust targets & components (versions pinned by rust-toolchain.toml in the repo)
 RUN rustup component add rustfmt clippy rust-src llvm-tools-preview \
-	&& rustup target add wasm32-unknown-unknown x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+	&& rustup target add wasm32-unknown-unknown wasm32-wasip1 x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 
 # Zig (linker for cargo-zigbuild cross builds), go-sqlcmd and cargo-binstall: pinned versions, checksum-verified.
 # The versions live in install-tool.sh, shared with docker/Dockerfile and CI.
 COPY install-tool.sh /usr/local/bin/install-tool
-RUN install-tool zig && install-tool sqlcmd && install-tool cargo-binstall
+RUN install-tool zig && install-tool sqlcmd && install-tool cargo-binstall \
+	&& install-tool wasmtime
 
 # wasm-opt (binaryen) for release wasm builds (`cargo xtask ui`)
 COPY install-wasm-opt.sh /tmp/

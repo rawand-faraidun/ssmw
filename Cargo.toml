@@ -113,6 +113,7 @@ web-sys = { version = "0.3.107", default-features = false }
 # wasm_split_cli_support must understand the wasm_split_helpers Leptos uses (dependabot group `wasm`).
 anyhow = "1.0.104"
 cargo_metadata = "0.23.1"
+divan = { version = "0.1.21", default-features = false }
 insta = { version = "1.49.0", default-features = false }
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

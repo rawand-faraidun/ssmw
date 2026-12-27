@@ -15,5 +15,12 @@ serde = { workspace = true }
 ssmw-domain = { workspace = true }
 thiserror = { workspace = true }
 
+[dev-dependencies]
+divan = { workspace = true }
+
+[[bench]]
+name = "rows"
+harness = false
+
 [lints]
 workspace = true

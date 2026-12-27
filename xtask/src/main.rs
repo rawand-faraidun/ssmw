@@ -24,6 +24,7 @@ cargo xtask <command>
   doctor            report missing development tools
   fmt               format everything (rustfmt + leptosfmt, Biome, Taplo)
   check [--fast]    run every CI gate locally (--fast skips wasm clippy, deny and size)
+  wasm-tests        run the unit tests of what the browser runs as WebAssembly (32 bits), in wasmtime
   arch-check        enforce the layer/dependency rules between crates
   npm               install the npm packages this machine uses (no Node; `node_modules` links to them)
   icons <dir>       write icons.css from an unpacked lucide-static package
@@ -67,6 +68,7 @@ fn main() -> Result<()> {
 		}
 		Some("fmt") => fmt(&root),
 		Some("check") => check(&root, flag("--fast")),
+		Some("wasm-tests") => wasm_tests(&root),
 		Some("arch-check") => arch::check(&root),
 		Some("npm") => npm::all(&root),
 		Some("icons") => icons::write(&root, args.get(1)),
@@ -123,6 +125,10 @@ const TOOLS: &[(&str, &str)] = &[
 	("leptosfmt", "cargo binstall leptosfmt"),
 	("taplo", "cargo binstall taplo-cli"),
 	("typos", "cargo binstall typos-cli"),
+	(
+		"wasmtime",
+		".devcontainer/install-tool.sh wasmtime, or https://wasmtime.dev",
+	),
 	("curl", "your package manager"),
 	("docker", "https://docs.docker.com/get-docker/"),
 ];
@@ -212,6 +218,7 @@ fn check(root: &Path, fast: bool) -> Result<()> {
 		}
 		args.extend(["--", "-D", "warnings"]);
 		gate("clippy (wasm)", Cmd::new("cargo").args(args).run());
+		gate("tests (wasm)", wasm_tests(root));
 		gate(
 			"deny",
 			Cmd::new("cargo").args(["deny", "--log-level", "error", "check"]).run(),
@@ -245,6 +252,30 @@ fn tests() -> Result<()> {
 			.args(["test", "--workspace", "--exclude", desktop::CRATE, "--locked"])
 			.run()
 	}
+}
+
+/// The unit tests of the crates the browser runs, compiled to WebAssembly: numbers there have 32 bits, so a grid's row
+/// or a byte count that fits on this machine may not fit in the page. No browser is needed: the parts that talk to one
+/// are linked, and only fail when a test calls them.
+fn wasm_tests(root: &Path) -> Result<()> {
+	const TARGET: &str = "wasm32-wasip1";
+	if !have("wasmtime") {
+		bail!("wasmtime not found: .devcontainer/install-tool.sh wasmtime");
+	}
+	let root = root.display();
+	// The snapshots of the generated scripts are read from this folder.
+	let runner = format!(
+		"wasmtime run -W unknown-imports-trap=y --dir={root} --env INSTA_WORKSPACE_ROOT={root} --env INSTA_UPDATE=no"
+	);
+	let mut args = vec!["test", "--locked", "--quiet", "--no-fail-fast", "--target", TARGET];
+	for c in WASM_CRATES {
+		args.extend(["-p", c]);
+	}
+	Cmd::new("cargo")
+		.args(args)
+		.args(["--lib", "--tests"])
+		.env("CARGO_TARGET_WASM32_WASIP1_RUNNER", runner)
+		.run()
 }
 
 fn ui() -> Result<()> {

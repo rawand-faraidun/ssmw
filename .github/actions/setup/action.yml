@@ -29,6 +29,12 @@ runs:
       run: |
         .devcontainer/install-wasm-opt.sh "$RUNNER_TEMP/wasm-opt"
         echo "$RUNNER_TEMP/wasm-opt" >> "$GITHUB_PATH"
+    - name: wasmtime (runs unit tests as WebAssembly; pinned + checksum-verified)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        .devcontainer/install-tool.sh wasmtime "$RUNNER_TEMP/wasmtime"
+        echo "$RUNNER_TEMP/wasmtime" >> "$GITHUB_PATH"
     - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
       with:
         tool: cargo-nextest,cargo-deny,cargo-machete,trunk,typos-cli,taplo-cli,leptosfmt${{ inputs.tools && format(',{0}', inputs.tools) || '' }}

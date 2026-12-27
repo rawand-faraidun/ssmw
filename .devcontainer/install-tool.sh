@@ -1,12 +1,12 @@
 #!/bin/sh
-# Installs one build tool at a pinned version, checksum-verified: zig | cargo-binstall | sqlcmd.
+# Installs one build tool at a pinned version, checksum-verified: zig | cargo-binstall | sqlcmd | wasmtime.
 # The one place these versions are pinned: the devcontainer, docker/Dockerfile and CI all run this (wasm-opt has
 # its own script, install-wasm-opt.sh). To update a tool: change VERSION and both checksums (Zig publishes
 # its own: ziglang.org/download/index.json).
 #
 #   install-tool.sh <tool> [destination]
 set -eu
-tool="${1:?usage: install-tool.sh zig|cargo-binstall|sqlcmd [destination]}"
+tool="${1:?usage: install-tool.sh zig|cargo-binstall|sqlcmd|wasmtime [destination]}"
 case "$(uname -m)" in
 	x86_64) machine=x86_64 ;;
 	aarch64 | arm64) machine=aarch64 ;;
@@ -56,6 +56,18 @@ case "$tool" in
 		tar -xjf "$tmp/archive" -C "$tmp" sqlcmd
 		mkdir -p "$dest"
 		install -m 0755 "$tmp/sqlcmd" "$dest/sqlcmd"
+		;;
+	wasmtime)
+		VERSION=52.0.1
+		case "$machine" in
+			x86_64) sha=d9ba28a44c5eef07c6ca9290264433087895a601aef48ba7ea37d92922fdca9b ;;
+			aarch64) sha=58149ae79333e859908004dfeeac34648bf47b69a82e255a7971693365f829ca ;;
+		esac
+		dest="${2:-/usr/local/bin}"
+		fetch "https://github.com/bytecodealliance/wasmtime/releases/download/v${VERSION}/wasmtime-v${VERSION}-${machine}-linux.tar.xz" "$sha"
+		tar -xJf "$tmp/archive" -C "$tmp" --strip-components=1
+		mkdir -p "$dest"
+		install -m 0755 "$tmp/wasmtime" "$dest/wasmtime"
 		;;
 	*)
 		echo "install-tool: unknown tool $tool" >&2

@@ -1344,6 +1344,25 @@ mod tests {
 		assert_eq!(g.cell(4, 0), Cell::Null);
 	}
 
+	/// More rows, and more pixels of them, than 16 bits hold; the page counts with 32.
+	#[test]
+	fn the_last_of_a_million_rows_is_found_and_sorted() {
+		const ROWS: usize = 1_000_000;
+		let mut g = Grid::new(vec![Column::untyped("n", false)]);
+		for start in (0..ROWS).step_by(1000) {
+			let mut batch = RowBatch::new(1);
+			for n in start..start + 1000 {
+				batch.push(&[Value::Int(i64::try_from(ROWS - n).expect("fits"))]);
+			}
+			g.push(batch);
+		}
+		assert_eq!(g.loaded, ROWS);
+		assert_eq!(g.cell(ROWS - 1, 0), Cell::Int(1));
+		assert_eq!(g.cell(ROWS, 0), Cell::Null);
+		let order = sorted(&g, 0, false);
+		assert_eq!((order[0], order[ROWS - 1]), (ROWS - 1, 0));
+	}
+
 	#[test]
 	fn typed_values_are_copied_like_the_rest() {
 		let mut g = sample();

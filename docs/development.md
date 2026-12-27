@@ -42,7 +42,7 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/$dir:/w" -w /w node
 *Dev Containers: Reopen in Container* (start) and *Dev Containers: Reopen Folder Locally* (leave; the containers
 stop when the window closes). Inside, run `cargo xtask dev` and open <http://localhost:8080>. Don't run the `app`
 service at the same time — both use port 8080. You get Rust (pinned by `rust-toolchain.toml`) with
-the wasm and musl targets, trunk, binaryen's wasm-opt, cargo-nextest/deny/machete/zigbuild, leptosfmt, taplo, typos,
+the wasm and musl targets, trunk, binaryen's wasm-opt, wasmtime, cargo-nextest/deny/machete/zigbuild, leptosfmt, taplo, typos,
 `sqlcmd`, and a SQL Server 2025 container seeded with fixtures (`tests/fixtures/sql`).
 
 After pulling a change to `.devcontainer/` (e.g. the wasm-opt pin), rebuild the image: *Rebuild Container*, or
@@ -92,7 +92,7 @@ dev image) to look at each difference and accept it, and commit the updated `.sn
 Build tools are pinned so that a build today and a build next month behave the same, and so that nothing unverified
 runs in a build:
 
-- **Zig, cargo-binstall, go-sqlcmd** — `.devcontainer/install-tool.sh` (version + SHA-256 per architecture).
+- **Zig, cargo-binstall, go-sqlcmd, wasmtime** — `.devcontainer/install-tool.sh` (version + SHA-256 per architecture).
 - **wasm-opt** — `.devcontainer/install-wasm-opt.sh`.
 - **Cargo tools** (trunk, cargo-chef, cargo-zigbuild, nextest, …) — exact versions in `.devcontainer/Dockerfile`
   and `docker/Dockerfile`; keep the two lists in step.
@@ -109,7 +109,9 @@ download the release file and run `sha256sum`), rebuild the dev image, and run `
 |---|---|
 | `cargo xtask dev` | Server on :8081 + `trunk serve` on :8080 with live reload (proxying `/ws`) |
 | `cargo xtask fmt` | rustfmt + leptosfmt, Biome, Taplo |
-| `cargo xtask check [--fast]` | All CI gates: format, clippy (native + wasm), Biome, TypeScript, tests, machete, typos, arch-check, deny, size |
+| `cargo xtask check [--fast]` | All CI gates: format, clippy (native + wasm), Biome, TypeScript, tests (native + wasm), machete, typos, arch-check, deny, size |
+| `cargo xtask wasm-tests` | The unit tests of the crates the browser runs, as WebAssembly in wasmtime |
+| `cargo bench -p ssmw-tsql` | Benchmarks: the lexer, batches, format and completion (`-p ssmw-protocol`: rows on their way to the grid; `-p ssmw-showplan`: the plan parser) |
 | `cargo xtask ui` | Editor island + release wasm build into `apps/ui/dist` |
 | `cargo xtask wasm [--release]` | Just the wasm app (cargo → wasm-split → wasm-bindgen → wasm-opt) into `apps/ui/pkg`; Trunk's pre-build hook. Screens not needed on first paint are `#[lazy]` chunks in `apps/ui/src/lazy.rs` (ADR-0008) |
 | `cargo xtask locales` | Adds new texts to the language files and drops those that are gone ([languages.md](languages.md)) |
@@ -128,7 +130,10 @@ the first.
 
 ## Tests
 
-- Unit tests live next to the code; `cargo nextest run --workspace`.
+- Unit tests live next to the code; `cargo nextest run --workspace`. `cargo xtask wasm-tests` runs those of the crates
+  the browser gets once more as WebAssembly: numbers have 32 bits there.
+- `SSMW_TEST_MEMORY_OPTIMIZED=1` adds the test with memory-optimized tables. It is off because they can stop a SQL
+  Server that runs emulated (its container on Apple silicon); CI has it on.
 - Tests that need SQL Server read `SSMW_TEST_SQL_SERVER` (e.g. `localhost,1433`) and `MSSQL_SA_PASSWORD`, and skip
   themselves when unset.
 - Browser tests: `make e2e` starts an SSMW for them, with sign-in on and the dev SQL Server, and runs Playwright in its
