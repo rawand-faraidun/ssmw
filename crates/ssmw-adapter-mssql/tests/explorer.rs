@@ -1,6 +1,8 @@
 //! Object Explorer catalog queries against the seeded fixtures (`tests/fixtures/sql`). Skips without
 //! `SSMW_TEST_SQL_SERVER` / `MSSQL_SA_PASSWORD`.
 
+mod support;
+
 use ssmw_adapter_mssql::{MssqlBrowser, MssqlFactory};
 use ssmw_application::ports::{
 	AgentJobs, ConnectRequest, ObjectBrowser, ServerDiagnostics, ServerFiles, ServerManagement, SqlCredential, SqlParam,
@@ -205,23 +207,27 @@ async fn procedure_parameters() {
 	let place = find(&procs, "sales.usp_PlaceOrder").reference.clone();
 	let params = list(&mut s, &place.with_kind(ObjectKind::ParametersFolder)).await;
 	assert_eq!(labels(&params), ["@CustomerId", "@Lines", "@Notes", "@OrderId"]);
-	assert_eq!(find(&params, "@CustomerId").detail.as_deref(), Some("(int, Input)"));
+	assert_eq!(
+		find(&params, "@CustomerId").detail.as_deref(),
+		Some("(int, Input, No default)")
+	);
 	assert_eq!(
 		find(&params, "@Lines").detail.as_deref(),
-		Some("(OrderLineList, Input, Read-only)")
+		Some("(OrderLineList, Input, Read-only, No default)")
 	);
 	assert_eq!(
 		find(&params, "@Notes").detail.as_deref(),
-		Some("(nvarchar(1000), Input)")
+		Some("(nvarchar(1000), Input, Default)")
 	);
 	assert_eq!(
 		find(&params, "@OrderId").detail.as_deref(),
-		Some("(bigint, Input/Output)")
+		Some("(bigint, Input/Output, No default)")
 	);
 	let funcs = list(&mut s, &in_db(ObjectKind::ScalarFunctionsFolder)).await;
 	let total = find(&funcs, "dbo.fnOrderTotal").reference.clone();
 	let params = list(&mut s, &total.with_kind(ObjectKind::ParametersFolder)).await;
 	assert_eq!(labels(&params), ["Returns", "@OrderId"]);
+	assert_eq!(find(&params, "Returns").detail.as_deref(), Some("(money)"));
 }
 
 #[tokio::test]
@@ -301,6 +307,7 @@ async fn properties_of_server_database_and_table() {
 
 #[tokio::test]
 async fn intellisense_version_changes_with_the_schema() {
+	let _fixtures = support::turn(support::Turn::ReadsFixtures).await;
 	let mut s = session!();
 	let meta = MssqlBrowser.metadata(&mut *s, "SsmwFixtures").await.expect("metadata");
 	assert_ne!(meta.version, "");
@@ -384,6 +391,7 @@ async fn intellisense_offers_graph_pseudo_columns_and_keeps_hidden_periods() {
 #[tokio::test]
 async fn intellisense_metadata_lists_schemas_objects_and_columns() {
 	use ssmw_domain::metadata::ObjectType;
+	let _fixtures = support::turn(support::Turn::ReadsFixtures).await;
 	let mut s = session!();
 	let meta = MssqlBrowser.metadata(&mut *s, "SsmwFixtures").await.expect("metadata");
 	assert_eq!(meta.database, "SsmwFixtures");
@@ -493,11 +501,19 @@ async fn server_file_browser_lists_folders() {
 		"{:?}",
 		folder.entries
 	);
-	let data = MssqlBrowser
-		.list_folder(&mut *s, "/var/opt/mssql/data")
-		.await
-		.expect("data");
-	let mdf = data.entries.iter().find(|e| e.name == "SsmwFixtures.mdf").expect("mdf");
+	// SQL Server's list ends early when a file goes while it is read (other tests drop databases): ask again.
+	let mut mdf = None;
+	for _ in 0..10 {
+		let data = MssqlBrowser
+			.list_folder(&mut *s, "/var/opt/mssql/data")
+			.await
+			.expect("data");
+		mdf = data.entries.into_iter().find(|e| e.name == "SsmwFixtures.mdf");
+		if mdf.is_some() {
+			break;
+		}
+	}
+	let mdf = mdf.expect("mdf");
 	assert!(!mdf.directory && mdf.size > 0 && mdf.modified.len() == 19);
 	assert!(MssqlBrowser.list_folder(&mut *s, "").await.is_err());
 
@@ -587,6 +603,7 @@ async fn server_file_browser_lists_folders() {
 
 #[tokio::test]
 async fn disk_usage_and_index_stats_of_the_fixtures() {
+	let _fixtures = support::turn(support::Turn::ReadsFixtures).await;
 	let mut s = session!();
 	let usage = MssqlBrowser
 		.disk_usage(&mut *s, "SsmwFixtures")
@@ -678,6 +695,7 @@ async fn wait_for_job(
 #[allow(clippy::too_many_lines, reason = "one job's life, step by step")]
 async fn agent_jobs_run_stop_history_and_disable() {
 	use ssmw_domain::agent::JobAction;
+	let _agent = support::turn(support::Turn::Agent).await;
 	let mut s = session!();
 	let agent = s
 		.query(
@@ -851,6 +869,7 @@ async fn activity_monitor_server_counters() {
 #[tokio::test]
 async fn edit_top_rows_round_trip() {
 	use ssmw_domain::edit::RowEdit;
+	let _fixtures = support::turn(support::Turn::ChangesFixtures).await;
 	let mut s = session!();
 	s.query(
 		"IF OBJECT_ID(N'SsmwFixtures.dbo.EditMe') IS NOT NULL DROP TABLE SsmwFixtures.dbo.EditMe;
@@ -998,6 +1017,7 @@ async fn error_logs_of_sql_server_and_agent() {
 
 #[tokio::test]
 async fn server_configuration_options_and_a_change() {
+	let _configuration = support::turn(support::Turn::Configuration).await;
 	let mut s = session!();
 	let before = MssqlBrowser.configurations(&mut *s).await.expect("options");
 	assert!(before.can_alter && before.options.len() > 50);
@@ -1101,6 +1121,7 @@ async fn new_database_script_creates_it() {
 
 #[tokio::test]
 async fn find_objects_across_databases() {
+	let _databases = support::turn(support::Turn::ReadsDatabases).await;
 	let mut s = session!();
 	let (found, more) = MssqlBrowser.find(&mut *s, "custom", 500).await.expect("find");
 	assert!(!more);
@@ -1120,6 +1141,7 @@ async fn find_objects_across_databases() {
 
 #[tokio::test]
 async fn service_broker_storage_replication_and_always_on_nodes() {
+	let _databases = support::turn(support::Turn::ClosesConnections).await;
 	let mut s = session!();
 	let db = format!("SsmwNodes{}", std::process::id());
 	s.query(&format!("CREATE DATABASE [{db}];"), &[], 0)
@@ -1468,6 +1490,7 @@ async fn schemas_synonyms_sequences_types_and_roles_script_back() {
 async fn jobs_script_back() {
 	use ssmw_domain::metadata::{ScriptAction, ScriptFacts};
 	use ssmw_scripting::object::script_object;
+	let _agent = support::turn(support::Turn::Agent).await;
 	let mut s = session!();
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
@@ -1601,7 +1624,7 @@ async fn insert_update_delete_and_execute_scripts_run() {
 			 CREATE VIEW [{schema}].[Cheap] AS SELECT Id, [Na,me], Price FROM [{schema}].[Item];\nGO\n\
 			 CREATE VIEW [{schema}].[People] AS SELECT * FROM [{schema}].[Person];\nGO\n\
 			 CREATE TYPE [{schema}].[Ids] AS TABLE (Id int);\nGO\n\
-			 CREATE PROCEDURE [{schema}].[Add] @Name nvarchar(40), @Ids [{schema}].[Ids] READONLY, @Total decimal(10, 2) OUTPUT\n\
+			 CREATE PROCEDURE [{schema}].[Add] @Name nvarchar(40), @Ids [{schema}].[Ids] READONLY, @Total decimal(10, 2) = 0.5 OUTPUT\n\
 			 AS SET @Total = (SELECT COUNT(*) FROM @Ids);\nGO\nUSE [master];"
 		),
 	)
@@ -1674,6 +1697,10 @@ async fn insert_update_delete_and_execute_scripts_run() {
 	let script = script_object(&add, ScriptAction::Execute, Some("tempdb")).expect("execute");
 	assert!(
 		script.contains(&format!("DECLARE @Ids [{schema}].[Ids];\n")) && script.contains("\t@Total = @Total OUTPUT;"),
+		"{script}"
+	);
+	assert!(
+		script.contains("DECLARE @Name nvarchar(40);\n") && script.contains("DECLARE @Total decimal(10, 2) = 0.5;\n"),
 		"{script}"
 	);
 	run_batches(&mut s, &script).await;
@@ -1773,8 +1800,13 @@ async fn plan_cache_top_queries() {
 }
 
 #[tokio::test]
+#[allow(
+	clippy::too_many_lines,
+	reason = "the reports of one server, read one after the other"
+)]
 async fn server_dashboard_memory_and_schema_changes() {
 	use ssmw_domain::reports::{SchemaAction, ServerReport, ServerReportData};
+	let _fixtures = support::turn(support::Turn::ChangesFixtures).await;
 	let mut s = session!();
 	let ServerReportData::Dashboard(d) = MssqlBrowser
 		.server_report(&mut *s, ServerReport::Dashboard)
@@ -1886,6 +1918,7 @@ async fn server_dashboard_memory_and_schema_changes() {
 #[allow(clippy::too_many_lines, reason = "one fixture table, every case against it")]
 async fn a_query_result_of_one_table_is_edited_in_place() {
 	use ssmw_domain::edit::NotEditable;
+	let _fixtures = support::turn(support::Turn::ChangesFixtures).await;
 	let mut s = session!();
 	s.query(
 		"EXEC SsmwFixtures.sys.sp_executesql N'DROP VIEW IF EXISTS dbo.ResultMeView; DROP TABLE IF EXISTS dbo.ResultMe;';
@@ -2005,6 +2038,7 @@ async fn logins_are_created_changed_and_dropped() {
 	use ssmw_domain::Secret;
 	use ssmw_domain::security::LoginChange;
 	use ssmw_scripting::login::{Password, login_script};
+	let _databases = support::turn(support::Turn::ReadsDatabases).await;
 	let mut s = session!();
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
@@ -2439,6 +2473,8 @@ async fn contained_users_get_their_password_from_another_database() {
 	use ssmw_application::ports::ServerSecurity;
 	use ssmw_domain::Secret;
 	use ssmw_domain::database_user::{UserChange, UserKind};
+	let _configuration = support::turn(support::Turn::Configuration).await;
+	let _databases = support::turn(support::Turn::ClosesConnections).await;
 	let mut s = session!();
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
@@ -3185,6 +3221,7 @@ async fn server_credentials_are_created_changed_and_dropped() {
 	use ssmw_application::ports::ServerSecurity;
 	use ssmw_domain::Secret;
 	use ssmw_domain::credential::CredentialChange;
+	let _agent = support::turn(support::Turn::Agent).await;
 	let mut s = session!();
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
@@ -3570,6 +3607,7 @@ async fn database_encryption_shows_the_key_and_its_protector() {
 async fn database_properties_read_and_options_script_applies() {
 	use ssmw_application::ports::ServerManagement;
 	use ssmw_domain::database::{DatabaseOptionsChange, RecoveryModel, UserAccess};
+	let _databases = support::turn(support::Turn::ClosesConnections).await;
 	let mut s = session!();
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
@@ -3641,6 +3679,7 @@ async fn database_tasks_rename_offline_shrink_detach_attach_and_delete() {
 	use ssmw_domain::database::{AttachDatabase, DatabaseTask, ShrinkFile, TaskKind};
 	use ssmw_domain::server::Engine;
 	use ssmw_scripting::database::{TaskContext, attach_database_script, database_task_script};
+	let _databases = support::turn(support::Turn::ClosesConnections).await;
 	let mut s = session!();
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
@@ -4138,6 +4177,7 @@ async fn jobs_are_made_and_changed_from_the_job_page() {
 	use ssmw_application::ports::AgentJobs;
 	use ssmw_domain::metadata::{JobDefinition, JobSchedule, JobStep};
 	use ssmw_scripting::job_script::job_save_script;
+	let _agent = support::turn(support::Turn::Agent).await;
 	let mut s = session!();
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
@@ -4290,6 +4330,7 @@ async fn operators_alerts_and_proxies_round_trip_through_their_pages() {
 		alert_drop_script, alert_save_script, operator_drop_script, operator_save_script, proxy_drop_script,
 		proxy_save_script,
 	};
+	let _agent = support::turn(support::Turn::Agent).await;
 	let mut s = session!();
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
@@ -4600,6 +4641,8 @@ async fn database_mail_accounts_profiles_and_parameters_round_trip() {
 	use ssmw_domain::Secret;
 	use ssmw_domain::mail::{MailAccount, MailAccountChange, MailAuth, MailProfile};
 	use ssmw_scripting::mail as m;
+	let _agent = support::turn(support::Turn::Agent).await;
+	let _configuration = support::turn(support::Turn::Configuration).await;
 	let mut s = session!();
 	let run = |text: String| text.trim_end_matches("GO\n").to_owned();
 	let clean = "IF EXISTS (SELECT 1 FROM msdb.dbo.sysmail_profile WHERE name = N'ssmw_mail_test') EXEC \

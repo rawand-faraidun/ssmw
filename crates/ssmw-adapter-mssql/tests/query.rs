@@ -1,6 +1,8 @@
 //! Query-window execution against a real SQL Server (skipped unless `SSMW_TEST_SQL_SERVER` and `MSSQL_SA_PASSWORD`
 //! are set): messages and errors in order, row counts, chunked results, canonical value text, cancellation.
 
+mod support;
+
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -639,6 +641,7 @@ async fn backup_inspect_and_restore_round_trip() {
 	use ssmw_adapter_mssql::MssqlBrowser;
 	use ssmw_application::ports::{BackupCatalog, ServerFiles};
 	use ssmw_domain::backup::{BackupPlan, BackupType, FileKind, RestorePlan, RestoreStep, restore_chain};
+	let _databases = support::turn(support::Turn::ClosesConnections).await;
 	let (server, password) = require_server!();
 	let mut s = window(&server, &password).await;
 	let stamp = std::time::SystemTime::now()
@@ -939,6 +942,7 @@ async fn scheduled_backup_jobs_run_under_agent() {
 	use ssmw_application::ports::BackupCatalog;
 	use ssmw_domain::backup::{BackupPlan, BackupSchedule, Recurrence};
 	use ssmw_domain::server::Engine;
+	let _agent = support::turn(support::Turn::Agent).await;
 	let (server, password) = require_server!();
 	let mut s = window(&server, &password).await;
 	let stamp = std::time::SystemTime::now()
@@ -1020,6 +1024,7 @@ async fn scheduled_backup_jobs_run_under_agent() {
 async fn a_backup_job_deletes_files_no_restore_needs() {
 	use ssmw_domain::backup::{BackupPlan, BackupSchedule, Recurrence};
 	use ssmw_domain::server::Engine;
+	let _agent = support::turn(support::Turn::Agent).await;
 	let (server, password) = require_server!();
 	let mut s = window(&server, &password).await;
 	let query = async |s: &mut Box<dyn SqlSession>, sql: &str| {
@@ -1219,6 +1224,7 @@ async fn page_restore_in_place() {
 	use ssmw_adapter_mssql::MssqlBrowser;
 	use ssmw_application::ports::BackupCatalog;
 	use ssmw_domain::backup::{BackupPlan, BackupType, PageId, RestorePlan, RestoreScope, RestoreStep};
+	let _databases = support::turn(support::Turn::ClosesConnections).await;
 	let (server, password) = require_server!();
 	let mut s = window(&server, &password).await;
 	let stamp = std::time::SystemTime::now()
@@ -1328,6 +1334,7 @@ async fn online_file_and_page_restore() {
 	use ssmw_adapter_mssql::MssqlBrowser;
 	use ssmw_application::ports::BackupCatalog;
 	use ssmw_domain::backup::{Coverage, PageId, RestorePlan, RestoreScope, restore_chain, restore_chain_from};
+	let _databases = support::turn(support::Turn::ClosesConnections).await;
 	let (server, password) = require_server!();
 	let mut s = window(&server, &password).await;
 	let stamp = std::time::SystemTime::now()
@@ -1686,6 +1693,7 @@ async fn stop_points_with_a_tail_log_backup() {
 	use ssmw_adapter_mssql::MssqlBrowser;
 	use ssmw_application::ports::BackupCatalog;
 	use ssmw_domain::backup::{RestorePlan, RestoreScope, StopMark, restore_chain};
+	let _databases = support::turn(support::Turn::ClosesConnections).await;
 	let (server, password) = require_server!();
 	let mut s = window(&server, &password).await;
 	let stamp = std::time::SystemTime::now()
@@ -2503,10 +2511,21 @@ async fn query_store_top_queries_plans_and_forcing() {
 	};
 	let major = server_major(&mut s).await;
 	if let Some(q) = &marker {
-		plans = MssqlBrowser
-			.query_plans(&mut *s, &db, q.query_id, 24)
-			.await
-			.expect("plans");
+		// Query Store lists a plan a moment before its XML is there, or whole.
+		for _ in 0..50 {
+			plans = MssqlBrowser
+				.query_plans(&mut *s, &db, q.query_id, 24)
+				.await
+				.expect("plans");
+			if plans
+				.first()
+				.and_then(|p| p.plan.as_ref())
+				.is_some_and(|p| !p.statements.is_empty())
+			{
+				break;
+			}
+			tokio::time::sleep(Duration::from_millis(200)).await;
+		}
 		if let Some(first) = plans.first() {
 			forcing = MssqlBrowser
 				.force_plan(&mut *s, &db, q.query_id, first.plan_id, true)
@@ -2554,7 +2573,7 @@ async fn query_store_top_queries_plans_and_forcing() {
 	let first = plans.first().expect("a plan");
 	assert!(
 		first.plan.as_ref().is_some_and(|p| !p.statements.is_empty()),
-		"plan XML parsed"
+		"plan XML parsed: {first:?}"
 	);
 	forcing.expect("force");
 	assert!(forced.iter().any(|p| p.plan_id == first.plan_id && p.forced));
