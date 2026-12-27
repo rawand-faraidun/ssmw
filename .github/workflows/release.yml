@@ -3,7 +3,7 @@ name: Release
 # release-plz with the built-in GITHUB_TOKEN:
 # 1. keeps a release PR open (version bump + CHANGELOG) while unreleased commits exist on main;
 # 2. once that PR is merged, tags vX.Y.Z and creates the GitHub Release;
-# 3. in the same run, publishes the Docker images and standalone binaries.
+# 3. in the same run, publishes the Docker images, the standalone binaries and the desktop app's installers.
 # Events created by GITHUB_TOKEN don't start other workflows, so everything after the tag happens here.
 on:
   push:
@@ -82,3 +82,15 @@ jobs:
     uses: ./.github/workflows/binaries.yml
     with:
       version: ${{ needs.release.outputs.version }}
+
+  desktop:
+    needs: release
+    if: needs.release.outputs.released == 'true' && needs.release.outputs.version != ''
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+    secrets: inherit
