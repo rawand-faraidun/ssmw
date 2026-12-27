@@ -2589,6 +2589,7 @@ async fn contained_users_get_their_password_from_another_database() {
 async fn roles_are_created_changed_and_dropped() {
 	use ssmw_application::ports::ServerSecurity;
 	use ssmw_domain::roles::RoleChange;
+	let _databases = support::turn(support::Turn::ReadsDatabases).await;
 	let mut s = session!();
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
@@ -3222,6 +3223,7 @@ async fn server_credentials_are_created_changed_and_dropped() {
 	use ssmw_domain::Secret;
 	use ssmw_domain::credential::CredentialChange;
 	let _agent = support::turn(support::Turn::Agent).await;
+	let _databases = support::turn(support::Turn::ReadsDatabases).await;
 	let mut s = session!();
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)

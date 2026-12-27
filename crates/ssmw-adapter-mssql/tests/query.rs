@@ -1603,7 +1603,15 @@ async fn restore_to_a_marked_transaction() {
 		};
 		run_script(&mut s, &ssmw_scripting::backup::backup_script(&plan).expect("backup")).await;
 	}
-	let marks = MssqlBrowser.log_marks(&mut *s, &db).await.expect("marks");
+	// The mark before the first full backup is recorded or not: no log chain yet.
+	let mut marks = Vec::new();
+	for _ in 0..50 {
+		marks = MssqlBrowser.log_marks(&mut *s, &db).await.expect("marks");
+		if marks.len() >= 2 {
+			break;
+		}
+		tokio::time::sleep(Duration::from_millis(100)).await;
+	}
 	let mark = marks
 		.iter()
 		.find(|m| m.description == "load 2")
@@ -1660,8 +1668,11 @@ async fn restore_to_a_marked_transaction() {
 		.expect("labels");
 	run_script(&mut s, &format!("DROP DATABASE [{db}]; DROP DATABASE [{copy}];")).await;
 	s.close().await;
-	// The one before the first full backup isn't recorded: no log chain yet.
-	assert_eq!(marks.len(), 2);
+	assert_eq!(
+		marks.iter().take(2).map(|m| m.description.as_str()).collect::<Vec<_>>(),
+		["load 3", "load 2"],
+		"newest first: {marks:?}"
+	);
 	assert_eq!(
 		(chain.len(), mark_place(&history, &chain, &mark)),
 		(2, MarkPlace::Held),
@@ -2265,6 +2276,7 @@ async fn activity_shows_blocking_and_kills_the_head_blocker() {
 	use ssmw_adapter_mssql::MssqlBrowser;
 	use ssmw_application::ports::ServerDiagnostics;
 	use ssmw_domain::activity::KillOutcome;
+	let _databases = support::turn(support::Turn::ReadsDatabases).await;
 	let (server, password) = require_server!();
 	let mut monitor = window(&server, &password).await;
 	let mut holder = window(&server, &password).await;
@@ -2440,7 +2452,7 @@ async fn activity_shows_blocking_and_kills_the_head_blocker() {
 async fn query_store_top_queries_plans_and_forcing() {
 	use ssmw_adapter_mssql::MssqlBrowser;
 	use ssmw_application::ports::ServerDiagnostics;
-	use ssmw_domain::querystore::{Metric, Report};
+	use ssmw_domain::querystore::{Metric, Report, StoredQuery};
 	let (server, password) = require_server!();
 	let mut s = window(&server, &password).await;
 	let stamp = std::time::SystemTime::now()
@@ -2472,7 +2484,8 @@ async fn query_store_top_queries_plans_and_forcing() {
 			.top_queries(&mut *s, &db, Report::Top, Metric::Duration, 24)
 			.await
 			.expect("top");
-		if top.queries.iter().any(|q| q.text.contains("ssmw_marker")) || started.elapsed() > Duration::from_secs(30) {
+		let recorded = |q: &StoredQuery| q.text.contains("ssmw_marker") && q.executions >= 5 && q.plans >= 1;
+		if top.queries.iter().any(recorded) || started.elapsed() > Duration::from_secs(30) {
 			break top;
 		}
 		tokio::time::sleep(Duration::from_millis(500)).await;
