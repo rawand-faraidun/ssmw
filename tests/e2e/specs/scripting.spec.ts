@@ -56,7 +56,7 @@ serverTest('completion, hover and parameter info know the database', async ({ pa
 	await page.keyboard.press('Escape')
 })
 
-serverTest('the editor keys of SSMS, and Format', async ({ page, name, tree }) => {
+serverTest('the editor keys of SSMS, and Format', async ({ page, tree }) => {
 	const window = await newQuery(page, tree)
 	const reopened = window.locator('.cm-content')
 	await write(page, window, 'SELECT TOP (5) name FROM sys.objects;')

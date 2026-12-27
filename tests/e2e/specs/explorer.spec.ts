@@ -1,9 +1,9 @@
 import { expect } from '@playwright/test'
-import { closeTab, menu, openTables, serverTest } from './helpers'
+import { closeTab, openTables, serverTest } from './helpers'
 
 serverTest(
 	'the tree opens down to the columns, filters a folder, and Properties follow the selection',
-	async ({ page, name, tree }) => {
+	async ({ page, tree }) => {
 		await tree
 			.getByRole('button', { name: /Databases$/ })
 			.first()
@@ -57,7 +57,7 @@ serverTest('Object Explorer Details lists what is selected', async ({ page, tree
 	await expect(details.getByRole('row', { name: /Columns/ })).toHaveCount(0)
 })
 
-serverTest('the command palette and Find Object', async ({ page, name }) => {
+serverTest('the command palette and Find Object', async ({ page }) => {
 	// The command palette (F1): Escape closes it; typing narrows the list and Enter runs the first match.
 	await page.keyboard.press('F1')
 	const palette = page.getByRole('dialog', { name: 'Command palette' })

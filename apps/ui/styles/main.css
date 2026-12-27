@@ -181,6 +181,7 @@
 
 	/* What is hidden stays hidden, whatever display its class gives it. */
 	[hidden] {
+		/* biome-ignore lint/complexity/noImportantStyles: it has to win over every class */
 		display: none !important;
 	}
 

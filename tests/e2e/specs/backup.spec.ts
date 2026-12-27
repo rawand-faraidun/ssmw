@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { connectServer, inApp, openDatabase, queryWindow, serverTest, signIn, withShare, write } from './helpers'
 
-serverTest('back up, its history, and restore as another database', async ({ page, name, tree }) => {
+serverTest('back up, its history, and restore as another database', async ({ page, tree }) => {
 	await openDatabase(tree)
 	// Back Up Database: the dialog fills in the server's backup folder; the backup runs with progress and verify.
 	await tree.getByRole('button', { name: /SsmwFixtures/ }).click({ button: 'right' })

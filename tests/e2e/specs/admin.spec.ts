@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 import { closeTab, openDatabase, queryWindow, serverTest } from './helpers'
 
-serverTest('a new database, as a script', async ({ page, name, tree }) => {
+serverTest('a new database, as a script', async ({ page, tree }) => {
 	// New Database (lazy chunk): files follow the name; the script, not run.
 	await tree
 		.getByRole('button', { name: /Databases$/ })
@@ -21,7 +21,7 @@ serverTest('a new database, as a script', async ({ page, name, tree }) => {
 	await closeTab(page)
 })
 
-serverTest('a login is scripted, made and deleted', async ({ page, name, tree }) => {
+serverTest('a login is scripted, made and deleted', async ({ page, tree }) => {
 	// New Login (lazy chunk): the script without the password, created on the server, then deleted again.
 	await tree
 		.getByRole('button', { name: /^Security$/ })
@@ -54,7 +54,7 @@ serverTest('a login is scripted, made and deleted', async ({ page, name, tree })
 	await expect(page.getByRole('tab', { name: `Login · ${loginName}` })).toHaveCount(0)
 })
 
-serverTest('a credential is scripted, made and deleted', async ({ page, name, tree }) => {
+serverTest('a credential is scripted, made and deleted', async ({ page, tree }) => {
 	await tree
 		.getByRole('button', { name: /^Security$/ })
 		.last()
@@ -91,7 +91,7 @@ serverTest('a credential is scripted, made and deleted', async ({ page, name, tr
 	await expect(page.getByRole('tab', { name: `Credential · ${credentialName}` })).toHaveCount(0)
 })
 
-serverTest('a user is made, its effective permissions shown, and deleted', async ({ page, name, tree }) => {
+serverTest('a user is made, its effective permissions shown, and deleted', async ({ page, tree }) => {
 	// New User in SsmwFixtures (lazy chunk): one without login, scripted, created, then deleted again.
 	await openDatabase(tree)
 	await tree
@@ -137,7 +137,7 @@ serverTest('a user is made, its effective permissions shown, and deleted', async
 	await expect(page.getByRole('tab', { name: `User · SsmwFixtures.${userName}` })).toHaveCount(0)
 })
 
-serverTest('a role is made, gets a permission, and is deleted', async ({ page, name, tree }) => {
+serverTest('a role is made, gets a permission, and is deleted', async ({ page, tree }) => {
 	await openDatabase(tree)
 	await tree
 		.getByRole('button', { name: /^Security$/ })
@@ -189,7 +189,7 @@ serverTest('a role is made, gets a permission, and is deleted', async ({ page, n
 	await expect(page.getByRole('tab', { name: `Role · SsmwFixtures.${roleName}` })).toHaveCount(0)
 })
 
-serverTest('a schema is made and deleted', async ({ page, name, tree }) => {
+serverTest('a schema is made and deleted', async ({ page, tree }) => {
 	await openDatabase(tree)
 	await tree
 		.getByRole('button', { name: /^Security$/ })
