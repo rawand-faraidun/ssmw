@@ -3010,12 +3010,24 @@ async fn schemas_are_created_given_away_and_dropped() {
 	s.close().await;
 }
 
+/// The explicit permissions of `grantee`.
+async fn permissions(
+	s: &mut dyn SqlSession,
+	database: Option<&str>,
+	grantee: &str,
+) -> ssmw_application::Result<ssmw_domain::permissions::PermissionsForm> {
+	use ssmw_application::ports::ServerSecurity;
+	MssqlBrowser
+		.permissions_form(s, database, &ssmw_domain::permissions::Subject::Grantee(grantee.into()))
+		.await
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines, reason = "each permission transition, against the catalog")]
 async fn permissions_are_granted_denied_and_revoked() {
 	use ssmw_application::ports::ServerSecurity;
 	use ssmw_domain::permissions::{
-		PermissionChange, PermissionState as S, PermissionsChange, Refusal, Securable, SecurableKind,
+		PermissionChange, PermissionState as S, PermissionsChange, Refusal, Securable, SecurableKind, Subject,
 	};
 	let mut s = session!();
 	let stamp = std::time::SystemTime::now()
@@ -3039,15 +3051,12 @@ async fn permissions_are_granted_denied_and_revoked() {
 	)
 	.await
 	.expect("fixtures");
-	let form = MssqlBrowser
-		.securables_form(&mut *s, "tempdb", &grantee)
-		.await
-		.expect("form");
-	assert_eq!(form.refused, None);
+	let form = permissions(&mut *s, Some("tempdb"), &grantee).await.expect("form");
+	assert_eq!(form.principal(&grantee).expect("grantee").refused, None);
 	assert!(form.sees_all);
 	let t = Securable::object(SecurableKind::Table, "dbo", &table);
 	let p = form
-		.objects
+		.securables
 		.iter()
 		.find(|o| o.name.as_deref() == Some(proc.as_str()))
 		.expect("procedure listed")
@@ -3055,9 +3064,17 @@ async fn permissions_are_granted_denied_and_revoked() {
 	assert_eq!(p.kind, SecurableKind::Procedure);
 	assert!(form.permissions_of(&p).contains(&"EXECUTE".to_owned()));
 	assert!(!form.permissions_of(&p).contains(&"SELECT".to_owned()));
-	assert!(form.database_permissions.contains(&"CREATE TABLE".to_owned()));
+	assert!(
+		form
+			.permissions_of(&Securable::database())
+			.contains(&"CREATE TABLE".to_owned())
+	);
 	// A new user has CONNECT, and the column grant shows as a column entry.
-	assert!(form.entry(&Securable::database(), "CONNECT", "dbo").is_some());
+	assert!(
+		form
+			.entry(&grantee, &Securable::database(), None, "CONNECT", "dbo")
+			.is_some()
+	);
 	assert!(
 		form
 			.entries
@@ -3065,23 +3082,26 @@ async fn permissions_are_granted_denied_and_revoked() {
 			.any(|e| e.securable.same(&t) && e.column.as_deref() == Some("secret") && e.state == S::Grant)
 	);
 	assert_eq!(
-		form.entry(&t, "SELECT", "dbo"),
+		form.entry(&grantee, &t, None, "SELECT", "dbo"),
 		None,
 		"the column grant isn't the table's"
 	);
 
-	let state = |form: &ssmw_domain::permissions::SecurablesForm, sec: &Securable, perm: &str, grantor: &str| {
-		form.entry(sec, perm, grantor).map_or(S::None, |e| e.state)
+	let state = |form: &ssmw_domain::permissions::PermissionsForm, sec: &Securable, perm: &str, grantor: &str| {
+		form.state(&grantee, sec, None, perm, grantor)
 	};
 	let save = |changes: Vec<PermissionChange>| PermissionsChange {
-		database: "tempdb".into(),
-		grantee: grantee.clone(),
+		database: Some("tempdb".into()),
+		subject: Subject::Grantee(grantee.clone()),
 		changes,
 	};
 	let step = |sec: &Securable, perm: &str, grantor: Option<&str>, from, to| PermissionChange {
+		grantee: grantee.clone(),
 		securable: sec.clone(),
+		column: None,
 		permission: perm.into(),
 		grantor: grantor.map(Into::into),
+		whole: S::None,
 		from,
 		to,
 	};
@@ -3100,10 +3120,7 @@ async fn permissions_are_granted_denied_and_revoked() {
 		.expect("grants");
 	macro_rules! read {
 		() => {
-			MssqlBrowser
-				.securables_form(&mut *s, "tempdb", &grantee)
-				.await
-				.expect("form")
+			permissions(&mut *s, Some("tempdb"), &grantee).await.expect("form")
 		};
 	}
 	let f = read!();
@@ -3149,11 +3166,12 @@ async fn permissions_are_granted_denied_and_revoked() {
 	assert_eq!(state(&f, &t, "SELECT", "dbo"), S::Grant);
 	assert_eq!(state(&f, &p, "EXECUTE", "dbo"), S::Deny);
 	assert_eq!(state(&f, &Securable::schema("dbo"), "VIEW DEFINITION", "dbo"), S::None);
-	let other_form = MssqlBrowser
-		.securables_form(&mut *s, "tempdb", &other)
-		.await
-		.expect("other");
-	assert_eq!(other_form.entry(&t, "SELECT", &grantee), None, "CASCADE took it back");
+	let other_form = permissions(&mut *s, Some("tempdb"), &other).await.expect("other");
+	assert_eq!(
+		other_form.entry(&other, &t, None, "SELECT", &grantee),
+		None,
+		"CASCADE took it back"
+	);
 	// Another grantor's entry is revoked AS that grantor.
 	s.query(
 		&format!(
@@ -3185,7 +3203,7 @@ async fn permissions_are_granted_denied_and_revoked() {
 	.await
 	.expect("owned schema");
 	let f = read!();
-	assert!(!f.schemas.contains(&owned_schema));
+	assert!(!f.securables.iter().any(|x| x.same(&Securable::schema(&owned_schema))));
 	assert!(f.owned.iter().any(|o| o.same(&Securable::schema(&owned_schema))));
 	assert!(matches!(
 		MssqlBrowser
@@ -3210,20 +3228,14 @@ async fn permissions_are_granted_denied_and_revoked() {
 	.await
 	.expect("drop owned schema");
 	// Fixed roles and dbo take none; a missing principal isn't found.
-	let fixed = MssqlBrowser
-		.securables_form(&mut *s, "tempdb", "db_datareader")
+	let fixed = permissions(&mut *s, Some("tempdb"), "db_datareader")
 		.await
 		.expect("fixed");
-	assert_eq!(fixed.refused, Some(Refusal::FixedRole));
-	let dbo = MssqlBrowser
-		.securables_form(&mut *s, "tempdb", "dbo")
-		.await
-		.expect("dbo");
-	assert_eq!(dbo.refused, Some(Refusal::Special));
+	assert_eq!(fixed.principals[0].refused, Some(Refusal::FixedRole));
+	let dbo = permissions(&mut *s, Some("tempdb"), "dbo").await.expect("dbo");
+	assert_eq!(dbo.principals[0].refused, Some(Refusal::Special));
 	assert!(matches!(
-		MssqlBrowser
-			.securables_form(&mut *s, "tempdb", "no_such_principal_x")
-			.await,
+		permissions(&mut *s, Some("tempdb"), "no_such_principal_x").await,
 		Err(ssmw_application::Error::NotFound)
 	));
 	assert_eq!(s.database(), "master");
@@ -3267,19 +3279,13 @@ async fn effective_permissions_come_through_roles_and_never_stay_impersonated() 
 	)
 	.await
 	.expect("fixtures");
-	let form = MssqlBrowser
-		.securables_form(&mut *s, "tempdb", &user)
-		.await
-		.expect("form");
-	assert!(form.impersonable);
-	let role_form = MssqlBrowser
-		.securables_form(&mut *s, "tempdb", &role)
-		.await
-		.expect("role form");
-	assert!(!role_form.impersonable);
+	let form = permissions(&mut *s, Some("tempdb"), &user).await.expect("form");
+	assert!(form.principals[0].impersonable);
+	let role_form = permissions(&mut *s, Some("tempdb"), &role).await.expect("role form");
+	assert!(!role_form.principals[0].impersonable);
 
 	let database = MssqlBrowser
-		.effective_permissions(&mut *s, "tempdb", &user, &Securable::database())
+		.effective_permissions(&mut *s, Some("tempdb"), &user, &Securable::database())
 		.await
 		.expect("database");
 	assert!(database.impersonated);
@@ -3290,7 +3296,7 @@ async fn effective_permissions_come_through_roles_and_never_stay_impersonated() 
 			.any(|p| p.permission == "CONNECT" && p.column.is_none())
 	);
 	let schema = MssqlBrowser
-		.effective_permissions(&mut *s, "tempdb", &user, &Securable::schema("dbo"))
+		.effective_permissions(&mut *s, Some("tempdb"), &user, &Securable::schema("dbo"))
 		.await
 		.expect("schema");
 	assert!(
@@ -3299,7 +3305,7 @@ async fn effective_permissions_come_through_roles_and_never_stay_impersonated() 
 	);
 	let t = Securable::object(SecurableKind::Table, "dbo", &table);
 	let on_table = MssqlBrowser
-		.effective_permissions(&mut *s, "tempdb", &user, &t)
+		.effective_permissions(&mut *s, Some("tempdb"), &user, &t)
 		.await
 		.expect("table");
 	assert!(
@@ -3323,7 +3329,7 @@ async fn effective_permissions_come_through_roles_and_never_stay_impersonated() 
 	// A role can't be acted as; the page doesn't ask, and the port says there is no such user.
 	assert!(matches!(
 		MssqlBrowser
-			.effective_permissions(&mut *s, "tempdb", &role, &Securable::database())
+			.effective_permissions(&mut *s, Some("tempdb"), &role, &Securable::database())
 			.await,
 		Err(ssmw_application::Error::NotFound)
 	));
@@ -3342,7 +3348,7 @@ async fn effective_permissions_come_through_roles_and_never_stay_impersonated() 
 	s.query("USE tempdb;", &[], 0).await.expect("use tempdb");
 	assert_eq!(s.database(), "tempdb");
 	let direct = MssqlBrowser
-		.effective_permissions(&mut *s, "tempdb", &user, &t)
+		.effective_permissions(&mut *s, Some("tempdb"), &user, &t)
 		.await
 		.expect("direct");
 	assert_eq!(direct.total as usize, direct.permissions.len());
@@ -3367,6 +3373,307 @@ async fn effective_permissions_come_through_roles_and_never_stay_impersonated() 
 		&format!(
 			"EXEC tempdb.sys.sp_executesql N'DROP TABLE dbo.[{table}]; ALTER ROLE [{role}] DROP MEMBER [{user}]; \
 			 DROP ROLE [{role}]; DROP USER [{user}];';"
+		),
+		&[],
+		0,
+	)
+	.await
+	.expect("clean up");
+	s.close().await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines, reason = "one table and its columns, in steps")]
+async fn permissions_of_an_object_go_down_to_its_columns() {
+	use ssmw_application::ports::ServerSecurity;
+	use ssmw_domain::permissions::{
+		PermissionChange, PermissionState as S, PermissionsChange, Refusal, Securable, SecurableKind, Subject,
+	};
+	let mut s = session!();
+	let stamp = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.expect("time")
+		.as_nanos();
+	let (user, role, table) = (
+		format!("ssmw]cu_{stamp}"),
+		format!("ssmw]cr_{stamp}"),
+		format!("ssmw]ct_{stamp}"),
+	);
+	let q = |name: &str| format!("[{}]", name.replace(']', "]]"));
+	let run = |sql: String| [("stmt", SqlParam::Text(sql))];
+	s.query(
+		"EXEC tempdb.sys.sp_executesql @stmt;",
+		&run(format!(
+			"CREATE USER {u} WITHOUT LOGIN; CREATE ROLE {r}; CREATE TABLE dbo.{t} (id int, [sec]]ret] int, note int); \
+			 CREATE TYPE dbo.{t} AS TABLE (id int); GRANT EXECUTE ON TYPE::dbo.{t} TO {r}; GRANT ALTER ON ROLE::{r} TO {u}; \
+			 GRANT SELECT ON dbo.{t} TO {r};",
+			u = q(&user),
+			r = q(&role),
+			t = q(&table)
+		)),
+		0,
+	)
+	.await
+	.expect("fixtures");
+	let t = Securable::object(SecurableKind::Table, "dbo", &table);
+	let subject = Subject::Securable(t.clone());
+	macro_rules! read {
+		() => {
+			MssqlBrowser
+				.permissions_form(&mut *s, Some("tempdb"), &subject)
+				.await
+				.expect("form")
+		};
+	}
+	let form = read!();
+	assert_eq!(
+		form.entries.len(),
+		1,
+		"the type of the same name has its own: {:?}",
+		form.entries
+	);
+	assert_eq!(form.state(&role, &t, None, "SELECT", "dbo"), S::Grant);
+	assert!(form.securables.is_empty() && form.principals.len() > 2);
+	assert_eq!(form.on, Some(t.clone()));
+	assert_eq!(form.columns, ["id", "sec]ret", "note"]);
+	let dbo = form.principal("dbo").expect("dbo");
+	assert!(dbo.owner && dbo.refused == Some(Refusal::Special));
+	assert!(form.principal(&user).expect("user").impersonable);
+
+	let step = |grantee: &str, column: Option<&str>, grantor: Option<&str>, whole, from, to| PermissionChange {
+		grantee: grantee.into(),
+		securable: t.clone(),
+		column: column.map(Into::into),
+		permission: "SELECT".into(),
+		grantor: grantor.map(Into::into),
+		whole,
+		from,
+		to,
+	};
+	let save = |changes| PermissionsChange {
+		database: Some("tempdb".into()),
+		subject: subject.clone(),
+		changes,
+	};
+	let secret = Some("sec]ret");
+	// The role loses one column of its table grant and is denied another; the user gets one column and nothing else.
+	MssqlBrowser
+		.save_permissions(
+			&mut *s,
+			&save(vec![
+				step(&role, secret, Some("dbo"), S::Grant, S::None, S::ColumnRevoke),
+				step(&role, Some("note"), Some("dbo"), S::Grant, S::None, S::Deny),
+				step(&user, Some("id"), None, S::None, S::None, S::WithGrant),
+			]),
+		)
+		.await
+		.expect("columns");
+	let form = read!();
+	assert_eq!(form.state(&role, &t, None, "SELECT", "dbo"), S::Grant);
+	assert_eq!(form.state(&role, &t, secret, "SELECT", "dbo"), S::ColumnRevoke);
+	assert_eq!(form.state(&role, &t, Some("note"), "SELECT", "dbo"), S::Deny);
+	assert_eq!(form.state(&user, &t, Some("id"), "SELECT", "dbo"), S::WithGrant);
+	// As the table again; a page that saw another table permission is out of date.
+	assert!(matches!(
+		MssqlBrowser
+			.save_permissions(
+				&mut *s,
+				&save(vec![step(
+					&role,
+					secret,
+					Some("dbo"),
+					S::None,
+					S::ColumnRevoke,
+					S::None
+				)])
+			)
+			.await,
+		Err(ssmw_application::Error::Conflict(_))
+	));
+	MssqlBrowser
+		.save_permissions(
+			&mut *s,
+			&save(vec![
+				step(&role, secret, Some("dbo"), S::Grant, S::ColumnRevoke, S::None),
+				step(&role, Some("note"), Some("dbo"), S::Grant, S::Deny, S::None),
+				step(&user, Some("id"), Some("dbo"), S::None, S::WithGrant, S::Grant),
+			]),
+		)
+		.await
+		.expect("back");
+	let form = read!();
+	assert_eq!(form.entries.len(), 2, "{:?}", form.entries);
+	assert_eq!(form.state(&user, &t, Some("id"), "SELECT", "dbo"), S::Grant);
+
+	// The other kinds: what the role and the user have on the type and the role.
+	let of_role = permissions(&mut *s, Some("tempdb"), &role).await.expect("role");
+	let as_type = Securable::object(SecurableKind::Type, "dbo", &table);
+	assert_eq!(of_role.state(&role, &as_type, None, "EXECUTE", "dbo"), S::Grant);
+	assert!(of_role.securables.iter().any(|x| x.same(&as_type)));
+	assert_eq!(of_role.others, 0);
+	let of_user = permissions(&mut *s, Some("tempdb"), &user).await.expect("user");
+	let as_role = Securable::named(SecurableKind::Role, &role);
+	assert_eq!(of_user.state(&user, &as_role, None, "ALTER", "dbo"), S::Grant);
+	let on_role = MssqlBrowser
+		.effective_permissions(&mut *s, Some("tempdb"), &user, &as_role)
+		.await
+		.expect("effective on the role");
+	assert!(on_role.permissions.iter().any(|p| p.permission == "ALTER"));
+	assert!(matches!(
+		MssqlBrowser
+			.permissions_form(
+				&mut *s,
+				Some("tempdb"),
+				&Subject::Securable(Securable::object(SecurableKind::Table, "dbo", "no such table")),
+			)
+			.await,
+		Err(ssmw_application::Error::NotFound)
+	));
+	s.query(
+		"EXEC tempdb.sys.sp_executesql @stmt;",
+		&run(format!(
+			"DROP TABLE dbo.{t}; DROP TYPE dbo.{t}; DROP USER {u}; DROP ROLE {r};",
+			u = q(&user),
+			r = q(&role),
+			t = q(&table)
+		)),
+		0,
+	)
+	.await
+	.expect("clean up");
+	s.close().await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines, reason = "one login and one role, in steps")]
+async fn server_permissions_of_logins_and_roles() {
+	use ssmw_application::ports::ServerSecurity;
+	use ssmw_domain::permissions::{
+		PermissionChange, PermissionState as S, PermissionsChange, PrincipalKind, Refusal, Securable, SecurableKind,
+		Subject,
+	};
+	let mut s = session!();
+	// Not in master: the server's permissions change there only.
+	s.query("USE tempdb;", &[], 0).await.expect("use tempdb");
+	let stamp = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.expect("time")
+		.as_nanos();
+	let (login, role) = (format!("ssmw_sl_{stamp}"), format!("ssmw_sr_{stamp}"));
+	s.query(
+		&format!(
+			"CREATE LOGIN [{login}] WITH PASSWORD = N'Pw-{stamp}-xY1!', CHECK_POLICY = OFF; CREATE SERVER ROLE [{role}]; \
+			 ALTER SERVER ROLE [{role}] ADD MEMBER [{login}];"
+		),
+		&[],
+		0,
+	)
+	.await
+	.expect("fixtures");
+	let (server, on_role) = (Securable::server(), Securable::named(SecurableKind::ServerRole, &role));
+	let form = permissions(&mut *s, None, &login).await.expect("login");
+	let me = form.principal(&login).expect("listed");
+	assert!(me.kind == PrincipalKind::Login && me.impersonable && me.refused.is_none());
+	assert_eq!(form.state(&login, &server, None, "CONNECT SQL", "sa"), S::Grant);
+	assert!(form.permissions_of(&server).contains(&"VIEW SERVER STATE".to_owned()));
+	assert!(form.securables.iter().any(|x| x.same(&on_role)));
+	assert!(
+		form
+			.securables
+			.iter()
+			.any(|x| x.kind == SecurableKind::Endpoint && x.name.as_deref() == Some("TSQL Default TCP"))
+	);
+
+	let step = |grantee: &str, on: &Securable, permission: &str, grantor: Option<&str>, from, to| PermissionChange {
+		grantee: grantee.into(),
+		securable: on.clone(),
+		column: None,
+		permission: permission.into(),
+		grantor: grantor.map(Into::into),
+		whole: S::None,
+		from,
+		to,
+	};
+	let save = |subject: Subject, changes| PermissionsChange {
+		database: None,
+		subject,
+		changes,
+	};
+	MssqlBrowser
+		.save_permissions(
+			&mut *s,
+			&save(
+				Subject::Grantee(login.clone()),
+				vec![
+					step(&login, &server, "ALTER TRACE", None, S::None, S::WithGrant),
+					step(&login, &on_role, "ALTER", None, S::None, S::Deny),
+				],
+			),
+		)
+		.await
+		.expect("the login's");
+	MssqlBrowser
+		.save_permissions(
+			&mut *s,
+			&save(
+				Subject::Securable(server.clone()),
+				vec![
+					step(&role, &server, "VIEW SERVER STATE", None, S::None, S::Grant),
+					step(&login, &server, "ALTER TRACE", Some("sa"), S::WithGrant, S::Grant),
+				],
+			),
+		)
+		.await
+		.expect("the server's");
+	assert_eq!(s.database(), "tempdb");
+	let form = MssqlBrowser
+		.permissions_form(&mut *s, None, &Subject::Securable(server.clone()))
+		.await
+		.expect("server");
+	assert_eq!(form.state(&login, &server, None, "ALTER TRACE", "sa"), S::Grant);
+	assert_eq!(form.state(&role, &server, None, "VIEW SERVER STATE", "sa"), S::Grant);
+	assert_eq!(
+		form.principal(&role).map(|p| (p.kind, p.impersonable)),
+		Some((PrincipalKind::ServerRole, false))
+	);
+	assert_eq!(
+		form.principal("sysadmin").and_then(|p| p.refused),
+		Some(Refusal::FixedRole)
+	);
+	assert_eq!(form.principal("sa").and_then(|p| p.refused), Some(Refusal::Special));
+	assert!(form.principal("public").is_some_and(|p| p.refused.is_none()));
+	let of_role = MssqlBrowser
+		.permissions_form(&mut *s, None, &Subject::Securable(on_role.clone()))
+		.await
+		.expect("role");
+	assert_eq!(of_role.entries.len(), 1);
+	assert_eq!(of_role.state(&login, &on_role, None, "ALTER", "sa"), S::Deny);
+
+	let effective = MssqlBrowser
+		.effective_permissions(&mut *s, None, &login, &server)
+		.await
+		.expect("effective");
+	assert!(effective.impersonated);
+	assert!(
+		effective
+			.permissions
+			.iter()
+			.any(|p| p.permission == "VIEW SERVER STATE"),
+		"through its role"
+	);
+	let who = s
+		.query(
+			"SELECT CAST(IIF(ORIGINAL_LOGIN() = SUSER_SNAME(), 1, 0) AS bit) AS itself;",
+			&[],
+			1,
+		)
+		.await
+		.expect("who");
+	assert_eq!(who[0].rows[0][0].as_bool(), Some(true));
+	s.query(
+		&format!(
+			"IF SUSER_ID(N'{role}') IS NOT NULL BEGIN ALTER SERVER ROLE [{role}] DROP MEMBER [{login}]; \
+			 DROP SERVER ROLE [{role}]; END; IF SUSER_ID(N'{login}') IS NOT NULL DROP LOGIN [{login}];"
 		),
 		&[],
 		0,

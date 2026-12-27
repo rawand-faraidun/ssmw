@@ -108,6 +108,11 @@ pub(crate) fn LoginView(doc: u32, connection: ConnectionId, name: Option<String>
 	let api = use_link();
 	let docs = use_documents();
 	let open = use_open_servers();
+	let server_permissions = open.with_untracked(|o| {
+		o.iter()
+			.find(|s| s.connection == connection)
+			.is_none_or(|s| s.info.engine != ssmw_domain::server::Engine::AzureSqlDatabase)
+	});
 	let confirm = use_confirm();
 	let can_change = use_context::<Role>().is_some_and(|r| r.allows(Permission::Operate));
 	// Managed Instance has no Windows logins; Microsoft Entra logins came to SQL Server with 2022.
@@ -581,6 +586,27 @@ pub(crate) fn LoginView(doc: u32, connection: ConnectionId, name: Option<String>
 					{icon("file-code")}
 					{t!("Open as script")}
 				</button>
+				// Permissions are their own page (one Save each), for a login that exists. Azure SQL Database has none.
+				{move || {
+					target
+						.get()
+						.filter(|_| server_permissions)
+						.map(|login| {
+							let who = ssmw_domain::permissions::Subject::Grantee(login);
+							let securables = move |_| {
+								docs.open_permissions(connection, None, who.clone());
+							};
+							view! {
+								<button
+									class="flat"
+									on:click=securables
+								>
+									{icon("shield-check")}
+									{t!("Securables")}
+								</button>
+							}
+						})
+				}}
 				<div class="page-status" aria-live="polite" tabindex="-1" node_ref=status_line>
 					{move || {
 						if !can_change {

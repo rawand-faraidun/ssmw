@@ -7,7 +7,9 @@ use ssmw_domain::credential::{CredentialChange, CredentialDetails, CredentialFor
 use ssmw_domain::database_user::{UserChange, UserForm};
 use ssmw_domain::identity::Permission;
 use ssmw_domain::metadata::{SchemaDefinition, UserDefinition};
-use ssmw_domain::permissions::{EffectivePermissions, PermissionState, PermissionsChange, Securable, SecurablesForm};
+use ssmw_domain::permissions::{
+	EffectivePermissions, PermissionState, PermissionsChange, PermissionsForm, Securable, Subject,
+};
 use ssmw_domain::roles::{RoleChange, RoleDetails, RoleForm, RoleMembership};
 use ssmw_domain::schemas::{SchemaChange, SchemaContents, SchemaForm, SchemaMove};
 use ssmw_domain::security::{LoginChange, LoginDetails, LoginForm, NAME_MAX};
@@ -616,38 +618,39 @@ impl Security {
 			.await
 	}
 
-	/// The Securables page's data: `grantee`'s explicit permissions in `database`.
-	pub async fn securables_form(
+	/// The explicit permissions of a principal, or on a securable, in `database` (`None`: the server's).
+	pub async fn permissions_form(
 		&self,
 		scope: &CallScope<'_>,
 		connection: ConnectionId,
-		database: &str,
-		grantee: &str,
-	) -> Result<SecurablesForm> {
-		check_name(database)?;
-		check_name(grantee)?;
-		let mut session = scope.session_in(connection, Permission::Browse, Some(database)).await?;
+		database: Option<&str>,
+		subject: &Subject,
+	) -> Result<PermissionsForm> {
+		database.map_or(Ok(()), check_name)?;
+		match subject {
+			Subject::Grantee(name) => check_name(name)?,
+			Subject::Securable(s) => check_securable(s, database)?,
+		}
+		let mut session = scope.session_in(connection, Permission::Browse, database).await?;
 		scope
-			.run(QUICK, self.logins.securables_form(&mut *session, database, grantee))
+			.run(QUICK, self.logins.permissions_form(&mut *session, database, subject))
 			.await
 	}
 
-	/// What database user `grantee` ends up with on `securable`, as SQL Server works it out (acting as the user for
+	/// What user or login `grantee` ends up with on `securable`, as SQL Server works it out (acting as `grantee` for
 	/// the read: audited, and the session closed after any error rather than handed back).
 	pub async fn effective_permissions(
 		&self,
 		scope: &CallScope<'_>,
 		connection: ConnectionId,
-		database: &str,
+		database: Option<&str>,
 		grantee: &str,
 		securable: &Securable,
 	) -> Result<EffectivePermissions> {
-		check_name(database)?;
+		database.map_or(Ok(()), check_name)?;
 		check_name(grantee)?;
-		if !securable.is_well_formed() {
-			return Err(Error::Invalid("That isn't a securable name.".into()));
-		}
-		let mut session = scope.session_in(connection, Permission::Browse, Some(database)).await?;
+		check_securable(securable, database)?;
+		let mut session = scope.session_in(connection, Permission::Browse, database).await?;
 		let result = scope
 			.run(
 				QUICK,
@@ -663,7 +666,7 @@ impl Security {
 			"effective permissions read",
 			scope.workspace,
 			connection,
-			&format!("{database}.{grantee} {}", securable.display()),
+			&format!("{}.{grantee} {}", database.unwrap_or("(server)"), securable.display()),
 			result.as_ref().err(),
 		);
 		result
@@ -678,10 +681,13 @@ impl Security {
 	) -> Result<()> {
 		let result = async {
 			scope.require(Permission::Operate)?;
-			check_name(&change.database)?;
-			check_name(&change.grantee)?;
+			change.database.as_deref().map_or(Ok(()), check_name)?;
+			for c in &change.changes {
+				check_name(&c.grantee)?;
+				check_securable(&c.securable, change.database.as_deref())?;
+			}
 			let mut session = scope
-				.session_in(connection, Permission::Operate, Some(&change.database))
+				.session_in(connection, Permission::Operate, change.database.as_deref())
 				.await?;
 			scope
 				.run(QUICK, self.logins.save_permissions(&mut *session, change))
@@ -689,8 +695,8 @@ impl Security {
 		}
 		.await;
 		let user = scope.user();
-		let (database, grantee) = (change.database.as_str(), change.grantee.trim());
-		// `DENY "SELECT" "dbo"."t"`, quoted so names can't blur.
+		let database = change.database.as_deref().unwrap_or("(server)");
+		// `DENY "SELECT" OBJECT "dbo.t" ("column") TO "app"`, quoted so names can't blur.
 		let changes = change
 			.changes
 			.iter()
@@ -701,17 +707,33 @@ impl Security {
 					PermissionState::WithGrant => "GRANT+",
 					PermissionState::Deny => "DENY",
 				};
-				format!("{how} {:?} {:?}", c.permission, c.securable.display())
+				let column = c.column.as_ref().map(|n| format!(" ({n:?})")).unwrap_or_default();
+				format!(
+					"{how} {:?} {} {:?}{column} TO {:?}",
+					c.permission,
+					c.securable.kind.class(),
+					c.securable.display(),
+					c.grantee
+				)
 			})
 			.collect::<Vec<_>>()
 			.join(",");
 		match &result {
-			Ok(()) => tracing::info!(target: AUDIT, user, connection, database, grantee, changes, "permissions changed"),
+			Ok(()) => tracing::info!(target: AUDIT, user, connection, database, changes, "permissions changed"),
 			Err(e) => tracing::warn!(
-				target: AUDIT, user, connection, database, grantee, changes, error = %e, "permissions changed: refused"
+				target: AUDIT, user, connection, database, changes, error = %e, "permissions changed: refused"
 			),
 		}
 		result
+	}
+}
+
+/// A securable of the server, or of a database when there is one.
+fn check_securable(s: &Securable, database: Option<&str>) -> Result<()> {
+	if s.is_well_formed() && s.kind.on_server() == database.is_none() {
+		Ok(())
+	} else {
+		Err(Error::Invalid("That isn't a securable name.".into()))
 	}
 }
 

@@ -12,8 +12,8 @@ use ssmw_domain::keys::{
 };
 use ssmw_domain::metadata::{RoleDefinition, SchemaDefinition, UserDefinition};
 use ssmw_domain::permissions::{
-	EffectivePermission, EffectivePermissions, PermissionEntry, PermissionState, PermissionsChange, Refusal, Securable,
-	SecurableKind, SecurablesForm,
+	ClassPermissions, EffectivePermission, EffectivePermissions, PermissionEntry, PermissionState, PermissionsChange,
+	PermissionsForm, Principal, PrincipalKind, Refusal, Securable, SecurableKind, Subject,
 };
 use ssmw_domain::roles::{RoleChange, RoleDetails, RoleForm, RoleMembership};
 use ssmw_domain::schemas::{Movable, MovableClass, SchemaChange, SchemaContents, SchemaForm, SchemaMove};
@@ -30,7 +30,7 @@ use super::{MssqlBrowser, Plan, Row, first_row, int32, login_row, run_in_databas
 /// Databases, languages or credentials listed.
 const MAX_LISTED: usize = 5_000;
 
-/// Things of one schema listed.
+/// Things of one schema, or securables of one database, listed.
 const MAX_CONTENTS: usize = 50_000;
 
 /// Runs a generated script as a batch of its own in `database`.
@@ -51,6 +51,119 @@ async fn run_script_in(session: &mut dyn SqlSession, database: &str, sql: String
 		)
 		.await?;
 	Ok(())
+}
+
+/// What a row of the permission queries is about.
+fn securable(row: Row<'_>) -> Option<Securable> {
+	let kind = row.text("type");
+	let kind = kind.as_deref().map(str::trim).unwrap_or_default();
+	let kind = match super::int_of(row, "class")? {
+		0 => return Some(Securable::database()),
+		100 => return Some(Securable::server()),
+		1 => SecurableKind::of_object(kind),
+		3 => SecurableKind::Schema,
+		4 => match kind {
+			"R" => SecurableKind::Role,
+			"A" => SecurableKind::ApplicationRole,
+			_ => SecurableKind::User,
+		},
+		5 => SecurableKind::Assembly,
+		6 => SecurableKind::Type,
+		10 => SecurableKind::XmlSchemaCollection,
+		24 => SecurableKind::SymmetricKey,
+		25 => SecurableKind::Certificate,
+		26 => SecurableKind::AsymmetricKey,
+		101 if kind == "R" => SecurableKind::ServerRole,
+		101 => SecurableKind::Login,
+		105 => SecurableKind::Endpoint,
+		108 => SecurableKind::AvailabilityGroup,
+		_ => return None,
+	};
+	let name = row.text("name")?;
+	Some(match row.text("schema_name") {
+		Some(schema) => Securable::object(kind, &schema, &name),
+		None => Securable::named(kind, &name),
+	})
+}
+
+/// The sets of the permission queries.
+fn permissions_form(sets: &[Rows]) -> Result<PermissionsForm> {
+	let rows = |i: usize| {
+		sets
+			.get(i)
+			.into_iter()
+			.flat_map(|rows| rows.rows.iter().map(move |r| Row(rows, r)))
+	};
+	let head = rows(4).next().ok_or(Error::NotFound)?;
+	if !head.flag("found") {
+		return Err(Error::NotFound);
+	}
+	let mut form = PermissionsForm {
+		sees_all: head.flag("sees_all"),
+		others: super::int_of(head, "others")
+			.and_then(|n| u32::try_from(n).ok())
+			.unwrap_or_default(),
+		..PermissionsForm::default()
+	};
+	form.on = securable(head);
+	form.columns = names(sets.get(5));
+	form.entries = rows(0)
+		.filter_map(|r| {
+			Some(PermissionEntry {
+				grantee: r.text("grantee")?,
+				securable: securable(r)?,
+				column: r.text("column_name"),
+				permission: r.text("permission_name")?,
+				state: PermissionState::of(&r.text("state")?),
+				grantor: r.text("grantor").unwrap_or_default(),
+			})
+		})
+		.collect();
+	let on_server = rows(3).any(|r| r.text("class_desc").as_deref() == Some("SERVER"));
+	form.principals = rows(1)
+		.filter_map(|r| {
+			Some(Principal {
+				name: r.text("name")?,
+				kind: match (r.text("type")?.trim(), on_server) {
+					("R", true) => PrincipalKind::ServerRole,
+					("R", false) => PrincipalKind::Role,
+					("A", _) => PrincipalKind::ApplicationRole,
+					(_, true) => PrincipalKind::Login,
+					_ => PrincipalKind::User,
+				},
+				refused: match super::int_of(r, "refused") {
+					Some(1) => Some(Refusal::FixedRole),
+					Some(2) => Some(Refusal::Special),
+					Some(3) => Some(Refusal::Yourself),
+					_ => None,
+				},
+				owner: r.flag("owner"),
+				impersonable: r.flag("impersonable"),
+			})
+		})
+		.collect();
+	// What the grantee owns isn't offered: SQL Server takes no permissions for an owner.
+	for r in rows(2) {
+		let Some(s) = securable(r) else { continue };
+		if r.flag("owned") {
+			form.owned.push(s);
+		} else {
+			form.securables.push(s);
+		}
+	}
+	for r in rows(3) {
+		let (Some(class), Some(name)) = (r.text("class_desc"), r.text("permission_name")) else {
+			continue;
+		};
+		match form.permissions.last_mut().filter(|c| c.class == class) {
+			Some(c) => c.names.push(name),
+			None => form.permissions.push(ClassPermissions {
+				class,
+				names: vec![name],
+			}),
+		}
+	}
+	Ok(form)
 }
 
 fn names(set: Option<&Rows>) -> Vec<String> {
@@ -498,114 +611,42 @@ impl ServerSecurity for MssqlBrowser {
 		run_script_in(session, &change.database, sql).await
 	}
 
-	async fn securables_form(
+	async fn permissions_form(
 		&self,
 		session: &mut dyn SqlSession,
-		database: &str,
-		grantee: &str,
-	) -> Result<SecurablesForm> {
+		database: Option<&str>,
+		subject: &Subject,
+	) -> Result<PermissionsForm> {
+		let text = |v: Option<&String>| v.map_or(SqlParam::Null, |s| SqlParam::Text(s.clone()));
+		let (grantee, on) = match subject {
+			Subject::Grantee(name) => (Some(name), None),
+			Subject::Securable(s) => (None, Some(s)),
+		};
 		let plan = Plan {
-			sql: include_str!("../../sql/security/securables_form.sql"),
-			declare: "@grantee sysname",
-			params: vec![("grantee", SqlParam::Text(grantee.to_owned()))],
-		};
-		let sets = run_in_database(session, database, &plan, MAX_LISTED).await?;
-		let Some(head) = sets.get(4).and_then(|rows| rows.rows.first().map(|r| Row(rows, r))) else {
-			return Err(Error::NotFound);
-		};
-		if !head.flag("found") {
-			return Err(Error::NotFound);
-		}
-		let rows = |i: usize| sets.get(i).map(|rows| rows.rows.iter().map(move |r| Row(rows, r)));
-		let entries = rows(0)
-			.into_iter()
-			.flatten()
-			.filter_map(|r| {
-				let securable = match super::int_of(r, "class")? {
-					0 => Securable::database(),
-					3 => Securable::schema(&r.text("name")?),
-					1 => Securable::object(
-						SecurableKind::of_object(&r.text("object_type")?),
-						&r.text("schema_name")?,
-						&r.text("name")?,
-					),
-					_ => return None,
-				};
-				Some(PermissionEntry {
-					securable,
-					permission: r.text("permission_name")?,
-					column: r.text("column_name"),
-					state: PermissionState::of(&r.text("state")?),
-					grantor: r.text("grantor").unwrap_or_default(),
-				})
-			})
-			.collect();
-		let builtin = |class: &str| {
-			rows(3)
-				.into_iter()
-				.flatten()
-				.filter(|r| r.text("class_desc").as_deref() == Some(class))
-				.filter_map(|r| r.text("permission_name"))
-				.collect::<Vec<_>>()
-		};
-		// What the grantee owns isn't offered: SQL Server takes no permissions for an owner.
-		let mut owned = Vec::new();
-		let mut schemas = Vec::new();
-		for r in rows(1).into_iter().flatten() {
-			let Some(name) = r.text("name") else { continue };
-			if r.flag("owned") {
-				owned.push(Securable::schema(&name));
-			} else {
-				schemas.push(name);
-			}
-		}
-		let mut objects = Vec::new();
-		for r in rows(2).into_iter().flatten() {
-			let (Some(kind), Some(schema), Some(name)) = (r.text("type"), r.text("schema_name"), r.text("name")) else {
-				continue;
-			};
-			let object = Securable::object(SecurableKind::of_object(&kind), &schema, &name);
-			if r.flag("owned") {
-				owned.push(object);
-			} else {
-				objects.push(object);
-			}
-		}
-		Ok(SecurablesForm {
-			entries,
-			schemas,
-			objects,
-			owned,
-			database_permissions: builtin("DATABASE"),
-			schema_permissions: builtin("SCHEMA"),
-			object_permissions: builtin("OBJECT"),
-			refused: match super::int_of(head, "refused") {
-				Some(1) => Some(Refusal::FixedRole),
-				Some(2) => Some(Refusal::Special),
-				Some(3) => Some(Refusal::Yourself),
-				_ => None,
+			sql: match database {
+				Some(_) => include_str!("../../sql/security/database_permissions.sql"),
+				None => include_str!("../../sql/security/server_permissions.sql"),
 			},
-			sees_all: head.flag("sees_all"),
-			impersonable: head.flag("impersonable"),
-		})
+			declare: "@grantee sysname, @class nvarchar(60), @schema sysname, @name sysname",
+			params: vec![
+				("grantee", text(grantee)),
+				(
+					"class",
+					on.map_or(SqlParam::Null, |s| SqlParam::Text(s.kind.class().to_owned())),
+				),
+				("schema", text(on.and_then(|s| s.schema.as_ref()))),
+				("name", text(on.and_then(|s| s.name.as_ref()))),
+			],
+		};
+		let sets = run_in_database(session, database.unwrap_or("master"), &plan, MAX_CONTENTS).await?;
+		permissions_form(&sets)
 	}
 
 	async fn save_permissions(&self, session: &mut dyn SqlSession, change: &PermissionsChange) -> Result<()> {
-		let now = self.securables_form(session, &change.database, &change.grantee).await?;
-		// Each entry as the page saw it; a new one only while nobody has granted that permission meanwhile.
-		let moved = change.changes.iter().any(|c| match c.grantor.as_deref() {
-			Some(g) => {
-				now
-					.entry(&c.securable, &c.permission, g)
-					.map_or(PermissionState::None, |e| e.state)
-					!= c.from
-			}
-			None => now
-				.entries
-				.iter()
-				.any(|e| e.column.is_none() && e.securable.same(&c.securable) && e.permission == c.permission),
-		});
-		if moved {
+		let now = self
+			.permissions_form(session, change.database.as_deref(), &change.subject)
+			.await?;
+		if !change.changes.iter().all(|c| now.is_as_seen_by(c)) {
 			return Err(Error::Conflict(
 				"The permissions changed since this page loaded them: reload it and make the change again.".into(),
 			));
@@ -614,19 +655,23 @@ impl ServerSecurity for MssqlBrowser {
 		if sql.is_empty() {
 			return Ok(());
 		}
-		run_script_in(session, &change.database, sql).await
+		// SQL Server changes the server's permissions only from master.
+		run_script_in(session, change.database.as_deref().unwrap_or("master"), sql).await
 	}
 
 	async fn effective_permissions(
 		&self,
 		session: &mut dyn SqlSession,
-		database: &str,
+		database: Option<&str>,
 		grantee: &str,
 		securable: &Securable,
 	) -> Result<EffectivePermissions> {
 		let text = |v: Option<&String>| v.map_or(SqlParam::Null, |s| SqlParam::Text(s.clone()));
 		let plan = Plan {
-			sql: include_str!("../../sql/security/effective_permissions.sql"),
+			sql: match database {
+				Some(_) => include_str!("../../sql/security/effective_permissions.sql"),
+				None => include_str!("../../sql/security/effective_server_permissions.sql"),
+			},
 			declare: "@grantee sysname, @class nvarchar(60), @schema sysname, @name sysname",
 			params: vec![
 				("grantee", SqlParam::Text(grantee.to_owned())),
@@ -635,7 +680,7 @@ impl ServerSecurity for MssqlBrowser {
 				("name", text(securable.name.as_ref())),
 			],
 		};
-		let sets = run_in_database(session, database, &plan, MAX_LISTED).await?;
+		let sets = run_in_database(session, database.unwrap_or("master"), &plan, MAX_LISTED).await?;
 		let Some(head) = sets.get(1).and_then(|rows| rows.rows.first().map(|r| Row(rows, r))) else {
 			return Err(Error::NotFound);
 		};

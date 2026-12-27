@@ -259,28 +259,33 @@ pub(crate) fn role_document(
 	Suspend::new(async move { role_panel(doc, connection, database, name).await })
 }
 
-/// Securables of a database user or role.
+/// A principal's permissions, or the permissions on something.
 #[lazy]
-fn securables_panel(doc: u32, connection: ssmw_protocol::ConnectionId, database: String, grantee: String) -> AnyView {
+fn permissions_panel(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	database: Option<String>,
+	subject: ssmw_domain::permissions::Subject,
+) -> AnyView {
 	view! {
-		<crate::features::admin::securables::SecurablesView
+		<crate::features::admin::permissions::PermissionsView
 			doc=doc
 			connection=connection
 			database=database
-			grantee=grantee
+			subject=subject
 		/>
 	}
 	.into_any()
 }
 
-/// A lazily loaded Securables page.
-pub(crate) fn securables_document(
+/// A lazily loaded permissions page.
+pub(crate) fn permissions_document(
 	doc: u32,
 	connection: ssmw_protocol::ConnectionId,
-	database: String,
-	grantee: String,
+	database: Option<String>,
+	subject: ssmw_domain::permissions::Subject,
 ) -> impl IntoView {
-	Suspend::new(async move { securables_panel(doc, connection, database, grantee).await })
+	Suspend::new(async move { permissions_panel(doc, connection, database, subject).await })
 }
 
 /// New Credential / Credential Properties.

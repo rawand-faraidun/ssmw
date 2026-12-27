@@ -6822,6 +6822,9 @@
 	.securable-list ul {
 		display: grid;
 		gap: 0.02rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
 		max-height: 4rem;
 		overflow: auto;
 	}
@@ -6846,7 +6849,7 @@
 		margin-block-start: 0.06rem;
 	}
 
-	.move-tools {
+	.list-tools {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -6858,8 +6861,13 @@
 	}
 
 	.move-page tbody th {
+		background: none;
 		font-weight: 400;
 		text-align: var(--start);
+	}
+
+	.move-page tr > :first-child {
+		width: 0.3rem;
 	}
 
 	.grant-table thead th {

@@ -266,7 +266,7 @@ pub enum Reply {
 	RoleForm(Packed<ssmw_domain::roles::RoleForm>),
 	SchemaForm(Packed<ssmw_domain::schemas::SchemaForm>),
 	SchemaContents(Packed<ssmw_domain::schemas::SchemaContents>),
-	SecurablesForm(Packed<ssmw_domain::permissions::SecurablesForm>),
+	PermissionsForm(Packed<ssmw_domain::permissions::PermissionsForm>),
 	EffectivePermissions(Packed<ssmw_domain::permissions::EffectivePermissions>),
 	CredentialForm(Packed<ssmw_domain::credential::CredentialForm>),
 	KeyProperties(Packed<ssmw_domain::keys::KeyProperties>),
@@ -669,12 +669,15 @@ mod tests {
 		round_trip(&Call::Security(SecurityCall::SavePermissions {
 			connection: 3,
 			change: ssmw_domain::permissions::PermissionsChange {
-				database: "Shop".into(),
-				grantee: "app".into(),
+				database: Some("Shop".into()),
+				subject: ssmw_domain::permissions::Subject::Grantee("app".into()),
 				changes: vec![ssmw_domain::permissions::PermissionChange {
+					grantee: "app".into(),
 					securable: ssmw_domain::permissions::Securable::schema("sales"),
+					column: None,
 					permission: "SELECT".into(),
 					grantor: Some("dbo".into()),
+					whole: ssmw_domain::permissions::PermissionState::None,
 					from: ssmw_domain::permissions::PermissionState::Grant,
 					to: ssmw_domain::permissions::PermissionState::Deny,
 				}],
@@ -817,7 +820,7 @@ mod tests {
 		);
 		round_trip(&Call::Security(SecurityCall::EffectivePermissions {
 			connection: 3,
-			database: "Shop".into(),
+			database: Some("Shop".into()),
 			grantee: "app".into(),
 			securable: ssmw_domain::permissions::Securable::schema("dbo"),
 		}));
@@ -834,11 +837,11 @@ mod tests {
 			Reply::EffectivePermissions,
 		);
 		round_trip_packed(
-			&ssmw_domain::permissions::SecurablesForm {
-				refused: Some(ssmw_domain::permissions::Refusal::FixedRole),
+			&ssmw_domain::permissions::PermissionsForm {
+				sees_all: true,
 				..Default::default()
 			},
-			Reply::SecurablesForm,
+			Reply::PermissionsForm,
 		);
 		round_trip_packed(
 			&ssmw_domain::schemas::SchemaForm {

@@ -431,14 +431,14 @@ pub trait ServerSecurity: Send + Sync {
 	async fn move_objects(&self, session: &mut dyn SqlSession, change: &ssmw_domain::schemas::SchemaMove) -> Result<()>;
 	/// Drops a schema (not one every database has).
 	async fn drop_schema(&self, session: &mut dyn SqlSession, database: &str, name: &str) -> Result<()>;
-	/// The Securables page's data: `grantee`'s explicit permissions in `database`, and what can be added;
-	/// [`Error::NotFound`](crate::Error::NotFound) when there is no such principal.
-	async fn securables_form(
+	/// The permission pages' data: the explicit entries of a principal, or on a securable, in `database` (`None`: the
+	/// server's), and what can be added; [`Error::NotFound`](crate::Error::NotFound) when there is no such thing.
+	async fn permissions_form(
 		&self,
 		session: &mut dyn SqlSession,
-		database: &str,
-		grantee: &str,
-	) -> Result<ssmw_domain::permissions::SecurablesForm>;
+		database: Option<&str>,
+		subject: &ssmw_domain::permissions::Subject,
+	) -> Result<ssmw_domain::permissions::PermissionsForm>;
 	/// Grants, denies and revokes (the entries read again here);
 	/// [`Error::Conflict`](crate::Error::Conflict) when one isn't as the page saw it.
 	async fn save_permissions(
@@ -490,13 +490,13 @@ pub trait ServerSecurity: Send + Sync {
 		session: &mut dyn SqlSession,
 		database: &str,
 	) -> Result<ssmw_domain::keys::DatabaseEncryption>;
-	/// What database user `grantee` ends up with on `securable` (`sys.fn_my_permissions` as the user; the
-	/// impersonation never outlives the call); [`Error::NotFound`](crate::Error::NotFound) when there is no such
-	/// user SQL Server can act as.
+	/// What a user (`database`) or login (`None`) ends up with on `securable` (`sys.fn_my_permissions` as `grantee`;
+	/// the impersonation never outlives the call); [`Error::NotFound`](crate::Error::NotFound) when there is no such
+	/// principal SQL Server can act as.
 	async fn effective_permissions(
 		&self,
 		session: &mut dyn SqlSession,
-		database: &str,
+		database: Option<&str>,
 		grantee: &str,
 		securable: &ssmw_domain::permissions::Securable,
 	) -> Result<ssmw_domain::permissions::EffectivePermissions>;

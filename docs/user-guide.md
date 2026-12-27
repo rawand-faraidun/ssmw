@@ -445,28 +445,42 @@ that isn't fixed; SQL Server refuses while it has members or owns schemas. Chang
 SQL Server's own permission (`ALTER ANY SERVER ROLE` / `ALTER ANY ROLE`, or membership in a fixed role to add members
 to it).
 
-### Securables (permissions)
+### Permissions
 
-**Securables** on a database user or a database role (its menu, or the button on its page) opens the Securables page
-(SSMS: User / Database Role → Securables): on the left the database, schemas and objects it has explicit permissions
-on (**Add** puts another there: the database, a schema, or a table, view, procedure or function as `schema.name`), on
-the right a row per permission of the one picked, set to **None**, **Grant**, **With Grant** (it may grant it on) or
-**Deny**. Only the permissions that apply are offered (a procedure has EXECUTE, not SELECT); what is set comes first,
-and a filter narrows the list. A permission granted by more than one principal has a row per grantor; an entry another
-principal granted is changed `AS` that grantor, since a plain `REVOKE` would leave it. Changes wait for **Save**,
-which runs them in one transaction and checks after each that SQL Server recorded it; **Open as script** shows the
-same statements, and **Refresh** reads the entries again. Taking back a grant option
-(With Grant to anything else) needs `CASCADE`, which also takes back what the grantee granted on to others: Save says
-so first. If an entry changed since the page loaded, Save refuses: refresh and make the change again. Column
-permissions are shown, not changed here, and a change to the same permission on the whole object replaces them (the
-page says so). The owner of a schema or object already has every permission on it, so the page doesn't change those.
-For a user (not a role or a group), **Effective** next to **Explicit** lists what it ends up with on the
-securable picked, through its own permissions, its roles and ownership, columns included: SSMW asks SQL Server
-(`fn_my_permissions` while acting as the user, `EXECUTE AS USER`, ended before anything comes back), which needs
-`IMPERSONATE` on the user (db_owner and sysadmin have it). Fixed roles, dbo, sys,
-`INFORMATION_SCHEMA` and your own user take no
-permissions; without `VIEW DEFINITION` on the database some entries may not show. Changing permissions needs an
-operator, and `CONTROL` on the securable (or the grant option) on SQL Server's side.
+Permissions are shown and changed from either end:
+
+- **Securables** on a database user, a database role, a login or a server role (its menu, or the button on its page):
+  on the left what it has explicit permissions on. **Add** puts something else there: in a database the database, a
+  schema, a table, view, procedure or function as `schema.name`, a type, an XML schema collection, a user, a role, an
+  assembly, a certificate or a key; for a login or server role the server, a login, a server role, an endpoint or an
+  availability group.
+- **Permissions** on any of those in the tree, and on the server itself: on the left who has explicit permissions on
+  it. **Add** puts another user, role, login or server role there.
+
+On the right is a row per permission for the pair picked, set to **None**, **Grant**, **With Grant** (it may grant it
+on) or **Deny**. Only the permissions that apply are offered (a procedure has EXECUTE, not SELECT); what is set comes
+first, and a filter narrows the list. A permission granted by more than one principal has a row per grantor; an entry
+another principal granted is changed `AS` that grantor, since a plain `REVOKE` would leave it. Changes wait for
+**Save**, which runs them in one transaction and checks after each that SQL Server recorded it; **Open as script** shows
+the same statements, and **Refresh** reads the entries again. Taking back a grant option (With Grant to anything else)
+needs `CASCADE`, which also takes back what was granted on to others: Save says so first. If an entry changed since the
+page loaded, Save refuses: refresh and make the change again.
+
+**Columns.** For a table, view or table-valued function, the list above the rows switches from the whole object to one
+of its columns: `SELECT`, `UPDATE`, `REFERENCES` and (SQL Server 2022 and later, tables) `UNMASK`. A column has what the
+whole object has until it gets its own: **As the whole object** goes back to that, and **Revoke** leaves the column out
+of what the whole object was granted. Columns with permissions of their own are listed below the rows. Changing a
+permission on the whole object replaces its columns' (the page says so); the two are saved one after the other.
+
+For a user or login (not a role or a group), **Effective** next to **Explicit** lists what it ends up with on the
+securable, through its own permissions, its roles and ownership, columns included: SSMW asks SQL Server
+(`fn_my_permissions` while acting as it, `EXECUTE AS`, ended before anything comes back), which needs `IMPERSONATE` on
+the user or login (db_owner and sysadmin have it).
+
+The owner of something already has every permission on it, so the page doesn't change those. Fixed roles, sa, dbo, sys,
+`INFORMATION_SCHEMA` and your own user or login take no permissions. Without `VIEW DEFINITION` on the database (`VIEW
+ANY DEFINITION` on the server) some entries may not show. Changing permissions needs an operator, and `CONTROL` on the
+securable (or the grant option) on SQL Server's side. Azure SQL Database has no server permissions to change.
 
 ### Schemas
 

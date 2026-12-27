@@ -3,8 +3,8 @@
 -- engines: onprem, azure_db, azure_mi
 -- scope: database
 -- permissions: IMPERSONATE (or CONTROL) on the user; db_owner and sysadmin have it
--- params: @grantee sysname, @class nvarchar(60) (DATABASE / SCHEMA / OBJECT), @schema sysname (an object's),
---   @name sysname (the schema's or the object's)
+-- params: @grantee sysname, @class nvarchar(60) as sys.fn_builtin_permissions names it (DATABASE, SCHEMA, OBJECT, …),
+--   @schema sysname (an object's, a type's), @name sysname (NULL for the database)
 -- result: 1) permission_name, column_name (NULL: the securable itself), the securable's first, columns in table
 --   order; 2) found, impersonated, reason (15517 / 15404 when not), total (rows before any cut)
 --
@@ -22,8 +22,7 @@ DECLARE @found bit = IIF(
 	), 1, 0);
 DECLARE @securable nvarchar(600) = CASE @class
 	WHEN N'DATABASE' THEN NULL
-	WHEN N'SCHEMA' THEN QUOTENAME(@name)
-	ELSE QUOTENAME(@schema) + N'.' + QUOTENAME(@name) END;
+	ELSE ISNULL(QUOTENAME(@schema) + N'.', N'') + QUOTENAME(@name) END;
 DECLARE @seen TABLE (permission_name nvarchar(128) NOT NULL, subentity_name sysname NULL);
 DECLARE @acting bit = 0, @reason int = NULL;
 IF @found = 1

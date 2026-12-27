@@ -378,7 +378,7 @@ pub(crate) fn MoveObjectsView(
 					view! { <p class="empty">{t!("Nothing in this schema can be moved.")}</p> }.into_any()
 				} else {
 					view! {
-						<div class="move-tools">
+						<div class="list-tools">
 							<label class="check">
 								<input
 									type="checkbox"

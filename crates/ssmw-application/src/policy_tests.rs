@@ -204,13 +204,14 @@ async fn every_use_case_asks_for_its_permission() {
 		check!(Browse, security.schema_contents(&s, c, "Shop", "sales"));
 		check!(Operate, security.move_objects(&s, c, &to_dbo));
 		let grants = ssmw_domain::permissions::PermissionsChange {
-			database: "Shop".into(),
-			grantee: "app".into(),
+			database: Some("Shop".into()),
+			subject: ssmw_domain::permissions::Subject::Grantee("app".into()),
 			changes: Vec::new(),
 		};
-		check!(Browse, security.securables_form(&s, c, "Shop", "app"));
+		check!(Browse, security.permissions_form(&s, c, Some("Shop"), &grants.subject));
+		check!(Browse, security.permissions_form(&s, c, None, &grants.subject));
 		let dbo = ssmw_domain::permissions::Securable::schema("dbo");
-		check!(Browse, security.effective_permissions(&s, c, "Shop", "app", &dbo));
+		check!(Browse, security.effective_permissions(&s, c, Some("Shop"), "app", &dbo));
 		let credential = ssmw_domain::credential::CredentialChange {
 			name: "cred".into(),
 			identity: "who".into(),
@@ -227,7 +228,7 @@ async fn every_use_case_asks_for_its_permission() {
 		check!(Operate, security.save_permissions(&s, c, &grants));
 	}
 	// Every public use case of the six services, three times. A new one belongs in the list above.
-	assert_eq!(checked, 91 * 3);
+	assert_eq!(checked, 92 * 3);
 }
 
 /// Invalid input from someone who isn't allowed is refused as "not allowed", not explained: validation messages

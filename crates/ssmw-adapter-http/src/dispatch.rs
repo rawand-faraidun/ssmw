@@ -642,12 +642,14 @@ async fn security_call(state: &AppState, scope: &CallScope<'_>, call: SecurityCa
 			security.drop_schema(scope, connection, &database, &name).await?;
 			Reply::Done
 		}
-		SecurityCall::SecurablesForm {
+		SecurityCall::PermissionsForm {
 			connection,
 			database,
-			grantee,
-		} => Reply::SecurablesForm(Packed::new(
-			&security.securables_form(scope, connection, &database, &grantee).await?,
+			subject,
+		} => Reply::PermissionsForm(Packed::new(
+			&security
+				.permissions_form(scope, connection, database.as_deref(), &subject)
+				.await?,
 		)),
 		SecurityCall::SavePermissions { connection, change } => {
 			security.save_permissions(scope, connection, &change).await?;
@@ -708,7 +710,7 @@ async fn security_call(state: &AppState, scope: &CallScope<'_>, call: SecurityCa
 			securable,
 		} => Reply::EffectivePermissions(Packed::new(
 			&security
-				.effective_permissions(scope, connection, &database, &grantee, &securable)
+				.effective_permissions(scope, connection, database.as_deref(), &grantee, &securable)
 				.await?,
 		)),
 	})

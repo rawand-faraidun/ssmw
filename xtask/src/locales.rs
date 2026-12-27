@@ -53,7 +53,7 @@ const SHOWN: [(&str, &[&str]); 17] = [
 	("crates/ssmw-domain/src/mail.rs", &["problems", "parameter_problems"]),
 	("crates/ssmw-domain/src/roles.rs", &["problems", "membership_problems"]),
 	("crates/ssmw-domain/src/schemas.rs", &["problems"]),
-	("crates/ssmw-domain/src/permissions.rs", &["problems"]),
+	("crates/ssmw-domain/src/permissions.rs", &["problems", "why"]),
 	(
 		"crates/ssmw-domain/src/security.rs",
 		&["problems", "sql_problems", "mapping_problems"],

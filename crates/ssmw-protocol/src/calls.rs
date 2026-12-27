@@ -731,12 +731,12 @@ pub enum SecurityCall {
 		database: String,
 		name: String,
 	},
-	/// The Securables page: `grantee`'s explicit permissions in `database` →
-	/// [`Reply::SecurablesForm`](crate::Reply::SecurablesForm).
-	SecurablesForm {
+	/// The permission pages: the explicit entries of a principal, or on a securable, in `database` (`None`: the
+	/// server's) → [`Reply::PermissionsForm`](crate::Reply::PermissionsForm).
+	PermissionsForm {
 		connection: ConnectionId,
-		database: String,
-		grantee: String,
+		database: Option<String>,
+		subject: ssmw_domain::permissions::Subject,
 	},
 	/// Grants, denies and revokes → [`Reply::Done`](crate::Reply::Done); refused when an entry changed meanwhile.
 	SavePermissions {
@@ -763,11 +763,11 @@ pub enum SecurityCall {
 		database: Option<String>,
 		name: String,
 	},
-	/// What database user `grantee` ends up with on `securable` →
+	/// What user (`database`) or login (`None`) `grantee` ends up with on `securable` →
 	/// [`Reply::EffectivePermissions`](crate::Reply::EffectivePermissions).
 	EffectivePermissions {
 		connection: ConnectionId,
-		database: String,
+		database: Option<String>,
 		grantee: String,
 		securable: ssmw_domain::permissions::Securable,
 	},
@@ -797,7 +797,7 @@ impl SecurityCall {
 				| Self::RoleForm { .. }
 				| Self::SchemaForm { .. }
 				| Self::SchemaContents { .. }
-				| Self::SecurablesForm { .. }
+				| Self::PermissionsForm { .. }
 				| Self::EffectivePermissions { .. }
 				| Self::CredentialForm { .. }
 				| Self::KeyProperties { .. }

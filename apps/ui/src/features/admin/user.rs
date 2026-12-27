@@ -518,10 +518,14 @@ pub(crate) fn UserView(doc: u32, connection: ConnectionId, database: String, nam
 					target
 						.get()
 						.map(|user| {
+							let who = ssmw_domain::permissions::Subject::Grantee(user);
+							let securables = move |_| {
+								docs.open_permissions(connection, Some(database.get_value()), who.clone());
+							};
 							view! {
 								<button
 									class="flat"
-									on:click=move |_| docs.open_securables(connection, database.get_value(), user.clone())
+									on:click=securables
 								>
 									{icon("shield-check")}
 									{t!("Securables")}

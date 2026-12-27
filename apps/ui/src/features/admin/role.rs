@@ -413,7 +413,7 @@ pub(crate) fn RoleView(
 					{icon("file-code")}
 					{t!("Open as script")}
 				</button>
-				// A database role that isn't fixed: its permissions are their own page.
+				// A role that isn't fixed: its permissions are their own page.
 				{move || {
 					let fixed = form
 						.with(|f| {
@@ -422,13 +422,20 @@ pub(crate) fn RoleView(
 								.and_then(|f| f.role.as_ref())
 								.is_none_or(|r| r.definition.built_in)
 						});
-					database
-						.get_value()
-						.zip(target.get())
+					target
+						.get()
 						.filter(|_| !fixed)
-						.map(|(db, role)| {
+						.map(|role| {
+							let db = database.get_value();
+							let who = ssmw_domain::permissions::Subject::Grantee(role);
+							let securables = move |_| {
+								docs.open_permissions(connection, db.clone(), who.clone());
+							};
 							view! {
-								<button class="flat" on:click=move |_| docs.open_securables(connection, db.clone(), role.clone())>
+								<button
+									class="flat"
+									on:click=securables
+								>
 									{icon("shield-check")}
 									{t!("Securables")}
 								</button>

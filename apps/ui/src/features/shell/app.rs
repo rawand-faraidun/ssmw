@@ -859,8 +859,8 @@ fn DocumentPanels(docs: Documents) -> impl IntoView {
 					DocKind::Key { connection, database, kind, name } => {
 						crate::lazy::key_document(connection, database, kind, name).into_any()
 					}
-					DocKind::Securables { connection, database, grantee } => {
-						crate::lazy::securables_document(doc.id, connection, database, grantee).into_any()
+					DocKind::Permissions { connection, database, subject } => {
+						crate::lazy::permissions_document(doc.id, connection, database, subject).into_any()
 					}
 					DocKind::History => {
 						let id = doc.id;

@@ -189,6 +189,88 @@ serverTest('a role is made, gets a permission, and is deleted', async ({ page, t
 	await expect(page.getByRole('tab', { name: `Role · SsmwFixtures.${roleName}` })).toHaveCount(0)
 })
 
+serverTest('permissions on a table go down to its columns', async ({ page, tree }) => {
+	const window = await newQuery(page, tree)
+	const table = `e2e_perm_${Date.now()}`
+	await write(
+		page,
+		window,
+		`CREATE TABLE dbo.${table} (id int, secret int); CREATE ROLE ${table}_r; GRANT SELECT ON dbo.${table} TO ${table}_r;`
+	)
+	await page.keyboard.press('F5')
+	await expect(window.getByRole('status')).toContainText('Query executed', { timeout: 20_000 })
+	await tree
+		.getByRole('button', { name: /Tables$/ })
+		.first()
+		.click()
+	await contextMenu(page, tree.getByRole('button', { name: new RegExp(`^dbo\\.${table}`) }), 'Permissions')
+	const permissions = page.getByRole('form', { name: 'Permissions' })
+	await expect(permissions.getByRole('heading')).toHaveText(`Permissions · SsmwFixtures.dbo.${table}`)
+	await expect(permissions.getByLabel('SELECT from dbo: state')).toHaveValue('grant', { timeout: 15_000 })
+	// One column without what the table has.
+	await permissions.getByLabel('On the whole object or a column').selectOption('secret')
+	const state = permissions.getByLabel('SELECT from dbo: state')
+	await expect(state.locator('option:checked')).toHaveText('As the whole object (Grant)')
+	await state.selectOption('revoke')
+	await permissions.getByRole('button', { name: 'Open as script' }).click()
+	await expect(queryWindow(page).locator('.cm-content')).toContainText(
+		`REVOKE SELECT ON OBJECT::[dbo].[${table}] ([secret]) FROM [${table}_r] AS [dbo];`
+	)
+	await closeTab(page)
+	await page.getByRole('tab', { name: `Permissions · SsmwFixtures.dbo.${table}` }).click()
+	await permissions.getByRole('button', { name: /^Save/ }).click()
+	await expect(permissions.getByText(`Permissions on dbo.${table} saved.`)).toBeVisible({ timeout: 15_000 })
+	await expect(permissions.getByLabel('SELECT from dbo: state')).toHaveValue('revoke')
+	await expect(permissions.locator('.column-grants')).toContainText('secret SELECT: Revoke')
+	// Someone else is added from the list.
+	await permissions.getByLabel('User or role to add').fill('public')
+	await permissions.getByRole('button', { name: 'Add', exact: true }).click()
+	await expect(permissions.getByLabel('SELECT: state')).toHaveValue('none')
+	await closeTab(page)
+	await write(page, queryWindow(page), `DROP TABLE dbo.${table}; DROP ROLE ${table}_r;`)
+	await page.keyboard.press('F5')
+	await expect(queryWindow(page).getByRole('status')).toContainText('Query executed', { timeout: 20_000 })
+})
+
+serverTest('a server role gets a permission on the server', async ({ page, name, tree }) => {
+	await tree
+		.getByRole('button', { name: /^Security$/ })
+		.first()
+		.click()
+	await tree
+		.getByRole('button', { name: /^Server Roles/ })
+		.first()
+		.click({ button: 'right' })
+	await page.getByRole('menuitem', { name: 'New Server Role…' }).click()
+	const newRole = page.getByRole('form', { name: 'New Server Role' })
+	const role = `e2e_server_role_${Date.now()}`
+	await newRole.getByLabel('Role name').fill(role)
+	await newRole.getByRole('button', { name: 'Create role' }).click()
+	await page.getByRole('button', { name: 'Securables', exact: true }).click({ timeout: 15_000 })
+	const securables = page.getByRole('form', { name: 'Securables' })
+	await expect(securables.getByRole('heading')).toHaveText(`Securables · ${role}`)
+	await securables.getByRole('button', { name: 'Add', exact: true }).click()
+	await securables.getByLabel('VIEW SERVER STATE: state').selectOption('grant')
+	await securables.getByRole('button', { name: /^Save/ }).click()
+	await expect(securables.getByText(`Permissions of ${role} saved.`)).toBeVisible({ timeout: 15_000 })
+	await expect(securables.getByLabel('VIEW SERVER STATE from sa: state')).toHaveValue('grant')
+	await closeTab(page)
+	// The same entry from the server's side.
+	await contextMenu(page, tree.getByRole('button', { name: new RegExp(`^${name}`) }), 'Permissions')
+	const server = page.getByRole('form', { name: 'Permissions' })
+	await expect(server.getByRole('heading')).toHaveText('Server permissions')
+	await server.getByRole('button', { name: `Server role ${role}` }).click({ timeout: 15_000 })
+	await expect(server.getByLabel('VIEW SERVER STATE from sa: state')).toHaveValue('grant')
+	await closeTab(page)
+	await tree
+		.getByRole('button', { name: /^Server Roles/ })
+		.first()
+		.click()
+	await contextMenu(page, tree.getByRole('button', { name: new RegExp(`^${role}`) }), 'Delete…')
+	await page.getByRole('button', { name: 'Delete role' }).click()
+	await expect(tree.getByRole('button', { name: new RegExp(`^${role}`) })).toHaveCount(0, { timeout: 15_000 })
+})
+
 serverTest('a schema is made and deleted', async ({ page, tree }) => {
 	await openDatabase(tree)
 	await tree
@@ -246,7 +328,7 @@ serverTest('a table moves to another schema', async ({ page, tree }) => {
 	await expect(move.getByRole('checkbox', { name: `Move ${table}` })).toBeChecked({ timeout: 15_000 })
 	await expect(move.getByRole('button', { name: 'Move', exact: true })).toBeDisabled()
 	await expect(move).toContainText('Choose the schema to move to.')
-	await move.getByLabel('Schema', { exact: true }).selectOption('audit')
+	await move.getByRole('combobox', { name: /^Schema/ }).selectOption('audit')
 	await move.getByRole('button', { name: 'Open as script' }).click()
 	await expect(queryWindow(page).locator('.cm-content')).toContainText(
 		`ALTER SCHEMA [audit] TRANSFER OBJECT::[dbo].[${table}];`
@@ -254,7 +336,7 @@ serverTest('a table moves to another schema', async ({ page, tree }) => {
 	await closeTab(page)
 	await page.getByRole('tab', { name: /^Move to another schema/ }).click()
 	await move.getByRole('button', { name: 'Move', exact: true }).click()
-	await page.getByRole('dialog').getByRole('button', { name: 'Move', exact: true }).click()
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Move', exact: true }).click()
 	await expect(move).toContainText('Moved to the schema audit.', { timeout: 15_000 })
 	await expect(move.getByRole('checkbox', { name: `Move ${table}` })).toHaveCount(0)
 	// The tree shows it in its new schema by itself.

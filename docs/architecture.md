@@ -54,7 +54,7 @@ Each context has a service in `ssmw-application` and a port the SQL Server adapt
 | Backup & Restore | `backups::Backups` | `BackupCatalog` | History, backup media, running operations, credentials and certificates |
 | Diagnostics | `diagnostics::Diagnostics` | `ServerDiagnostics` | Activity Monitor, live plans, Query Store, reports |
 | Agent | `agent::Agent` | `AgentJobs` | Job activity and control |
-| Security | `security::Security` | `ServerSecurity` | Logins, database users, roles, schemas, server and database scoped credentials, certificates and keys and TDE status (read-only) and permissions: the Login, User, Role, Schema, Credential and Securables pages' data, create / change (a password only in a server-side batch), drop, grant / deny / revoke, a user's effective permissions (`EXECUTE AS USER`, reverted inside the batch) |
+| Security | `security::Security` | `ServerSecurity` | Logins, database users, roles, schemas, server and database scoped credentials, certificates and keys and TDE status (read-only) and permissions: the Login, User, Role, Schema, Credential and permission pages' data, create / change (a password only in a server-side batch), drop, grant / deny / revoke down to a column, moving things to another schema, a user's or login's effective permissions (`EXECUTE AS`, reverted inside the batch) |
 | Server | `server_admin::ServerAdmin` | `ServerManagement`, `ServerFiles` | Configuration, logs, the server's file system |
 
 Scripting (`ssmw-scripting`) is pure: dialogs turn their state into T-SQL in the browser and run it in a query window.

@@ -7,6 +7,7 @@ use ssmw_domain::identity::Role;
 use ssmw_domain::logs::LogKind;
 use ssmw_domain::metadata::ScriptAction;
 use ssmw_domain::objects::{ObjectKind, ObjectNode, ObjectRef};
+use ssmw_domain::permissions::{Securable, SecurableKind, Subject};
 use ssmw_protocol::{ConnectionId, ExplorerCall, Reply};
 
 use ssmw_domain::reports::IndexAction;
@@ -254,6 +255,42 @@ fn drop_role(
 			});
 		},
 	);
+}
+
+/// What a node is as something permissions are given on.
+fn securable(node: &ObjectRef) -> Option<Securable> {
+	let kind = match node.kind {
+		ObjectKind::Server => return Some(Securable::server()),
+		ObjectKind::Database => return Some(Securable::database()),
+		ObjectKind::Table => SecurableKind::Table,
+		ObjectKind::View => SecurableKind::View,
+		ObjectKind::StoredProcedure => SecurableKind::Procedure,
+		// Which kind of function, the server says.
+		ObjectKind::Function => SecurableKind::Object,
+		ObjectKind::Synonym => SecurableKind::Synonym,
+		ObjectKind::Sequence => SecurableKind::Sequence,
+		ObjectKind::Queue => SecurableKind::Queue,
+		ObjectKind::Type => SecurableKind::Type,
+		ObjectKind::Schema => SecurableKind::Schema,
+		ObjectKind::User => SecurableKind::User,
+		ObjectKind::DatabaseRole => SecurableKind::Role,
+		ObjectKind::Assembly => SecurableKind::Assembly,
+		ObjectKind::Certificate => SecurableKind::Certificate,
+		ObjectKind::AsymmetricKey => SecurableKind::AsymmetricKey,
+		ObjectKind::SymmetricKey => SecurableKind::SymmetricKey,
+		ObjectKind::Login => SecurableKind::Login,
+		ObjectKind::ServerRole => SecurableKind::ServerRole,
+		ObjectKind::Endpoint => SecurableKind::Endpoint,
+		ObjectKind::AvailabilityGroup => SecurableKind::AvailabilityGroup,
+		_ => return None,
+	};
+	let name = node.name.as_deref()?;
+	if !kind.in_schema() {
+		return Some(Securable::named(kind, name));
+	}
+	let schema = node.schema.as_deref()?;
+	// The system's own are the same in every database and take no changes.
+	(schema != "sys").then(|| Securable::object(kind, schema, name))
 }
 
 /// What `ALTER SCHEMA … TRANSFER` moves.
@@ -632,18 +669,28 @@ pub(crate) fn panel(request: MenuRequest) -> AnyView {
 			docs.open_user(connection, db.clone(), Some(user.clone()));
 		}));
 		items.push(MenuItem::new("shield-check", t!("Securables"), move || {
-			docs.open_securables(connection, db2.clone(), user2.clone());
+			docs.open_permissions(connection, Some(db2.clone()), Subject::Grantee(user2.clone()));
 		}));
 		items.push(MenuItem::Rule);
 	}
-	// Fixed roles and public take no permissions of their own here (SQL Server's are theirs; public's are everyone's
-	// and shown on the page too).
+	// Fixed roles take no permissions (SQL Server's own are theirs).
 	if kind == ObjectKind::DatabaseRole
 		&& node.detail.as_deref() != Some("fixed")
 		&& let (Some(db), Some(role)) = (node.reference.database.clone(), node.reference.name.clone())
 	{
 		items.push(MenuItem::new("shield-check", t!("Securables"), move || {
-			docs.open_securables(connection, db.clone(), role.clone());
+			docs.open_permissions(connection, Some(db.clone()), Subject::Grantee(role.clone()));
+		}));
+		items.push(MenuItem::Rule);
+	}
+	// Azure SQL Database has no server permissions to change.
+	if matches!(kind, ObjectKind::Login | ObjectKind::ServerRole)
+		&& backups_here
+		&& node.detail.as_deref() != Some("fixed")
+		&& let Some(name) = node.reference.name.clone()
+	{
+		items.push(MenuItem::new("shield-check", t!("Securables"), move || {
+			docs.open_permissions(connection, None, Subject::Grantee(name.clone()));
 		}));
 		items.push(MenuItem::Rule);
 	}
@@ -1205,6 +1252,13 @@ pub(crate) fn panel(request: MenuRequest) -> AnyView {
 	if kind == ObjectKind::Server {
 		items.push(MenuItem::new("unplug", t!("Disconnect"), move || {
 			crate::workspace::disconnect(api, open, docs, connection);
+		}));
+	}
+	if let Some(on) = securable(&node.reference).filter(|s| !s.kind.on_server() || backups_here) {
+		let db = node.reference.database.clone();
+		items.push(MenuItem::new("shield-check", t!("Permissions"), move || {
+			let db = db.clone().filter(|_| !on.kind.on_server());
+			docs.open_permissions(connection, db, Subject::Securable(on.clone()));
 		}));
 	}
 	let details = StoredValue::new(node);

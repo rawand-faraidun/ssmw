@@ -587,12 +587,12 @@ impl ServerSecurity for NoAnswers {
 		Err(silence())
 	}
 
-	async fn securables_form(
+	async fn permissions_form(
 		&self,
 		_session: &mut dyn SqlSession,
-		_database: &str,
-		_grantee: &str,
-	) -> Result<ssmw_domain::permissions::SecurablesForm> {
+		_database: Option<&str>,
+		_subject: &ssmw_domain::permissions::Subject,
+	) -> Result<ssmw_domain::permissions::PermissionsForm> {
 		Err(silence())
 	}
 
@@ -663,7 +663,7 @@ impl ServerSecurity for NoAnswers {
 	async fn effective_permissions(
 		&self,
 		_session: &mut dyn SqlSession,
-		_database: &str,
+		_database: Option<&str>,
 		_grantee: &str,
 		_securable: &ssmw_domain::permissions::Securable,
 	) -> Result<ssmw_domain::permissions::EffectivePermissions> {

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use leptos::prelude::*;
 use ssmw_domain::objects::ObjectKind;
+use ssmw_domain::permissions::Subject;
 use ssmw_domain::scripts::ScriptPath;
 use ssmw_protocol::ConnectionId;
 use ssmw_ui_kit::{Confirm, Place, Question};
@@ -223,11 +224,11 @@ pub(crate) enum DocKind {
 		kind: ssmw_domain::keys::KeyKind,
 		name: String,
 	},
-	/// Securables of a database user or role.
-	Securables {
+	/// The permissions of a principal, or on a securable, in a database or (`None`) on the server.
+	Permissions {
 		connection: ConnectionId,
-		database: String,
-		grantee: String,
+		database: Option<String>,
+		subject: Subject,
 	},
 	/// Find Object on a server.
 	FindObject {
@@ -263,7 +264,7 @@ impl DocKind {
 			| Self::Role { connection, .. }
 			| Self::Schema { connection, .. }
 			| Self::MoveObjects { connection, .. }
-			| Self::Securables { connection, .. }
+			| Self::Permissions { connection, .. }
 			| Self::Credential { connection, .. }
 			| Self::Key { connection, .. }
 			| Self::Encryption { connection, .. }
@@ -320,7 +321,7 @@ impl DocKind {
 			Self::Login { .. } | Self::DbUser { .. } => "user",
 			Self::Role { .. } => "users",
 			Self::Schema { .. } | Self::MoveObjects { .. } => "layers",
-			Self::Securables { .. } => "shield-check",
+			Self::Permissions { .. } => "shield-check",
 			Self::Credential { .. } | Self::Key { .. } => "key-round",
 			Self::Encryption { .. } => "lock-keyhole",
 			Self::Masking { .. } => "eye",
@@ -1373,13 +1374,25 @@ impl Documents {
 		}
 	}
 
-	/// Opens (or focuses) the Securables of `grantee` in `database`.
-	pub(crate) fn open_securables(self, connection: ConnectionId, database: String, grantee: String) {
-		let title = t!("Securables · {0}.{1}", 0 = database.clone(), 1 = grantee.clone());
-		let kind = DocKind::Securables {
+	/// The title of a permissions page and its tab.
+	pub(crate) fn permissions_title(database: Option<&str>, subject: &Subject) -> String {
+		match (database, subject) {
+			(Some(d), Subject::Grantee(g)) => t!("Securables · {0}.{1}", 0 = d, 1 = g),
+			(None, Subject::Grantee(g)) => t!("Securables · {0}", 0 = g),
+			(Some(d), Subject::Securable(s)) if s.kind.is_whole() => t!("Permissions · {0}", 0 = d),
+			(None, Subject::Securable(s)) if s.kind.is_whole() => t!("Server permissions").to_owned(),
+			(Some(d), Subject::Securable(s)) => t!("Permissions · {0}.{1}", 0 = d, 1 = s.display()),
+			(None, Subject::Securable(s)) => t!("Permissions · {0}", 0 = s.display()),
+		}
+	}
+
+	/// Opens (or focuses) the permissions of a principal or on a securable, in `database` (`None`: the server's).
+	pub(crate) fn open_permissions(self, connection: ConnectionId, database: Option<String>, subject: Subject) {
+		let title = Self::permissions_title(database.as_deref(), &subject);
+		let kind = DocKind::Permissions {
 			connection,
 			database,
-			grantee,
+			subject,
 		};
 		let found = self
 			.docs
