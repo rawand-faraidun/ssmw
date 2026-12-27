@@ -276,6 +276,18 @@ pub(crate) fn connect_error(err: &TdsError) -> Error {
 			message: format!("Login failed (error {}): {}", first.number, first.message),
 		};
 	}
+	// No ticket, or none for this server: the name and password were never the question.
+	if let TdsError::Security(why) = err {
+		let hint = if cfg!(windows) {
+			""
+		} else {
+			". SSMW uses the Kerberos ticket of whoever is signed in: get one with `kinit name@EXAMPLE.COM`"
+		};
+		return Error::Connect {
+			stage: ConnectStage::SignIn,
+			message: format!("signing in with the Windows account failed: {why}{hint}"),
+		};
+	}
 	let stage = match err {
 		TdsError::TlsError(source) | TdsError::TlsHandshakeError { source, .. } => tls_stage(&source.to_string()),
 		TdsError::CertificateExpired | TdsError::CertificateMismatch => ConnectStage::Certificate,

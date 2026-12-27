@@ -179,6 +179,11 @@
 		box-sizing: border-box;
 	}
 
+	/* What is hidden stays hidden, whatever display its class gives it. */
+	[hidden] {
+		display: none !important;
+	}
+
 	html {
 		font-size: calc(625% * var(--scale));
 	}
@@ -1225,10 +1230,6 @@
 		font-weight: 600;
 	}
 
-	.explorer[hidden] {
-		display: none;
-	}
-
 	.explorer-filter,
 	.search-field {
 		position: relative;
@@ -1280,10 +1281,6 @@
 
 	.documents > .tab-panel {
 		grid-row: 2;
-	}
-
-	.documents > .tabs[hidden] {
-		display: none;
 	}
 
 	.tabs {
@@ -1395,10 +1392,6 @@
 		min-width: 0;
 		min-height: 0;
 		overflow: auto;
-	}
-
-	.tab-panel[hidden] {
-		display: none;
 	}
 
 	.workspace-empty {
@@ -2373,10 +2366,6 @@
 		padding: 0;
 	}
 
-	.output-body[hidden] {
-		display: none;
-	}
-
 	.output-body.messages {
 		padding: 0.12rem 0.16rem;
 		font: 0.13rem / 1.6 var(--font-mono);
@@ -2429,10 +2418,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.1rem;
-	}
-
-	.output-body.results-body[hidden] {
-		display: none;
 	}
 
 	/* Nothing to show yet, or nothing found. */
@@ -4507,10 +4492,6 @@
 		min-height: 0;
 	}
 
-	.report-panel[hidden] {
-		display: none;
-	}
-
 	/* Reserved, so "Reading…" coming and going doesn't move what is under it. */
 	.disk-usage > .status-line {
 		min-block-size: 1.4em;
@@ -5139,10 +5120,6 @@
 		gap: 0.08rem;
 	}
 
-	.home-filters[hidden] {
-		display: none;
-	}
-
 	.home-bar h1 {
 		flex: 1;
 		margin: 0;
@@ -5644,11 +5621,6 @@
 
 	.home-panel .add-login input {
 		font-weight: 400;
-	}
-
-	/* The panel's grids would show what `hidden` hides. */
-	.home-panel :is(form, label, label.check)[hidden] {
-		display: none;
 	}
 
 	.left-open {

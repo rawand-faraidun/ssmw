@@ -57,6 +57,8 @@ pub struct ImportSummary {
 pub struct Transfer {
 	catalog: Arc<Catalog>,
 	cipher: Arc<dyn BundleCipher>,
+	/// SSMW signs in to SQL Server as the user of the computer.
+	own_user: bool,
 }
 
 impl std::fmt::Debug for Transfer {
@@ -67,7 +69,18 @@ impl std::fmt::Debug for Transfer {
 
 impl Transfer {
 	pub fn new(catalog: Arc<Catalog>, cipher: Arc<dyn BundleCipher>) -> Self {
-		Self { catalog, cipher }
+		Self {
+			catalog,
+			cipher,
+			own_user: false,
+		}
+	}
+
+	/// This SSMW belongs to the user of the computer: servers with Windows authentication work as they are.
+	#[must_use]
+	pub fn for_own_user(mut self, yes: bool) -> Self {
+		self.own_user = yes;
+		self
 	}
 
 	/// Exports every saved server and folder. With a passphrase the file is an encrypted bundle that also carries
@@ -224,7 +237,7 @@ impl Transfer {
 				));
 				continue;
 			};
-			if matches!(&parsed.auth, AuthMethod::Windows { user } if user.is_empty()) {
+			if parsed.auth == AuthMethod::WindowsUser {
 				windows_logins += 1;
 			}
 			let label = Name::new(&parsed.auth.display_user())
@@ -262,9 +275,10 @@ impl Transfer {
 		summary
 			.warnings
 			.push("SSMS stores passwords encrypted for its Windows user; enter them when you first connect.".into());
-		if windows_logins > 0 {
+		if windows_logins > 0 && !self.own_user {
 			summary.warnings.push(format!(
-				"{windows_logins} server(s) used Windows authentication; edit them to add a DOMAIN\\user name or switch the login type."
+				"{windows_logins} server(s) used Windows authentication, which only works in SSMW on the user's own computer; \
+				 edit them to sign in another way."
 			));
 		}
 		Ok(summary)

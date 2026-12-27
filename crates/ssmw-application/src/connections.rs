@@ -138,6 +138,7 @@ fn credential(login: &LoginProfile, secret: Option<Secret>) -> Result<SqlCredent
 			password: need(secret)?,
 		},
 		AuthMethod::EntraAccessToken => SqlCredential::AccessToken(need(secret)?),
+		AuthMethod::WindowsUser => SqlCredential::OwnUser,
 		AuthMethod::EntraPassword { .. }
 		| AuthMethod::EntraInteractive { .. }
 		| AuthMethod::EntraServicePrincipal { .. }

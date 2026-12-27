@@ -84,7 +84,11 @@ fn driven(app: &Path, folder: &Path, scripts: &Path) -> Cmd {
 		.arg("--data-dir")
 		.arg(folder)
 		.env("SSMW_SMOKE", scripts);
-	for (from, to) in [("SSMW_TEST_SQL_SERVER", "SERVER"), ("MSSQL_SA_PASSWORD", "PASSWORD")] {
+	for (from, to) in [
+		("SSMW_TEST_SQL_SERVER", "SERVER"),
+		("MSSQL_SA_PASSWORD", "PASSWORD"),
+		("SSMW_TEST_KERBEROS_SERVER", "DOMAIN"),
+	] {
 		if let Ok(value) = std::env::var(from) {
 			started = started.env(&format!("SSMW_SMOKE_{to}"), value);
 		}

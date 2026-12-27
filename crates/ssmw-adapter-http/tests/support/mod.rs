@@ -119,6 +119,7 @@ async fn app_with(
 			server_info: ServerInfo {
 				version: "9.9.9".into(),
 				build: "test".into(),
+				own_user: None,
 			},
 			assets,
 			csp_script_hashes: csp,

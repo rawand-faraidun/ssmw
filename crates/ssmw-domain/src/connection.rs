@@ -95,12 +95,28 @@ pub enum AuthMethod {
 	EntraManagedIdentity { client_id: Option<String> },
 	/// A pasted access token (never remembered).
 	EntraAccessToken,
+	/// Windows authentication as whoever is signed in to the computer SSMW runs on, where that is the user's own
+	/// ([`OwnUser`]).
+	WindowsUser,
+}
+
+/// How SQL Server recognizes the user of the computer SSMW runs on. Only where SSMW is that user's own program: a
+/// server that many people use would sign everybody in as the account it runs under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OwnUser {
+	/// The Windows account. Local databases and named pipes can be reached too.
+	Windows,
+	/// The Kerberos ticket the user got (`kinit`), on macOS and Linux.
+	Kerberos,
 }
 
 impl AuthMethod {
 	/// Whether this method needs a secret (password, client secret, token).
 	pub const fn needs_secret(&self) -> bool {
-		!matches!(self, Self::EntraInteractive { .. } | Self::EntraManagedIdentity { .. })
+		!matches!(
+			self,
+			Self::EntraInteractive { .. } | Self::EntraManagedIdentity { .. } | Self::WindowsUser
+		)
 	}
 
 	/// Whether a secret for this method may be remembered.
@@ -118,6 +134,7 @@ impl AuthMethod {
 				.as_ref()
 				.map_or_else(|| "managed identity".to_owned(), |id| format!("managed identity {id}")),
 			Self::EntraAccessToken => "access token".to_owned(),
+			Self::WindowsUser => "Windows account".to_owned(),
 		}
 	}
 }
@@ -374,6 +391,7 @@ mod tests {
 		assert!(AuthMethod::SqlServer { user: "sa".into() }.can_remember_secret());
 		assert!(AuthMethod::EntraAccessToken.needs_secret());
 		assert!(!AuthMethod::EntraAccessToken.can_remember_secret());
+		assert!(!AuthMethod::WindowsUser.needs_secret());
 		assert!(
 			!AuthMethod::EntraInteractive {
 				user_hint: None,

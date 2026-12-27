@@ -12,6 +12,9 @@ const admin = {
 	password: process.env.SSMW_E2E_PASSWORD ?? 'ssmw-dev-password'
 }
 
+/** A SQL Server that knows the person whose ticket the app has (`tests/kerberos/run.sh`). */
+export const domainServer = process.env.SSMW_TEST_KERBEROS_SERVER ?? ''
+
 /** The desktop app runs these tests too (`cargo xtask desktop e2e`): there, nobody signs in. */
 export const inApp = process.env.SSMW_E2E_APP === '1'
 /** SSMW reaches the SQL Server's backup folder. The browser tests' SSMW always does (compose, `e2e.yml`). */
@@ -40,6 +43,8 @@ export async function newServer(page: Page, name: string): Promise<Locator> {
 	const form = page.getByRole('form', { name: 'New server' })
 	await form.getByLabel('Server address').fill(sql.server)
 	await form.getByLabel('Name in your list').fill(name)
+	// In the app on Windows a new server starts with the Windows account.
+	await form.getByLabel('Sign in with').selectOption('sql')
 	await form.getByLabel('Login', { exact: true }).fill('sa')
 	await form.getByLabel('Password', { exact: true }).fill(sql.password)
 	await form.getByLabel('Trust server certificate').check()

@@ -106,7 +106,8 @@ pub(crate) fn editor(root: &Path) -> Result<()> {
 pub(crate) fn tests_for_app(root: &Path, spec: &Path, script: &Path) -> Result<()> {
 	const START: &str = "addEventListener('load',async()=>{const get=name=>window.__TAURI_INTERNALS__.invoke('smoke',{ask:{do:'setting',name}});\
 		globalThis.process={env:{SSMW_E2E_APP:'1',SSMW_E2E_SQL_SERVER:await get('SERVER'),\
-		MSSQL_SA_PASSWORD:await get('PASSWORD'),SSMW_E2E_SHARE:await get('SHARE')}};";
+		MSSQL_SA_PASSWORD:await get('PASSWORD'),SSMW_E2E_SHARE:await get('SHARE'),\
+		SSMW_TEST_KERBEROS_SERVER:await get('DOMAIN')}};";
 	let esbuild = format!("@esbuild/{}-{}", os(), cpu());
 	let modules = install(root, |name, package| !package.dev || name == esbuild)?;
 	let driver = root.join("apps/desktop/tests/e2e/playwright.js");

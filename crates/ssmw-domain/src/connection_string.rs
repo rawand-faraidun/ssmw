@@ -96,7 +96,8 @@ pub fn interpret(text: &str) -> Parsed {
 		Some(a) if a == "activedirectorymanagedidentity" || a == "activedirectorymsi" => AuthMethod::EntraManagedIdentity {
 			client_id: Some(user).filter(|u| !u.is_empty()),
 		},
-		_ if integrated => AuthMethod::Windows { user },
+		// A user name beside it is ignored, as everywhere else.
+		_ if integrated => AuthMethod::WindowsUser,
 		_ => AuthMethod::SqlServer { user },
 	};
 	let mut options = ConnectionOptions::default();
@@ -163,7 +164,7 @@ mod tests {
 
 		assert!(matches!(
 			interpret("server=x;integrated security=SSPI").auth,
-			AuthMethod::Windows { .. }
+			AuthMethod::WindowsUser
 		));
 		assert_eq!(
 			interpret("server=x;authentication=Active Directory Password;user id=a@b.c").auth,

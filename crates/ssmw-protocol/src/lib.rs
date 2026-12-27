@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 use ssmw_domain::RegistrationId;
-use ssmw_domain::connection::{ServerGroup, ServerRegistration};
+use ssmw_domain::connection::{OwnUser, ServerGroup, ServerRegistration};
 use ssmw_domain::objects::ObjectNode;
 use ssmw_domain::query::{ExecSummary, HistoryEntry, QueryEvent};
 use ssmw_domain::server::ServerInfo as SqlServerInfo;
@@ -26,7 +26,7 @@ pub use calls::{
 pub use packed::Packed;
 
 /// Version of the wire protocol. Bump on any incompatible change.
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 
 /// Largest frame either side accepts, in bytes.
 pub const MAX_FRAME_LEN: usize = 16 * 1024 * 1024;
@@ -90,6 +90,8 @@ pub enum ServerFrame {
 pub struct ServerInfo {
 	pub version: String,
 	pub build: String,
+	/// Set when SSMW can sign in to SQL Server as the user of the computer it runs on.
+	pub own_user: Option<OwnUser>,
 }
 
 /// Identifies an open SQL Server connection within one browser tab.
@@ -541,6 +543,7 @@ mod tests {
 			server: ServerInfo {
 				version: "0.0.0".into(),
 				build: "dev".into(),
+				own_user: Some(OwnUser::Kerberos),
 			},
 			resume: "token".into(),
 			resumed: false,
@@ -975,7 +978,7 @@ mod tests {
 			build: "b".into(),
 			resume: None,
 		};
-		assert_eq!(encode(&hello).expect("encode"), [0, 4, 1, b'b', 0]);
+		assert_eq!(encode(&hello).expect("encode"), [0, 5, 1, b'b', 0]);
 		let rejected = ServerFrame::Rejected {
 			reason: "r".into(),
 			reload: true,

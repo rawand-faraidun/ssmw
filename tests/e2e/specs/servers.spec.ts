@@ -2,10 +2,13 @@ import { expect, test } from '@playwright/test'
 import {
 	contextMenu,
 	deleteServer,
+	domainServer,
 	expectServer,
 	goToServers,
+	inApp,
 	newQuery,
 	newServer,
+	queryWindow,
 	serverCard,
 	serverTest,
 	signIn,
@@ -46,6 +49,36 @@ test('a server is tried, saved, opened once, and deleted', async ({ page }) => {
 	await goToServers(page)
 	await deleteServer(page, name)
 	await expect(card).toBeHidden()
+})
+
+test('the Windows account is offered where SSMW runs on its own computer', async ({ page }) => {
+	const name = `E2E account ${Date.now()}`
+	await signIn(page)
+	const form = await newServer(page, name)
+	const method = form.getByLabel('Sign in with')
+	await expect(method.locator('option', { hasText: 'Windows account' })).toHaveCount(inApp ? 1 : 0)
+	if (!inApp) {
+		// Someone's list can still have one: it says why it can't be used.
+		await form.getByLabel('Server address').fill('(localdb)\\MSSQLLocalDB')
+		await form.getByRole('button', { name: 'Test connection' }).click()
+		await expect(page.locator('.home-panel')).toContainText('LocalDB and named pipes', { timeout: 20_000 })
+		return
+	}
+	await method.selectOption('own-user')
+	await expect(form.getByLabel('Login', { exact: true })).toBeDisabled()
+	await expect(form.getByLabel('Password', { exact: true })).toBeDisabled()
+	await expect(form.getByLabel('Remember the password')).toBeHidden()
+	if (!domainServer) return
+	await form.getByLabel('Server address').fill(domainServer)
+	await form.getByRole('button', { name: 'Add and connect' }).click()
+	await expectServer(page, name)
+	const window = queryWindow(page)
+	await expect(window.getByRole('status')).toContainText('Ready', { timeout: 20_000 })
+	await write(page, window, 'SELECT SUSER_SNAME() AS who')
+	await window.getByRole('button', { name: /Execute/ }).click()
+	await expect(window.locator('.vgrid')).toContainText('SSMW\\ana', { timeout: 20_000 })
+	await goToServers(page)
+	await deleteServer(page, name)
 })
 
 test('the new server form stands beside the list and Escape closes it', async ({ page }) => {

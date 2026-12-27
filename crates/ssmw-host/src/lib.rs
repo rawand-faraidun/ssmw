@@ -270,6 +270,7 @@ pub async fn start(listener: TcpListener, config: HostConfig) -> Result<Running,
 			server_info: ServerInfo {
 				version: VERSION.to_owned(),
 				build: BUILD.to_owned(),
+				own_user: door.is_some().then(ssmw_adapter_mssql::own_user),
 			},
 			assets: &embedded::ASSETS,
 			csp_script_hashes: embedded::CSP_SCRIPT_HASHES,
@@ -385,8 +386,10 @@ async fn prepare(config: &HostConfig) -> Result<(Services, Bootstrap), String> {
 		Arc::new(SystemClock),
 		Arc::new(OsIds),
 	));
-	let factory: Arc<dyn SqlSessionFactory> =
-		Arc::new(MssqlFactory::new(config.targets.clone(), config.loopback_alias.clone()));
+	let factory = MssqlFactory::new(config.targets.clone(), config.loopback_alias.clone());
+	// Only an app of one person signs in as that person.
+	let own_user = matches!(config.sign_in, SignIn::OwnWindows);
+	let factory: Arc<dyn SqlSessionFactory> = Arc::new(if own_user { factory.for_own_user() } else { factory });
 	let connections = Arc::new(Connections::new(Arc::clone(&catalog), Arc::clone(&factory)));
 	let history: Arc<dyn QueryHistory> = if config.query_history {
 		store.clone()
@@ -420,7 +423,7 @@ async fn prepare(config: &HostConfig) -> Result<(Services, Bootstrap), String> {
 		.await
 		.map_err(|e| format!("bootstrap: {e}"))?;
 
-	let transfer = Arc::new(Transfer::new(Arc::clone(&catalog), Arc::new(PassphraseBundle)));
+	let transfer = Arc::new(Transfer::new(Arc::clone(&catalog), Arc::new(PassphraseBundle)).for_own_user(own_user));
 	let settings = Arc::new(Settings::new(store.clone(), Arc::new(SystemClock)));
 	let scripts = Arc::new(Scripts::new(store, vault, Arc::new(SystemClock), Arc::new(OsIds)));
 	// One adapter answers every SQL Server port.

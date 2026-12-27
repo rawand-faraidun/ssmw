@@ -23,6 +23,8 @@ pub enum SqlCredential {
 	},
 	/// Microsoft Entra ID access token for `https://database.windows.net/`.
 	AccessToken(String),
+	/// Whoever is signed in to the computer SSMW runs on: SSMW never sees a secret.
+	OwnUser,
 }
 
 impl Drop for SqlCredential {
@@ -31,6 +33,7 @@ impl Drop for SqlCredential {
 		match self {
 			Self::SqlServer { password, .. } | Self::Windows { password, .. } => password.zeroize(),
 			Self::AccessToken(token) => token.zeroize(),
+			Self::OwnUser => {}
 		}
 	}
 }
@@ -41,6 +44,7 @@ impl std::fmt::Debug for SqlCredential {
 			Self::SqlServer { user, .. } => write!(f, "SqlServer({user})"),
 			Self::Windows { user, .. } => write!(f, "Windows({user})"),
 			Self::AccessToken(_) => f.write_str("AccessToken(..)"),
+			Self::OwnUser => f.write_str("OwnUser"),
 		}
 	}
 }
@@ -144,5 +148,10 @@ pub trait SqlSession: Send {
 	/// The connection is unusable: network failure, severity ≥ 20 error, or a call on it was abandoned half-way (its
 	/// future dropped by a deadline or a cancel) and its reply never read. Such a session is closed, not reused.
 	fn is_broken(&self) -> bool;
+	/// Makes the session as new for whoever uses it next: `SET` options, temporary tables and the database of the last
+	/// call are gone when the next one starts. `false`: it can't be, close it.
+	fn recycle(&mut self) -> bool {
+		true
+	}
 	async fn close(self: Box<Self>);
 }

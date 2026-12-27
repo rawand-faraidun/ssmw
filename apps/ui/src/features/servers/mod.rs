@@ -9,6 +9,7 @@ mod editor;
 mod folder;
 mod panel;
 mod prompt;
+mod sign_in;
 pub(crate) mod summary;
 mod transfer;
 

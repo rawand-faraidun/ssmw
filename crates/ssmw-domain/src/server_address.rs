@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 /// Where a SQL Server instance lives, as typed in a connect dialog.
 ///
 /// Accepted forms (same as SSMS / `sqlcmd`):
-/// `host`, `host,port`, `host\instance`, `tcp:host,port`, `.`, `(local)`, `localhost`.
+/// `host`, `host,port`, `host\instance`, `tcp:host,port`, `.`, `(local)`, `localhost`; and, where SSMW runs on the
+/// user's own Windows computer, `(localdb)\name` and named pipes (`np:host`, `np:host\instance`,
+/// `\\host\pipe\sql\query`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ServerAddress {
@@ -20,6 +22,10 @@ enum Target {
 	Port(u16),
 	/// Named instance, resolved through the SQL Server Browser service (UDP 1434).
 	Instance(String),
+	/// A SQL Server Express `LocalDB` of the user, started when it is asked for.
+	LocalDb(String),
+	/// The whole path of a named pipe: `\\host\pipe\sql\query`.
+	Pipe(String),
 }
 
 /// Why a server address could not be parsed.
@@ -33,11 +39,16 @@ pub enum ServerAddressError {
 	EmptyInstance,
 	#[error("instance name is longer than 16 characters")]
 	InstanceTooLong,
-	#[error("unsupported protocol prefix `{0}` (only `tcp:` is supported)")]
+	#[error("unsupported protocol prefix `{0}` (only `tcp:` and `np:` are supported)")]
 	UnsupportedProtocol(String),
 	#[error("server name contains invalid characters")]
 	InvalidHost,
+	#[error("not a named pipe: it looks like `\\\\host\\pipe\\sql\\query`")]
+	InvalidPipe,
 }
+
+/// What stands before the instance of a `LocalDB`.
+const LOCAL_DB: &str = "(localdb)";
 
 impl ServerAddress {
 	/// Default SQL Server TCP port.
@@ -49,10 +60,17 @@ impl ServerAddress {
 		if text.is_empty() {
 			return Err(ServerAddressError::Empty);
 		}
+		if let Some(name) = local_db(text) {
+			return name;
+		}
+		if text.starts_with(r"\\") {
+			return pipe(text);
+		}
 		if let Some((prefix, rest)) = text.split_once(':') {
 			match prefix.to_ascii_lowercase().as_str() {
 				"tcp" => text = rest.trim(),
-				"np" | "lpc" | "admin" => return Err(ServerAddressError::UnsupportedProtocol(prefix.to_owned())),
+				"np" => return pipe_of(rest.trim()),
+				"lpc" | "admin" => return Err(ServerAddressError::UnsupportedProtocol(prefix.to_owned())),
 				_ => {}
 			}
 		}
@@ -107,7 +125,7 @@ impl ServerAddress {
 		}
 	}
 
-	/// Host name or IP address to connect to.
+	/// Host name or IP address to connect to. `(localdb)` for a `LocalDB`.
 	pub fn host(&self) -> &str {
 		&self.host
 	}
@@ -127,6 +145,83 @@ impl ServerAddress {
 			_ => None,
 		}
 	}
+
+	/// The name of the user's `LocalDB`, if it is one.
+	pub fn local_db(&self) -> Option<&str> {
+		match &self.target {
+			Target::LocalDb(name) => Some(name),
+			_ => None,
+		}
+	}
+
+	/// The path of the named pipe, if it is one.
+	pub fn pipe(&self) -> Option<&str> {
+		match &self.target {
+			Target::Pipe(path) => Some(path),
+			_ => None,
+		}
+	}
+
+	/// What belongs into the field for the host when port and instance have fields of their own.
+	pub fn host_field(&self) -> String {
+		match &self.target {
+			Target::LocalDb(_) | Target::Pipe(_) => self.to_string(),
+			_ => self.host.clone(),
+		}
+	}
+}
+
+/// `(localdb)\name`; `None` when it is something else.
+fn local_db(text: &str) -> Option<Result<ServerAddress, ServerAddressError>> {
+	let rest = text
+		.get(..LOCAL_DB.len())
+		.filter(|start| start.eq_ignore_ascii_case(LOCAL_DB))
+		.map(|_| &text[LOCAL_DB.len()..])?;
+	let Some(name) = rest.strip_prefix(['\\', '/']).map(str::trim).filter(|n| !n.is_empty()) else {
+		return Some(Err(ServerAddressError::EmptyInstance));
+	};
+	// `.\name` is one that is shared between the users of the computer.
+	if name.chars().count() > 128 || name.chars().any(|c| c.is_control() || ",;'\"/:".contains(c)) {
+		return Some(Err(ServerAddressError::InvalidHost));
+	}
+	Some(Ok(ServerAddress {
+		host: LOCAL_DB.to_owned(),
+		target: Target::LocalDb(name.to_owned()),
+	}))
+}
+
+/// `\\host\pipe\…`
+fn pipe(text: &str) -> Result<ServerAddress, ServerAddressError> {
+	let mut parts = text.trim_start_matches('\\').splitn(3, '\\');
+	let (host, pipe, name) = (parts.next(), parts.next(), parts.next());
+	let named = pipe.is_some_and(|p| p.eq_ignore_ascii_case("pipe")) && name.is_some_and(|n| !n.is_empty());
+	if !text.starts_with(r"\\") || text.starts_with(r"\\\") || !named || text.chars().any(char::is_control) {
+		return Err(ServerAddressError::InvalidPipe);
+	}
+	Ok(ServerAddress {
+		host: normalize_host(host.unwrap_or_default())?,
+		target: Target::Pipe(text.to_owned()),
+	})
+}
+
+/// What follows `np:`: a path, or a server whose pipe has the usual name.
+fn pipe_of(text: &str) -> Result<ServerAddress, ServerAddressError> {
+	if text.starts_with(r"\\") {
+		return pipe(text);
+	}
+	let (host, instance) = text.split_once('\\').unwrap_or((text, ""));
+	let host = normalize_host(host.trim())?;
+	let server = if host.eq_ignore_ascii_case("localhost") {
+		"."
+	} else {
+		&host
+	};
+	let path = match instance.trim() {
+		"" => format!(r"\\{server}\pipe\sql\query"),
+		name if name.chars().count() > 16 => return Err(ServerAddressError::InstanceTooLong),
+		name => format!(r"\\{server}\pipe\MSSQL${name}\sql\query"),
+	};
+	pipe(&path)
 }
 
 fn normalize_host(host: &str) -> Result<String, ServerAddressError> {
@@ -171,7 +266,8 @@ impl fmt::Display for ServerAddress {
 		match &self.target {
 			Target::Default => f.write_str(&host),
 			Target::Port(port) => write!(f, "{host},{port}"),
-			Target::Instance(name) => write!(f, "{host}\\{name}"),
+			Target::Instance(name) | Target::LocalDb(name) => write!(f, "{host}\\{name}"),
+			Target::Pipe(path) => f.write_str(path),
 		}
 	}
 }
@@ -247,6 +343,48 @@ mod tests {
 	}
 
 	#[test]
+	fn local_db_by_its_name() {
+		let a = parse(r"(LocalDB)\MSSQLLocalDB");
+		assert_eq!(a.local_db(), Some("MSSQLLocalDB"));
+		assert_eq!((a.port(), a.instance(), a.pipe()), (None, None, None));
+		assert_eq!(a.to_string(), r"(localdb)\MSSQLLocalDB");
+		assert_eq!(a.host_field(), a.to_string());
+		assert_eq!(parse(&a.to_string()), a);
+		assert_eq!(parse(r"(localdb)\.\shared").local_db(), Some(r".\shared"));
+		assert_eq!(
+			ServerAddress::parse("(localdb)"),
+			Err(ServerAddressError::EmptyInstance)
+		);
+		assert_eq!(
+			ServerAddress::from_parts(r"(localdb)\x", Some(1433), None),
+			Err(ServerAddressError::InvalidHost)
+		);
+	}
+
+	#[test]
+	fn named_pipes() {
+		let a = parse(r"\\db01\pipe\sql\query");
+		assert_eq!((a.host(), a.pipe()), ("db01", Some(r"\\db01\pipe\sql\query")));
+		assert_eq!(parse(&a.to_string()), a);
+		assert_eq!(parse("np:db01"), a);
+		let own = parse(r"np:.\SQLEXPRESS");
+		assert_eq!(
+			(own.host(), own.pipe()),
+			("localhost", Some(r"\\.\pipe\MSSQL$SQLEXPRESS\sql\query"))
+		);
+		assert_eq!(parse(r"np:\\.\pipe\LOCALDB#1A2B\tsql\query").host(), "localhost");
+		for bad in [
+			r"\\db01",
+			r"\\db01\share\file",
+			r"\\\db01\pipe\x",
+			r"\\db01\pipe\",
+			"np:db 01",
+		] {
+			assert!(ServerAddress::parse(bad).is_err(), "{bad}");
+		}
+	}
+
+	#[test]
 	fn rejects_bad_input() {
 		assert_eq!(ServerAddress::parse("  "), Err(ServerAddressError::Empty));
 		assert_eq!(ServerAddress::parse("host,0"), Err(ServerAddressError::InvalidPort));
@@ -257,8 +395,8 @@ mod tests {
 			Err(ServerAddressError::InstanceTooLong)
 		);
 		assert_eq!(
-			ServerAddress::parse("np:host"),
-			Err(ServerAddressError::UnsupportedProtocol("np".into()))
+			ServerAddress::parse("lpc:host"),
+			Err(ServerAddressError::UnsupportedProtocol("lpc".into()))
 		);
 		assert_eq!(ServerAddress::parse("ho st"), Err(ServerAddressError::InvalidHost));
 	}

@@ -8,7 +8,8 @@ use ssmw_domain::{Id, LoginProfileId, Name, Secret};
 use ssmw_protocol::{CatalogCall, Reply};
 use ssmw_ui_kit::{icon, takes_focus};
 
-use crate::connection::use_link;
+use super::sign_in;
+use crate::connection::{own_user, use_link};
 
 /// A login added to a server: the server as saved, the new login and how to go on.
 #[derive(Debug, Clone)]
@@ -20,22 +21,13 @@ pub(crate) struct Added {
 	pub(crate) connect: bool,
 }
 
-fn auth_of(method: &str, user: &str) -> AuthMethod {
-	match method {
-		"windows" => AuthMethod::Windows { user: user.to_owned() },
-		"entra-token" => AuthMethod::EntraAccessToken,
-		_ => AuthMethod::SqlServer { user: user.to_owned() },
-	}
-}
-
 /// What is wrong with the new login, if anything.
 fn problem(server: &ServerRegistration, auth: &AuthMethod) -> Option<&'static str> {
-	if !matches!(auth, AuthMethod::EntraAccessToken) && auth.display_user().is_empty() {
+	if auth.display_user().is_empty() {
 		return Some(t!("Type the login name."));
 	}
 	let same = |a: &AuthMethod| match (a, auth) {
-		(AuthMethod::SqlServer { user: a }, AuthMethod::SqlServer { user: b })
-		| (AuthMethod::Windows { user: a }, AuthMethod::Windows { user: b }) => a.eq_ignore_ascii_case(b),
+		(AuthMethod::SqlServer { user: a }, AuthMethod::SqlServer { user: b }) => a.eq_ignore_ascii_case(b),
 		(a, b) => a == b,
 	};
 	server
@@ -50,14 +42,17 @@ pub(crate) fn AddLogin(server: ServerRegistration, on_done: Callback<Option<Adde
 	let link = use_link();
 	let docs = crate::documents::use_documents();
 	let it = StoredValue::new(server.clone());
-	let method = RwSignal::new("sql".to_owned());
+	let own_user = own_user();
+	let method = RwSignal::new(sign_in::usual(own_user).to_owned());
 	let user = RwSignal::new(String::new());
 	let password = RwSignal::new(String::new());
 	let remember = RwSignal::new(true);
 	let shown = RwSignal::new(false);
 	let busy = RwSignal::new(false);
 	let failed = RwSignal::new(None::<String>);
-	let token = move || method.get() == "entra-token";
+	let token = move || method.get() == sign_in::ENTRA_TOKEN;
+	let no_name = move || !sign_in::has_name(&method.get());
+	let no_secret = move || !sign_in::has_secret(&method.get());
 	let login_field = NodeRef::<leptos::html::Input>::new();
 	// Says what is wrong, also when it is the same as last time, and puts the focus where to fix it.
 	let complain = move |text: String| {
@@ -79,7 +74,7 @@ pub(crate) fn AddLogin(server: ServerRegistration, on_done: Callback<Option<Adde
 		if busy.get_untracked() {
 			return;
 		}
-		let auth = auth_of(&method.get_untracked(), user.get_untracked().trim());
+		let auth = sign_in::auth_of(&method.get_untracked(), &user.get_untracked());
 		if let Some(p) = it.with_value(|s| problem(s, &auth)) {
 			complain(p.to_owned());
 			return;
@@ -89,7 +84,7 @@ pub(crate) fn AddLogin(server: ServerRegistration, on_done: Callback<Option<Adde
 			return;
 		};
 		let keep = remember.get_untracked() && auth.can_remember_secret();
-		let typed = Some(password.get_untracked()).filter(|p| !p.is_empty());
+		let typed = Some(password.get_untracked()).filter(|p| !p.is_empty() && auth.needs_secret());
 		let mut changed = it.get_value();
 		let index = changed.logins.len();
 		changed.logins.push(LoginProfile {
@@ -163,12 +158,10 @@ pub(crate) fn AddLogin(server: ServerRegistration, on_done: Callback<Option<Adde
 			<label>
 				{t!("Sign in with")}
 				<select use:takes_focus prop:value=move || method.get() on:change=move |ev| method.set(event_target_value(&ev))>
-					<option value="sql">{t!("SQL Server login")}</option>
-					<option value="windows">{t!("Windows user and password")}</option>
-					<option value="entra-token">{t!("Microsoft Entra access token")}</option>
+					{sign_in::options(own_user)}
 				</select>
 			</label>
-			<label hidden=token>
+			<label hidden=no_name>
 				{t!("Login")}
 				<input
 					node_ref=login_field
@@ -182,7 +175,7 @@ pub(crate) fn AddLogin(server: ServerRegistration, on_done: Callback<Option<Adde
 					on:input=move |ev| user.set(event_target_value(&ev))
 				/>
 			</label>
-			<div class="secret-field">
+			<div class="secret-field" hidden=no_secret>
 				<label>
 					{move || if token() { t!("Token") } else { t!("Password") }}
 					<input
@@ -203,7 +196,7 @@ pub(crate) fn AddLogin(server: ServerRegistration, on_done: Callback<Option<Adde
 					{icon("eye")}
 				</button>
 			</div>
-			<label class="check" hidden=token title=t!("Kept encrypted on the SSMW server")>
+			<label class="check" hidden=no_name title=t!("Kept encrypted on the SSMW server")>
 				<input type="checkbox" bind:checked=remember />
 				{t!("Remember the password")}
 			</label>
@@ -254,10 +247,10 @@ mod tests {
 			default_login: None,
 			notes: String::new(),
 		};
-		assert!(problem(&server, &auth_of("sql", "SA")).is_some());
-		assert!(problem(&server, &auth_of("sql", "")).is_some());
-		assert!(problem(&server, &auth_of("windows", "sa")).is_none());
-		assert!(problem(&server, &auth_of("sql", "app")).is_none());
-		assert!(problem(&server, &auth_of("entra-token", "")).is_none());
+		assert!(problem(&server, &sign_in::auth_of("sql", "SA")).is_some());
+		assert!(problem(&server, &sign_in::auth_of("sql", "")).is_some());
+		assert!(problem(&server, &AuthMethod::WindowsUser).is_none());
+		assert!(problem(&server, &sign_in::auth_of("sql", "app")).is_none());
+		assert!(problem(&server, &sign_in::auth_of("entra-token", "")).is_none());
 	}
 }

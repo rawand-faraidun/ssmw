@@ -16,7 +16,7 @@ use ssmw_application::ports::{ConnectRequest, SqlCredential, SqlSession, SqlSess
 use ssmw_application::targets::TargetPolicy;
 use ssmw_application::{Error, Result};
 use ssmw_domain::ServerAddress;
-use ssmw_domain::connection::{ApplicationIntent, ConnectStage, EncryptMode};
+use ssmw_domain::connection::{ApplicationIntent, ConnectStage, EncryptMode, OwnUser};
 
 pub use crate::explorer::MssqlBrowser;
 pub use crate::session::MssqlSession;
@@ -28,6 +28,17 @@ pub struct MssqlFactory {
 	/// Host that `localhost` / loopback addresses are sent to (e.g. `host.docker.internal` when SSMW runs in a
 	/// container, where loopback would be the container itself).
 	loopback_alias: Option<String>,
+	/// SSMW is the program of the user of this computer: it may sign in as them.
+	own_user: Option<OwnUser>,
+}
+
+/// How SQL Server recognizes the user of this computer.
+pub const fn own_user() -> OwnUser {
+	if cfg!(windows) {
+		OwnUser::Windows
+	} else {
+		OwnUser::Kerberos
+	}
 }
 
 /// Whether this process runs inside a container (Docker or Podman).
@@ -41,7 +52,20 @@ fn is_loopback(host: &str) -> bool {
 
 impl MssqlFactory {
 	pub const fn new(policy: TargetPolicy, loopback_alias: Option<String>) -> Self {
-		Self { policy, loopback_alias }
+		Self {
+			policy,
+			loopback_alias,
+			own_user: None,
+		}
+	}
+
+	/// Signs in as the user of this computer when a server asks for that, and reaches what only they can: their
+	/// `LocalDB`s, named pipes, a local server without TCP. Never for an SSMW that several people use: it would sign
+	/// everybody in as the account it runs under.
+	#[must_use]
+	pub const fn for_own_user(mut self) -> Self {
+		self.own_user = Some(own_user());
+		self
 	}
 
 	/// The host actually dialled for an address.
@@ -68,6 +92,41 @@ impl MssqlFactory {
 		};
 		self.policy.check(host, &ips)?;
 		Ok(pick(&ips))
+	}
+}
+
+impl MssqlFactory {
+	/// Where the driver connects to, checked against the policy, and whether that is this machine's stand-in.
+	async fn source(&self, request: &ConnectRequest) -> Result<(String, bool)> {
+		let address = &request.address;
+		let on_windows = matches!(self.own_user, Some(OwnUser::Windows));
+		if (address.local_db().is_some() || address.pipe().is_some()) && !on_windows {
+			return Err(Error::Invalid(
+				"LocalDB and named pipes can only be reached by SSMW on the user's own Windows computer".into(),
+			));
+		}
+		if let Some(name) = address.local_db() {
+			self
+				.policy
+				.check("localhost", &[IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)])?;
+			return Ok((format!(r"(localdb)\{name}"), false));
+		}
+		let ip = self.resolve(address).await?;
+		if let Some(path) = address.pipe() {
+			return Ok((format!("np:{path}"), false));
+		}
+		let dial = self.dial_host(address);
+		let aliased = dial != address.host();
+		// As it was typed, the driver also tries shared memory and named pipes: a local SQL Server often has no TCP.
+		if on_windows && is_loopback(dial) && address.port().is_none() {
+			let instance = address.instance().map(|i| format!("\\{i}")).unwrap_or_default();
+			return Ok((format!("{dial}{instance}"), aliased));
+		}
+		// Kerberos knows servers by name.
+		if matches!(request.credential, SqlCredential::OwnUser) {
+			return Ok((endpoint(dial, address), aliased));
+		}
+		Ok((data_source(ip, dial, address), aliased))
 	}
 }
 
@@ -113,6 +172,10 @@ fn data_source(ip: IpAddr, dial_host: &str, address: &ServerAddress) -> String {
 		// every address the name resolves to).
 		IpAddr::V6(_) => dial_host.to_owned(),
 	};
+	endpoint(&host, address)
+}
+
+fn endpoint(host: &str, address: &ServerAddress) -> String {
 	match (address.instance(), address.port()) {
 		(Some(instance), _) => format!("{host}\\{instance}"),
 		(None, port) => format!("tcp:{host},{}", port.unwrap_or(ServerAddress::DEFAULT_PORT)),
@@ -145,7 +208,7 @@ fn context(request: &ConnectRequest) -> Result<ClientContext> {
 	ctx.encryption_options.host_name_in_cert = o
 		.host_name_in_certificate
 		.clone()
-		.or_else(|| host.parse::<IpAddr>().is_err().then(|| host.to_owned()));
+		.or_else(|| (host.parse::<IpAddr>().is_err() && request.address.local_db().is_none()).then(|| host.to_owned()));
 	if let Some(db) = &request.database {
 		ctx.database.clone_from(db);
 	}
@@ -159,9 +222,10 @@ fn context(request: &ConnectRequest) -> Result<ClientContext> {
 			ctx.tds_authentication_method = TdsAuthenticationMethod::AccessToken;
 			ctx.access_token = Some(token.clone());
 		}
+		SqlCredential::OwnUser => ctx.tds_authentication_method = TdsAuthenticationMethod::SSPI,
 		SqlCredential::Windows { .. } => {
 			return Err(Error::Invalid(
-				"Windows authentication with a user name and password isn't supported by this build yet; \
+				"SSMW can't sign in with the name and password of a Windows user; \
 				 use SQL Server or Microsoft Entra authentication"
 					.into(),
 			));
@@ -173,11 +237,15 @@ fn context(request: &ConnectRequest) -> Result<ClientContext> {
 #[async_trait]
 impl SqlSessionFactory for MssqlFactory {
 	async fn open(&self, request: ConnectRequest) -> Result<Box<dyn SqlSession>> {
-		let ip = self.resolve(&request.address).await?;
+		if matches!(request.credential, SqlCredential::OwnUser) && self.own_user.is_none() {
+			return Err(Error::Invalid(
+				"SSMW signs in with a Windows account only on that user's own computer, as the desktop app; \
+				 use SQL Server or Microsoft Entra authentication"
+					.into(),
+			));
+		}
+		let (source, aliased) = self.source(&request).await?;
 		let ctx = context(&request)?;
-		let dial = self.dial_host(&request.address);
-		let source = data_source(ip, dial, &request.address);
-		let aliased = dial != request.address.host();
 		tracing::debug!(server = %request.address, %source, "connecting to SQL Server");
 		let client = TdsConnectionProvider {}
 			.create_client(ctx, &source, None)
@@ -187,6 +255,13 @@ impl SqlSessionFactory for MssqlFactory {
 	}
 
 	async fn reach(&self, address: &ServerAddress) -> Result<Option<std::time::Duration>> {
+		if address.local_db().is_some() || address.pipe().is_some() {
+			return Ok(None);
+		}
+		// Without TCP it may still be there.
+		if matches!(self.own_user, Some(OwnUser::Windows)) && is_loopback(address.host()) && address.port().is_none() {
+			return Ok(None);
+		}
 		let port = match (address.instance(), address.port()) {
 			(Some(_), None) => return Ok(None),
 			(_, port) => port.unwrap_or(ServerAddress::DEFAULT_PORT),
@@ -288,6 +363,68 @@ mod tests {
 			password: "x".into(),
 		};
 		assert!(matches!(context(&request("h", w)), Err(Error::Invalid(_))));
+	}
+
+	#[tokio::test]
+	async fn only_the_users_own_ssmw_signs_in_as_them() {
+		let shared = MssqlFactory::default();
+		let err = shared
+			.open(request("localhost", SqlCredential::OwnUser))
+			.await
+			.err()
+			.expect("refused");
+		assert!(matches!(err, Error::Invalid(_)), "{err}");
+		let sa = || SqlCredential::SqlServer {
+			user: "sa".into(),
+			password: "x".into(),
+		};
+		for local in [r"(localdb)\MSSQLLocalDB", r"\\.\pipe\sql\query", "np:db01"] {
+			let err = shared.open(request(local, sa())).await.err().expect("refused");
+			assert!(matches!(err, Error::Invalid(_)), "{local}: {err}");
+		}
+		let ctx = context(&request("db01.corp.example", SqlCredential::OwnUser)).expect("ctx");
+		assert!(ctx.integrated_security());
+	}
+
+	#[tokio::test]
+	async fn an_own_ssmw_reaches_what_its_user_can() {
+		let on = |own_user| MssqlFactory {
+			own_user: Some(own_user),
+			..MssqlFactory::default()
+		};
+		let source = async |factory: &MssqlFactory, address: &str, credential| {
+			let (source, _) = factory.source(&request(address, credential)).await.expect(address);
+			source
+		};
+		let windows = on(OwnUser::Windows);
+		for (address, expected) in [
+			(r"(localdb)\MSSQLLocalDB", r"(localdb)\MSSQLLocalDB"),
+			(r"np:.\SQLEXPRESS", r"np:\\.\pipe\MSSQL$SQLEXPRESS\sql\query"),
+			// No `tcp:`: shared memory is tried too.
+			(".", "localhost"),
+			(r".\SQLEXPRESS", r"localhost\SQLEXPRESS"),
+			("localhost,1433", "tcp:localhost,1433"),
+		] {
+			assert_eq!(source(&windows, address, SqlCredential::OwnUser).await, expected);
+		}
+		// By name, for the ticket; with a password by the address that was checked.
+		let kerberos = on(OwnUser::Kerberos);
+		assert_eq!(
+			source(&kerberos, "localhost", SqlCredential::OwnUser).await,
+			"tcp:localhost,1433"
+		);
+		let sa = SqlCredential::SqlServer {
+			user: "sa".into(),
+			password: "x".into(),
+		};
+		assert_eq!(source(&kerberos, "localhost", sa).await, "tcp:127.0.0.1,1433");
+		// A policy holds for local databases too.
+		let elsewhere = MssqlFactory {
+			policy: TargetPolicy::parse("10.0.0.0/8").expect("policy"),
+			..on(OwnUser::Windows)
+		};
+		let refused = elsewhere.source(&request(r"(localdb)\x", SqlCredential::OwnUser)).await;
+		assert!(matches!(refused, Err(Error::TargetNotAllowed(_))));
 	}
 
 	#[tokio::test]

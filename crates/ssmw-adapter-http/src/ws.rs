@@ -568,6 +568,7 @@ mod tests {
 		ServerInfo {
 			version: "0.0.0".into(),
 			build: "test".into(),
+			own_user: None,
 		}
 	}
 
