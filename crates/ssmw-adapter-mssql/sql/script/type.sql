@@ -79,4 +79,4 @@ ORDER BY ic.index_id, IIF(ic.key_ordinal = 0, 1, 0), ic.key_ordinal, ic.index_co
 SELECT ck.definition
 FROM sys.check_constraints AS ck
 WHERE ck.parent_object_id = @id
-ORDER BY ck.object_id;
+ORDER BY ck.definition; -- their names and ids are made up anew each time

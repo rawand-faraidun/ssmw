@@ -1491,7 +1491,7 @@ async fn schemas_synonyms_sequences_types_and_roles_script_back() {
 			"\tINDEX [by b] UNIQUE NONCLUSTERED ([b] DESC){} WHERE ([b]>(1)),\n",
 			include("[n]")
 		),
-		"\tCHECK ([n]<>N''),\n\tCHECK ([a]<(10))\n);".to_owned(),
+		"\tCHECK ([a]<(10)),\n\tCHECK ([n]<>N'')\n);".to_owned(),
 	] {
 		assert!(script.contains(&part), "{part}\n---\n{script}");
 	}

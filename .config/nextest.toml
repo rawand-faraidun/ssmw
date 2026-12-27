@@ -13,3 +13,8 @@ test-group = "master-certificates"
 [[profile.default.overrides]]
 filter = "package(ssmw-adapter-mssql) & (test(=intellisense_version_changes_with_the_schema) | test(=intellisense_offers_graph_pseudo_columns_and_keeps_hidden_periods))"
 test-group = "tempdb-objects"
+
+# All of these share one SQL Server: now and then one is the victim of a deadlock with another's `CREATE` or `DROP`.
+[[profile.default.overrides]]
+filter = "package(ssmw-adapter-mssql) & kind(test)"
+retries = 1
