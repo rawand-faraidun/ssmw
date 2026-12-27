@@ -338,11 +338,11 @@ mod tests {
 	}
 
 	#[test]
-	fn a_package_without_its_files_is_unpacked_again() {
+	fn a_package_without_its_files_is_unpacked_again() -> Result<()> {
 		let store = std::env::temp_dir().join(format!("ssmw-npm-test-{}", std::process::id()));
 		let package = store.join("package");
-		std::fs::create_dir_all(&package).unwrap();
-		std::fs::write(package.join("package.json"), "{}").unwrap();
+		std::fs::create_dir_all(&package)?;
+		std::fs::write(package.join("package.json"), "{}")?;
 		let archive = store.join("a.tgz");
 		Cmd::new("tar")
 			.arg("-czf")
@@ -351,17 +351,17 @@ mod tests {
 			.arg(&store)
 			.arg("package")
 			.quiet()
-			.run()
-			.unwrap();
+			.run()?;
 		// What a cache leaves: the folders.
 		let place = store.join("node_modules").join("a");
-		std::fs::create_dir_all(place.join("dist")).unwrap();
-		unpack(&archive, &store, &place).unwrap();
+		std::fs::create_dir_all(place.join("dist"))?;
+		unpack(&archive, &store, &place)?;
 		assert!(place.join("package.json").is_file());
 		// And a complete one stays.
-		std::fs::write(place.join("mark"), "").unwrap();
-		unpack(&archive, &store, &place).unwrap();
+		std::fs::write(place.join("mark"), "")?;
+		unpack(&archive, &store, &place)?;
 		assert!(place.join("mark").is_file());
-		std::fs::remove_dir_all(&store).unwrap();
+		std::fs::remove_dir_all(&store)?;
+		Ok(())
 	}
 }
