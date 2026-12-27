@@ -8,10 +8,12 @@ pub mod complete;
 pub mod diagnostics;
 pub mod format;
 pub mod lexer;
+mod parameters;
 mod quote;
 pub mod readonly;
 pub mod template;
 
 pub use batch::{Batch, OnError, SplitError, SplitMode, SplitOptions, split_batches};
 pub use lexer::{Token, TokenKind, tokenize};
+pub use parameters::parameter_defaults;
 pub use quote::{MAX_IDENT_LEN, QuoteError, comment_text, quote_ident, quote_string};

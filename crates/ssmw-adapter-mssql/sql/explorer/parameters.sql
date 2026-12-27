@@ -3,8 +3,9 @@
 -- scope: object
 -- params: @object_id int
 -- detail: "(int, Input)" like SSMS. Default markers only for CLR modules: sys.parameters.has_default_value is always 0
---         for T-SQL modules (SSMS parses the definition; SSMW will once ssmw-tsql can, see M3).
--- result: name, schema_name, object_id, detail, state (0 normal, 1 disabled, 2 offline, 3 restoring, 4 read-only, 5 single-user)
+--         for T-SQL modules; theirs are read from the definition.
+-- result 1: name, schema_name, object_id, detail, state (0 normal, 1 disabled, 2 offline, 3 restoring, 4 read-only, 5 single-user)
+-- result 2: definition (NULL: CLR, encrypted, or the login may not see it)
 SELECT IIF(p.parameter_id = 0, N'Returns', p.name) AS name, CAST(NULL AS sysname) AS schema_name,
 	CAST(p.parameter_id AS bigint) AS object_id,
 	CONCAT(N'(', t.name,
@@ -24,3 +25,7 @@ FROM sys.parameters AS p
 JOIN sys.types AS t ON t.user_type_id = p.user_type_id
 WHERE p.object_id = @object_id
 ORDER BY p.parameter_id;
+
+SELECT m.definition
+FROM sys.sql_modules AS m
+WHERE m.object_id = @object_id;

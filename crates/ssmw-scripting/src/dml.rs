@@ -125,9 +125,11 @@ pub(crate) fn execute(p: &ProcedureDefinition) -> Result<String, ObjectScriptErr
 	for x in &p.parameters {
 		let _ = writeln!(
 			out,
-			"DECLARE {} {};",
+			"DECLARE {} {}{};",
 			parameter_name(&x.name)?,
-			crate::object::type_text(&x.type_sql)?
+			crate::object::type_text(&x.type_sql)?,
+			// The call below passes it: without a value it would get NULL instead.
+			x.default_sql.as_ref().map(|d| format!(" = {d}")).unwrap_or_default()
 		);
 	}
 	if p.parameters.iter().any(|x| !x.table_type) {
@@ -247,6 +249,7 @@ mod tests {
 			type_sql: type_sql.into(),
 			output,
 			table_type,
+			default_sql: output.then(|| "-1".to_owned()),
 		};
 		let p = ProcedureDefinition {
 			schema: "sales".into(),
@@ -260,7 +263,7 @@ mod tests {
 		assert_eq!(
 			execute(&p).expect("execute"),
 			"DECLARE @ReturnValue_ int;\nDECLARE @ReturnValue int;\nDECLARE @Lines [sales].[OrderLines];\n\
-			 DECLARE @OrderId bigint;\n\n-- Set the parameters' values here.\n\n\
+			 DECLARE @OrderId bigint = -1;\n\n-- Set the parameters' values here.\n\n\
 			 EXECUTE @ReturnValue_ = [sales].[Place Order]\n\t@ReturnValue = @ReturnValue,\n\t@Lines = @Lines,\n\
 			 \t@OrderId = @OrderId OUTPUT;"
 		);

@@ -318,10 +318,19 @@ fn columns_facts(sets: &[Rows]) -> Option<ScriptFacts> {
 /// A procedure and its parameters from `script/parameters.sql`.
 fn procedure_facts(sets: &[Rows]) -> Option<ScriptFacts> {
 	let procedure = first_row(sets)?;
+	let defaults = procedure
+		.text("definition")
+		.and_then(|d| ssmw_tsql::parameter_defaults(&d))
+		.unwrap_or_default();
 	let parameters = rows_of(sets, 1)
 		.map(|r| {
+			let name = r.text("name")?;
 			Some(ProcedureParameter {
-				name: r.text("name")?,
+				default_sql: defaults
+					.iter()
+					.find(|(n, _)| n.eq_ignore_ascii_case(&name))
+					.map(|(_, value)| value.clone()),
+				name,
 				type_sql: r.text("type_sql")?,
 				output: r.flag("output"),
 				table_type: r.flag("table_type"),
@@ -772,6 +781,23 @@ fn nodes(folder: &ObjectRef, kind: ObjectKind, scope: Scope, rows: &Rows) -> Vec
 		.collect()
 }
 
+/// Says of a T-SQL module's parameters which have a default, as SSMS does.
+fn mark_defaults(parameters: &mut [ObjectNode], definition: &str) {
+	let Some(defaults) = ssmw_tsql::parameter_defaults(definition) else {
+		return;
+	};
+	for node in parameters {
+		// `Returns` is no parameter.
+		if !node.label.starts_with('@') {
+			continue;
+		}
+		let has = defaults.iter().any(|(name, _)| name.eq_ignore_ascii_case(&node.label));
+		if let Some(rest) = node.detail.as_deref().and_then(|d| d.strip_suffix(')')) {
+			node.detail = Some(format!("{rest}, {})", if has { "Default" } else { "No default" }));
+		}
+	}
+}
+
 /// Object Explorer listings for SQL Server and Azure SQL.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MssqlBrowser;
@@ -796,12 +822,18 @@ impl ObjectBrowser for MssqlBrowser {
 			}
 		};
 		match result {
-			Ok(sets) => Ok(
-				sets
+			Ok(sets) => {
+				let mut found = sets
 					.first()
 					.map(|rows| nodes(folder, kind, scope, rows))
-					.unwrap_or_default(),
-			),
+					.unwrap_or_default();
+				if kind == ObjectKind::Parameter
+					&& let Some(definition) = rows_of(&sets, 1).next().and_then(|r| r.text("definition"))
+				{
+					mark_defaults(&mut found, &definition);
+				}
+				Ok(found)
+			}
 			Err(err) if is_permission_error(&err) => Ok(Vec::new()),
 			Err(err) => Err(err),
 		}

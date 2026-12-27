@@ -4,14 +4,15 @@
 -- scope: database (run directly in the session's database, or through the [db].sys.sp_executesql hop)
 -- permissions: VIEW DEFINITION (or EXECUTE) on the procedure
 -- params: @schema sysname, @name sysname
--- result 1 (one row when the procedure exists): schema_name, name
+-- result 1 (one row when the procedure exists): schema_name, name, definition (NULL: CLR, encrypted or not to be seen)
 -- result 2 (its parameters in order): name (with its @), type_sql (the type as a declaration writes it), output,
 --         table_type (a table-valued parameter: READONLY, no value to set)
 DECLARE @id int = (SELECT o.object_id FROM sys.objects AS o
 	WHERE o.schema_id = SCHEMA_ID(@schema) AND o.name = @name AND o.type IN ('P', 'PC'));
 
-SELECT SCHEMA_NAME(o.schema_id) AS schema_name, o.name
+SELECT SCHEMA_NAME(o.schema_id) AS schema_name, o.name, m.definition
 FROM sys.objects AS o
+LEFT JOIN sys.sql_modules AS m ON m.object_id = o.object_id
 WHERE o.object_id = @id;
 
 SELECT p.name,

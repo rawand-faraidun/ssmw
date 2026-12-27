@@ -521,6 +521,8 @@ pub struct ProcedureParameter {
 	pub output: bool,
 	/// A table-valued parameter (`READONLY`).
 	pub table_type: bool,
+	/// The constant used when a call leaves it out, as an expression.
+	pub default_sql: Option<String>,
 }
 
 /// What Script As needs of an object the server scripts.
