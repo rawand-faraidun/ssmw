@@ -16,12 +16,12 @@ use ssmw_domain::permissions::{
 	SecurableKind, SecurablesForm,
 };
 use ssmw_domain::roles::{RoleChange, RoleDetails, RoleForm, RoleMembership};
-use ssmw_domain::schemas::{SchemaChange, SchemaForm};
+use ssmw_domain::schemas::{Movable, MovableClass, SchemaChange, SchemaContents, SchemaForm, SchemaMove};
 use ssmw_domain::security::{DbUser, LoginChange, LoginDetails, LoginForm, MappingNote, MappingRow};
 use ssmw_scripting::login::{Password, login_script};
 use ssmw_scripting::permission::permissions_script;
 use ssmw_scripting::role::role_script;
-use ssmw_scripting::schema::schema_script;
+use ssmw_scripting::schema::{move_script, schema_script};
 use ssmw_scripting::user::user_script;
 use ssmw_tsql::quote_ident;
 
@@ -29,6 +29,29 @@ use super::{MssqlBrowser, Plan, Row, first_row, int32, login_row, run_in_databas
 
 /// Databases, languages or credentials listed.
 const MAX_LISTED: usize = 5_000;
+
+/// Things of one schema listed.
+const MAX_CONTENTS: usize = 50_000;
+
+/// Runs a generated script as a batch of its own in `database`.
+async fn run_script_in(session: &mut dyn SqlSession, database: &str, sql: String) -> Result<()> {
+	let proc = if session.database() == database {
+		"sys.sp_executesql".to_owned()
+	} else {
+		format!(
+			"{}.sys.sp_executesql",
+			quote_ident(database).map_err(|e| Error::Invalid(e.to_string()))?
+		)
+	};
+	session
+		.query(
+			&format!("{LOCK_TIMEOUT}EXEC {proc} @stmt;"),
+			&[("stmt", SqlParam::Text(sql))],
+			0,
+		)
+		.await?;
+	Ok(())
+}
 
 fn names(set: Option<&Rows>) -> Vec<String> {
 	set.map_or_else(Vec::new, |rows| {
@@ -472,22 +495,7 @@ impl ServerSecurity for MssqlBrowser {
 			return Ok(());
 		}
 		// CREATE SCHEMA starts a batch: sp_executesql makes the statement one, in the schema's database.
-		let proc = if session.database() == change.database {
-			"sys.sp_executesql".to_owned()
-		} else {
-			format!(
-				"{}.sys.sp_executesql",
-				quote_ident(&change.database).map_err(|e| Error::Invalid(e.to_string()))?
-			)
-		};
-		session
-			.query(
-				&format!("{LOCK_TIMEOUT}EXEC {proc} @stmt;"),
-				&[("stmt", SqlParam::Text(sql))],
-				0,
-			)
-			.await?;
-		Ok(())
+		run_script_in(session, &change.database, sql).await
 	}
 
 	async fn securables_form(
@@ -606,22 +614,7 @@ impl ServerSecurity for MssqlBrowser {
 		if sql.is_empty() {
 			return Ok(());
 		}
-		let proc = if session.database() == change.database {
-			"sys.sp_executesql".to_owned()
-		} else {
-			format!(
-				"{}.sys.sp_executesql",
-				quote_ident(&change.database).map_err(|e| Error::Invalid(e.to_string()))?
-			)
-		};
-		session
-			.query(
-				&format!("{LOCK_TIMEOUT}EXEC {proc} @stmt;"),
-				&[("stmt", SqlParam::Text(sql))],
-				0,
-			)
-			.await?;
-		Ok(())
+		run_script_in(session, &change.database, sql).await
 	}
 
 	async fn effective_permissions(
@@ -673,6 +666,58 @@ impl ServerSecurity for MssqlBrowser {
 			impersonated: head.flag("impersonated"),
 			windows_unresolved: super::int_of(head, "reason") == Some(15_404),
 		})
+	}
+
+	async fn schema_contents(
+		&self,
+		session: &mut dyn SqlSession,
+		database: &str,
+		schema: &str,
+	) -> Result<SchemaContents> {
+		let plan = Plan {
+			sql: include_str!("../../sql/security/schema_contents.sql"),
+			declare: "@schema sysname",
+			params: vec![("schema", SqlParam::Text(schema.to_owned()))],
+		};
+		let sets = run_in_database(session, database, &plan, MAX_CONTENTS).await?;
+		let schemas = names(sets.get(1));
+		// Every database has other schemas: none to go to means this one isn't there.
+		if schemas.is_empty() {
+			return Err(Error::NotFound);
+		}
+		let number = |row, column| {
+			super::int_of(row, column)
+				.and_then(|n| u32::try_from(n).ok())
+				.unwrap_or(0)
+		};
+		let items = sets.first().map_or_else(Vec::new, |rows| {
+			rows
+				.rows
+				.iter()
+				.map(|r| Row(rows, r))
+				.filter_map(|row| {
+					Some(Movable {
+						class: match super::int_of(row, "class")? {
+							6 => MovableClass::Type,
+							10 => MovableClass::XmlSchemaCollection,
+							_ => MovableClass::Object,
+						},
+						kind: row.text("type")?,
+						name: row.text("name")?,
+						grants: number(row, "grants"),
+						used_by: number(row, "used_by"),
+						bound: row.flag("bound"),
+					})
+				})
+				.collect()
+		});
+		Ok(SchemaContents { items, schemas })
+	}
+
+	async fn move_objects(&self, session: &mut dyn SqlSession, change: &SchemaMove) -> Result<()> {
+		let now = self.schema_contents(session, &change.database, &change.from).await?;
+		let sql = move_script(change, &now).map_err(|e| Error::Invalid(e.to_string()))?;
+		run_script_in(session, &change.database, sql).await
 	}
 
 	async fn drop_schema(&self, session: &mut dyn SqlSession, database: &str, name: &str) -> Result<()> {

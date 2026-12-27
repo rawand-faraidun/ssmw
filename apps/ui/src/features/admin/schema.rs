@@ -251,6 +251,23 @@ pub(crate) fn SchemaView(doc: u32, connection: ConnectionId, database: String, n
 									)
 								}}
 							</p>
+							{(objects > 0 && can_change)
+								.then(|| {
+									view! {
+										<button
+											class="flat"
+											type="button"
+											on:click=move |_| {
+												if let Some(name) = target.get_untracked() {
+													docs.open_move_objects(connection, database.get_value(), name, None);
+												}
+											}
+										>
+											{icon("layers")}
+											{t!("Move to another schema…")}
+										</button>
+									}
+								})}
 						</fieldset>
 					}
 				})}

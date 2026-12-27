@@ -256,6 +256,21 @@ fn drop_role(
 	);
 }
 
+/// What `ALTER SCHEMA … TRANSFER` moves.
+fn moves_between_schemas(kind: ObjectKind) -> bool {
+	matches!(
+		kind,
+		ObjectKind::Table
+			| ObjectKind::View
+			| ObjectKind::StoredProcedure
+			| ObjectKind::Function
+			| ObjectKind::Synonym
+			| ObjectKind::Sequence
+			| ObjectKind::Type
+			| ObjectKind::Queue
+	)
+}
+
 /// dbo, guest, `INFORMATION_SCHEMA`, sys and the fixed roles' schemas, by `schema_id`.
 fn built_in_schema(id: i64) -> bool {
 	id <= 4 || (16384..=16399).contains(&id)
@@ -757,6 +772,17 @@ pub(crate) fn panel(request: MenuRequest) -> AnyView {
 		}
 		if !script_as_items.is_empty() {
 			items.push(MenuItem::sub("file-code", t!("Script as"), script_as_items));
+		}
+		if moves_between_schemas(kind)
+			&& let (Some(db), Some(schema), Some(name)) = (
+				node.reference.database.clone(),
+				node.reference.schema.clone(),
+				node.reference.name.clone(),
+			) && schema != "sys"
+		{
+			items.push(MenuItem::new("layers", t!("Move to Another Schema…"), move || {
+				docs.open_move_objects(connection, db.clone(), schema.clone(), Some(name.clone()));
+			}));
 		}
 		items.push(MenuItem::Rule);
 

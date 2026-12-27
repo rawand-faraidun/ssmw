@@ -581,6 +581,37 @@ pub(crate) fn schema_document(
 	Suspend::new(async move { schema_panel(doc, connection, database, name).await })
 }
 
+/// Move to another schema.
+#[lazy]
+fn move_objects_panel(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	from: (String, String),
+	object: Option<String>,
+) -> AnyView {
+	let (database, schema) = from;
+	view! {
+		<crate::features::admin::move_objects::MoveObjectsView
+			doc=doc
+			connection=connection
+			database=database
+			schema=schema
+			object=object
+		/>
+	}
+	.into_any()
+}
+
+/// A lazily loaded page that moves things of `from` (database and schema) to another schema.
+pub(crate) fn move_objects_document(
+	doc: u32,
+	connection: ssmw_protocol::ConnectionId,
+	from: (String, String),
+	object: Option<String>,
+) -> impl IntoView {
+	Suspend::new(async move { move_objects_panel(doc, connection, from, object).await })
+}
+
 /// Object Explorer Details (F7).
 #[lazy]
 fn details_panel(connection: ssmw_protocol::ConnectionId, node: ssmw_domain::objects::ObjectNode) -> AnyView {

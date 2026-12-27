@@ -9,7 +9,7 @@ use ssmw_domain::identity::Permission;
 use ssmw_domain::metadata::{SchemaDefinition, UserDefinition};
 use ssmw_domain::permissions::{EffectivePermissions, PermissionState, PermissionsChange, Securable, SecurablesForm};
 use ssmw_domain::roles::{RoleChange, RoleDetails, RoleForm, RoleMembership};
-use ssmw_domain::schemas::{SchemaChange, SchemaForm};
+use ssmw_domain::schemas::{SchemaChange, SchemaContents, SchemaForm, SchemaMove};
 use ssmw_domain::security::{LoginChange, LoginDetails, LoginForm, NAME_MAX};
 
 use crate::audit::TARGET as AUDIT;
@@ -373,6 +373,55 @@ impl Security {
 				target: AUDIT, user, connection, database, name, owner, error = %e, "{action}: refused"
 			),
 		}
+		result
+	}
+
+	/// What a schema holds, and the schemas it can go to.
+	pub async fn schema_contents(
+		&self,
+		scope: &CallScope<'_>,
+		connection: ConnectionId,
+		database: &str,
+		schema: &str,
+	) -> Result<SchemaContents> {
+		check_name(database)?;
+		check_name(schema)?;
+		let mut session = scope.session_in(connection, Permission::Browse, Some(database)).await?;
+		scope
+			.run(QUICK, self.logins.schema_contents(&mut *session, database, schema))
+			.await
+	}
+
+	/// Moves things to another schema (audited, refused or not).
+	pub async fn move_objects(&self, scope: &CallScope<'_>, connection: ConnectionId, change: &SchemaMove) -> Result<()> {
+		let result = async {
+			scope.require(Permission::Operate)?;
+			for name in [&change.database, &change.from, &change.to] {
+				check_name(name)?;
+			}
+			for (_, name) in &change.items {
+				check_name(name)?;
+			}
+			let mut session = scope
+				.session_in(connection, Permission::Operate, Some(&change.database))
+				.await?;
+			scope.run(QUICK, self.logins.move_objects(&mut *session, change)).await
+		}
+		.await;
+		let names: Vec<&str> = change.items.iter().map(|(_, n)| n.as_str()).collect();
+		crate::scope::audit_outcome(
+			"moved to another schema",
+			scope.workspace,
+			connection,
+			&format!(
+				"{}: {} to {}: {}",
+				change.database,
+				change.from,
+				change.to,
+				names.join(", ")
+			),
+			result.as_ref().err(),
+		);
 		result
 	}
 

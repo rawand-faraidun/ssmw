@@ -1942,6 +1942,134 @@ async fn server_dashboard_memory_and_schema_changes() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines, reason = "one schema, moved away in steps")]
+async fn objects_types_and_xml_schemas_move_to_another_schema() {
+	use ssmw_application::ports::ServerSecurity;
+	use ssmw_domain::schemas::{MovableClass, SchemaMove};
+	let mut s = session!();
+	let stamp = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.expect("time")
+		.as_nanos();
+	let (from, to) = (format!("Ssmw]from{stamp}"), format!("Ssmw]to{stamp}"));
+	let (f, t) = (from.replace(']', "]]"), to.replace(']', "]]"));
+	for sql in [
+		format!("CREATE SCHEMA [{f}];"),
+		format!("CREATE SCHEMA [{t}];"),
+		format!(
+			"CREATE TABLE [{f}].Orders (id int PRIMARY KEY CHECK (id > 0), twice AS id * 2); \
+			 CREATE TABLE [{f}].Held (id int); CREATE SEQUENCE [{f}].Numbers; CREATE TYPE [{f}].Phone FROM varchar(20); \
+			 CREATE XML SCHEMA COLLECTION [{f}].Shape AS \
+			 N'<xsd:schema xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\"><xsd:element name=\"a\"/></xsd:schema>'; \
+			 GRANT SELECT ON [{f}].Orders TO guest;"
+		),
+		format!("CREATE VIEW [{f}].HeldView WITH SCHEMABINDING AS SELECT id FROM [{f}].Held;"),
+		format!("CREATE PROCEDURE [{f}].ReadOrders AS SELECT id FROM [{f}].Orders;"),
+	] {
+		s.query(
+			"EXEC tempdb.sys.sp_executesql @stmt;",
+			&[("stmt", ssmw_application::ports::SqlParam::Text(sql))],
+			0,
+		)
+		.await
+		.expect("fixture");
+	}
+
+	let now = MssqlBrowser
+		.schema_contents(&mut *s, "tempdb", &from)
+		.await
+		.expect("contents");
+	let find = |name: &str| now.items.iter().find(|m| m.name == name).expect("listed").clone();
+	assert_eq!(now.items.len(), 7, "{now:?}");
+	assert!(now.schemas.contains(&to) && now.schemas.contains(&"dbo".to_owned()));
+	assert!(!now.schemas.contains(&from) && !now.schemas.contains(&"sys".to_owned()));
+	let orders = find("Orders");
+	assert_eq!(
+		(orders.kind.as_str(), orders.grants, orders.used_by, orders.bound),
+		("U", 1, 1, false),
+		"its own check constraint and computed column don't count"
+	);
+	assert!(find("Held").bound && !find("HeldView").bound);
+	assert!(find("ReadOrders").keeps_its_text() && !orders.keeps_its_text());
+	assert_eq!(find("Phone").class, MovableClass::Type);
+	assert_eq!(find("Shape").class, MovableClass::XmlSchemaCollection);
+
+	let mut change = SchemaMove {
+		database: "tempdb".into(),
+		from: from.clone(),
+		to: to.clone(),
+		items: vec![(MovableClass::Object, "Held".into())],
+	};
+	assert!(matches!(
+		MssqlBrowser.move_objects(&mut *s, &change).await,
+		Err(ssmw_application::Error::Invalid(_))
+	));
+	// All or none: a table of that name is already there.
+	s.query(
+		"EXEC tempdb.sys.sp_executesql @stmt;",
+		&[(
+			"stmt",
+			ssmw_application::ports::SqlParam::Text(format!("CREATE TABLE [{t}].Orders (id int);")),
+		)],
+		0,
+	)
+	.await
+	.expect("same name");
+	change.items = vec![
+		(MovableClass::Type, "Phone".into()),
+		(MovableClass::Object, "Orders".into()),
+	];
+	assert!(MssqlBrowser.move_objects(&mut *s, &change).await.is_err());
+	let same = MssqlBrowser
+		.schema_contents(&mut *s, "tempdb", &from)
+		.await
+		.expect("contents");
+	assert_eq!(same.items, now.items, "nothing moved");
+	s.query(&format!("DROP TABLE tempdb.[{t}].Orders;"), &[], 0)
+		.await
+		.expect("free the name");
+
+	change.items = now
+		.items
+		.iter()
+		.filter(|m| !m.bound)
+		.map(|m| (m.class, m.name.clone()))
+		.collect();
+	MssqlBrowser.move_objects(&mut *s, &change).await.expect("move");
+	let left = MssqlBrowser
+		.schema_contents(&mut *s, "tempdb", &from)
+		.await
+		.expect("contents");
+	assert_eq!(left.items.len(), 1);
+	let there = MssqlBrowser
+		.schema_contents(&mut *s, "tempdb", &to)
+		.await
+		.expect("contents");
+	assert_eq!(there.items.len(), 6);
+	assert!(
+		there.items.iter().all(|m| m.grants == 0),
+		"a move drops the permissions"
+	);
+	assert_eq!(s.database(), "master");
+
+	s.query(
+		"EXEC tempdb.sys.sp_executesql @stmt;",
+		&[(
+			"stmt",
+			ssmw_application::ports::SqlParam::Text(format!(
+				"DROP VIEW [{t}].HeldView; DROP PROCEDURE [{t}].ReadOrders; DROP TABLE [{t}].Orders, [{f}].Held; \
+				 DROP SEQUENCE [{t}].Numbers; DROP TYPE [{t}].Phone; DROP XML SCHEMA COLLECTION [{t}].Shape; \
+				 DROP SCHEMA [{f}]; DROP SCHEMA [{t}];"
+			)),
+		)],
+		0,
+	)
+	.await
+	.expect("clean up");
+	s.close().await;
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines, reason = "one fixture table, every case against it")]
 async fn a_query_result_of_one_table_is_edited_in_place() {
 	use ssmw_domain::edit::NotEditable;
@@ -2851,6 +2979,10 @@ async fn schemas_are_created_given_away_and_dropped() {
 	.await
 	.expect("drop table");
 	MssqlBrowser.drop_schema(&mut *s, "tempdb", &name).await.expect("drop");
+	assert!(matches!(
+		MssqlBrowser.schema_contents(&mut *s, "tempdb", &name).await,
+		Err(ssmw_application::Error::NotFound)
+	));
 	assert!(
 		MssqlBrowser.drop_schema(&mut *s, "tempdb", &name).await.is_err(),
 		"gone"

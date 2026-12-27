@@ -6846,6 +6846,22 @@
 		margin-block-start: 0.06rem;
 	}
 
+	.move-tools {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.12rem;
+	}
+
+	.move-page .grant-scroll {
+		max-height: 5.2rem;
+	}
+
+	.move-page tbody th {
+		font-weight: 400;
+		text-align: var(--start);
+	}
+
 	.grant-table thead th {
 		position: sticky;
 		top: 0;

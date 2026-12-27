@@ -816,6 +816,9 @@ fn DocumentPanels(docs: Documents) -> impl IntoView {
 					DocKind::Schema { connection, database, name } => {
 						crate::lazy::schema_document(doc.id, connection, database, name).into_any()
 					}
+					DocKind::MoveObjects { connection, database, schema, object } => {
+						crate::lazy::move_objects_document(doc.id, connection, (database, schema), object).into_any()
+					}
 					DocKind::Credential { connection, database, name } => {
 						crate::lazy::credential_document(doc.id, connection, database, name).into_any()
 					}

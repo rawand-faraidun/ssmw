@@ -16,6 +16,7 @@ pub(crate) mod login;
 pub(crate) mod login_mapping;
 pub(crate) mod mail;
 pub(crate) mod masking;
+pub(crate) mod move_objects;
 pub(crate) mod new_database;
 pub(crate) mod operator;
 pub(crate) mod policy;

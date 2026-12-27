@@ -473,13 +473,21 @@ operator, and `CONTROL` on the securable (or the grant option) on SQL Server's s
 **New Schema…** on a database's *Security → Schemas* folder and **Properties** on a schema open the Schema page
 (SSMS: Schema - New / Schema Properties): the schema name and its owner (a user, role or application role, picked or
 typed; empty for a new schema: you). SQL Server has no rename for a schema, so an existing one changes only its owner
-(`ALTER AUTHORIZATION`); to rename, create another and move the objects with `ALTER SCHEMA … TRANSFER`. A new owner
-drops the permissions granted on the schema itself (the page warns with their number), and modules in it may stop
+(`ALTER AUTHORIZATION`); to rename, create another and move everything there (below). A new owner drops the permissions
+granted on the schema itself (the page warns with their number), and modules in it may stop
 reaching the old owner's objects through ownership chaining; permissions on the objects inside stay. The page says
 how many objects, types and XML schema collections the schema holds. **Delete…** drops a schema; SQL Server refuses
 while it holds anything. dbo, guest, sys, `INFORMATION_SCHEMA` and the fixed roles' schemas aren't changed or deleted.
 Changing schemas needs an operator, and SQL Server's `CREATE SCHEMA` (a new one) or `TAKE OWNERSHIP` on it (a new
 owner); giving it to someone else also needs `IMPERSONATE` on that user, or membership in that role.
+
+**Move to Another Schema…** on a table, view, procedure, function, synonym, sequence, type or queue, and **Move to
+another schema…** on a schema's page, list what the schema holds: tick what goes, choose the schema, and
+`ALTER SCHEMA … TRANSFER` moves all of it or, when one can't, nothing. Constraints, triggers and indexes go with their
+table. Three things a move does not carry over, and the page counts them for what is ticked: the permissions on the
+things moved are dropped; other modules that name them keep the old name; and a moved procedure, function or view keeps
+the text it was created with. Something another object is schema-bound to can't move. It needs an operator, and SQL
+Server's `CONTROL` on the things and `ALTER` on the schema they go to.
 
 ### Data masking and row-level security
 
@@ -854,8 +862,9 @@ by (duration, CPU time or logical reads) and the window (the last hour, day, wee
     grants) and the memory clerks holding most. **Count buffer pages** adds how much of each database is in memory;
     it reads a row per page, so on a server with hundreds of GB it takes minutes.
   - **Schema changes**: objects created, altered and dropped, newest first, as the default trace kept them (five
-    files of 20 MB: on a busy server, the last hours). Filter by database or by object, login or application. It
-    needs ALTER TRACE; Azure SQL Database has no default trace.
+    files of 20 MB: on a busy server, the last hours). When an older file can't be read, for example after SQL Server
+    crashed, only the changes since its last start are listed, and the page says so. Filter by database or by object,
+    login or application. It needs ALTER TRACE; Azure SQL Database has no default trace.
 - **CSV** and **Excel** beside a table save it as shown, in its sort order, as `<database> - <report>`. Sizes are
   saved in KB, as numbers. The Query Store table has the same buttons. The CSV starts with a byte order mark, so
   spreadsheet programs read it as UTF-8, and text that would start a formula (`=`, `+`, `-`, `@`) is kept as text by a

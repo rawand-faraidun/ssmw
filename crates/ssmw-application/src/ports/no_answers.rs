@@ -566,6 +566,23 @@ impl ServerSecurity for NoAnswers {
 		Err(silence())
 	}
 
+	async fn schema_contents(
+		&self,
+		_session: &mut dyn SqlSession,
+		_database: &str,
+		_schema: &str,
+	) -> Result<ssmw_domain::schemas::SchemaContents> {
+		Err(silence())
+	}
+
+	async fn move_objects(
+		&self,
+		_session: &mut dyn SqlSession,
+		_change: &ssmw_domain::schemas::SchemaMove,
+	) -> Result<()> {
+		Err(silence())
+	}
+
 	async fn drop_schema(&self, _session: &mut dyn SqlSession, _database: &str, _name: &str) -> Result<()> {
 		Err(silence())
 	}

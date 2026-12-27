@@ -265,6 +265,7 @@ pub enum Reply {
 	UserForm(Packed<ssmw_domain::database_user::UserForm>),
 	RoleForm(Packed<ssmw_domain::roles::RoleForm>),
 	SchemaForm(Packed<ssmw_domain::schemas::SchemaForm>),
+	SchemaContents(Packed<ssmw_domain::schemas::SchemaContents>),
 	SecurablesForm(Packed<ssmw_domain::permissions::SecurablesForm>),
 	EffectivePermissions(Packed<ssmw_domain::permissions::EffectivePermissions>),
 	CredentialForm(Packed<ssmw_domain::credential::CredentialForm>),
@@ -846,6 +847,13 @@ mod tests {
 				..Default::default()
 			},
 			Reply::SchemaForm,
+		);
+		round_trip_packed(
+			&ssmw_domain::schemas::SchemaContents {
+				items: Vec::new(),
+				schemas: vec!["dbo".into()],
+			},
+			Reply::SchemaContents,
 		);
 		round_trip(&Call::Security(SecurityCall::SaveUser {
 			connection: 3,

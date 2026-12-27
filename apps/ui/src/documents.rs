@@ -133,6 +133,13 @@ pub(crate) enum DocKind {
 		database: String,
 		name: Option<String>,
 	},
+	/// Move to another schema: what `schema` holds, `object` ticked.
+	MoveObjects {
+		connection: ConnectionId,
+		database: String,
+		schema: String,
+		object: Option<String>,
+	},
 	/// New Credential (`name: None`) or Credential Properties: a server credential (`database: None`) or a database
 	/// scoped one.
 	Credential {
@@ -255,6 +262,7 @@ impl DocKind {
 			| Self::DbUser { connection, .. }
 			| Self::Role { connection, .. }
 			| Self::Schema { connection, .. }
+			| Self::MoveObjects { connection, .. }
 			| Self::Securables { connection, .. }
 			| Self::Credential { connection, .. }
 			| Self::Key { connection, .. }
@@ -311,7 +319,7 @@ impl DocKind {
 			Self::AttachDatabase { .. } => "plug",
 			Self::Login { .. } | Self::DbUser { .. } => "user",
 			Self::Role { .. } => "users",
-			Self::Schema { .. } => "layers",
+			Self::Schema { .. } | Self::MoveObjects { .. } => "layers",
 			Self::Securables { .. } => "shield-check",
 			Self::Credential { .. } | Self::Key { .. } => "key-round",
 			Self::Encryption { .. } => "lock-keyhole",
@@ -1310,6 +1318,30 @@ impl Documents {
 			return;
 		}
 		self.push(title, kind);
+	}
+
+	/// Opens a page that moves things of `schema` to another one, with `object` ticked.
+	pub(crate) fn open_move_objects(
+		self,
+		connection: ConnectionId,
+		database: String,
+		schema: String,
+		object: Option<String>,
+	) {
+		let title = t!(
+			"Move to another schema · {0}.{1}",
+			0 = database.clone(),
+			1 = schema.clone()
+		);
+		self.push(
+			title,
+			DocKind::MoveObjects {
+				connection,
+				database,
+				schema,
+				object,
+			},
+		);
 	}
 
 	/// A Schema tab now shows `name` (after Create).

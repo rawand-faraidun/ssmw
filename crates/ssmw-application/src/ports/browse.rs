@@ -419,6 +419,16 @@ pub trait ServerSecurity: Send + Sync {
 		change: &ssmw_domain::schemas::SchemaChange,
 		seen: Option<&ssmw_domain::metadata::SchemaDefinition>,
 	) -> Result<()>;
+	/// What is in the schema and where it can go; [`Error::NotFound`](crate::Error::NotFound) when there is no such
+	/// schema.
+	async fn schema_contents(
+		&self,
+		session: &mut dyn SqlSession,
+		database: &str,
+		schema: &str,
+	) -> Result<ssmw_domain::schemas::SchemaContents>;
+	/// Moves things to another schema, all or none, checked against what the schema holds now (read again here).
+	async fn move_objects(&self, session: &mut dyn SqlSession, change: &ssmw_domain::schemas::SchemaMove) -> Result<()>;
 	/// Drops a schema (not one every database has).
 	async fn drop_schema(&self, session: &mut dyn SqlSession, database: &str, name: &str) -> Result<()>;
 	/// The Securables page's data: `grantee`'s explicit permissions in `database`, and what can be added;

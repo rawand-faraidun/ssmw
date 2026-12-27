@@ -623,6 +623,17 @@ async fn security_call(state: &AppState, scope: &CallScope<'_>, call: SecurityCa
 			security.save_schema(scope, connection, &change, seen.as_ref()).await?;
 			Reply::Done
 		}
+		SecurityCall::SchemaContents {
+			connection,
+			database,
+			schema,
+		} => Reply::SchemaContents(Packed::new(
+			&security.schema_contents(scope, connection, &database, &schema).await?,
+		)),
+		SecurityCall::MoveObjects { connection, change } => {
+			security.move_objects(scope, connection, &change).await?;
+			Reply::Done
+		}
 		SecurityCall::DropSchema {
 			connection,
 			database,

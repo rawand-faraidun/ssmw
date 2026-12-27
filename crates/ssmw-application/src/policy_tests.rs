@@ -195,6 +195,14 @@ async fn every_use_case_asks_for_its_permission() {
 		check!(Browse, security.schema_form(&s, c, "Shop", Some("sales")));
 		check!(Operate, security.save_schema(&s, c, &new_schema, None));
 		check!(Operate, security.drop_schema(&s, c, "Shop", "sales"));
+		let to_dbo = ssmw_domain::schemas::SchemaMove {
+			database: "Shop".into(),
+			from: "sales".into(),
+			to: "dbo".into(),
+			items: Vec::new(),
+		};
+		check!(Browse, security.schema_contents(&s, c, "Shop", "sales"));
+		check!(Operate, security.move_objects(&s, c, &to_dbo));
 		let grants = ssmw_domain::permissions::PermissionsChange {
 			database: "Shop".into(),
 			grantee: "app".into(),
@@ -219,7 +227,7 @@ async fn every_use_case_asks_for_its_permission() {
 		check!(Operate, security.save_permissions(&s, c, &grants));
 	}
 	// Every public use case of the six services, three times. A new one belongs in the list above.
-	assert_eq!(checked, 89 * 3);
+	assert_eq!(checked, 91 * 3);
 }
 
 /// Invalid input from someone who isn't allowed is refused as "not allowed", not explained: validation messages

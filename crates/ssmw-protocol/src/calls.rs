@@ -714,6 +714,17 @@ pub enum SecurityCall {
 		change: ssmw_domain::schemas::SchemaChange,
 		seen: Option<ssmw_domain::metadata::SchemaDefinition>,
 	},
+	/// What the schema holds, and the schemas it can go to → [`Reply::SchemaContents`](crate::Reply::SchemaContents).
+	SchemaContents {
+		connection: ConnectionId,
+		database: String,
+		schema: String,
+	},
+	/// Moves things to another schema, all or none → [`Reply::Done`](crate::Reply::Done).
+	MoveObjects {
+		connection: ConnectionId,
+		change: ssmw_domain::schemas::SchemaMove,
+	},
 	/// Drops a schema → [`Reply::Done`](crate::Reply::Done).
 	DropSchema {
 		connection: ConnectionId,
@@ -785,6 +796,7 @@ impl SecurityCall {
 				| Self::UserForm { .. }
 				| Self::RoleForm { .. }
 				| Self::SchemaForm { .. }
+				| Self::SchemaContents { .. }
 				| Self::SecurablesForm { .. }
 				| Self::EffectivePermissions { .. }
 				| Self::CredentialForm { .. }

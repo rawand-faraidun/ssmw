@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { closeTab, openDatabase, queryWindow, serverTest } from './helpers'
+import { closeTab, contextMenu, newQuery, openDatabase, queryWindow, serverTest, write } from './helpers'
 
 serverTest('a new database, as a script', async ({ page, tree }) => {
 	// New Database (lazy chunk): files follow the name; the script, not run.
@@ -225,6 +225,44 @@ serverTest('a schema is made and deleted', async ({ page, tree }) => {
 	await page.getByRole('button', { name: 'Delete schema' }).click()
 	await expect(tree.getByRole('button', { name: new RegExp(`^${schemaName}`) })).toHaveCount(0, { timeout: 15_000 })
 	await expect(page.getByRole('tab', { name: `Schema · SsmwFixtures.${schemaName}` })).toHaveCount(0)
+})
+
+serverTest('a table moves to another schema', async ({ page, tree }) => {
+	const window = await newQuery(page, tree)
+	const table = `e2e_move_${Date.now()}`
+	await write(page, window, `CREATE TABLE dbo.${table} (id int);`)
+	await page.keyboard.press('F5')
+	await expect(window.getByRole('status')).toContainText('Query executed', { timeout: 20_000 })
+	await tree
+		.getByRole('button', { name: /Tables$/ })
+		.first()
+		.click()
+	await contextMenu(
+		page,
+		tree.getByRole('button', { name: new RegExp(`^dbo\\.${table}`) }),
+		'Move to Another Schema…'
+	)
+	const move = page.getByRole('form', { name: 'Move to another schema' })
+	await expect(move.getByRole('checkbox', { name: `Move ${table}` })).toBeChecked({ timeout: 15_000 })
+	await expect(move.getByRole('button', { name: 'Move', exact: true })).toBeDisabled()
+	await expect(move).toContainText('Choose the schema to move to.')
+	await move.getByLabel('Schema', { exact: true }).selectOption('audit')
+	await move.getByRole('button', { name: 'Open as script' }).click()
+	await expect(queryWindow(page).locator('.cm-content')).toContainText(
+		`ALTER SCHEMA [audit] TRANSFER OBJECT::[dbo].[${table}];`
+	)
+	await closeTab(page)
+	await page.getByRole('tab', { name: /^Move to another schema/ }).click()
+	await move.getByRole('button', { name: 'Move', exact: true }).click()
+	await page.getByRole('dialog').getByRole('button', { name: 'Move', exact: true }).click()
+	await expect(move).toContainText('Moved to the schema audit.', { timeout: 15_000 })
+	await expect(move.getByRole('checkbox', { name: `Move ${table}` })).toHaveCount(0)
+	// The tree shows it in its new schema by itself.
+	await expect(tree.getByRole('button', { name: new RegExp(`^audit\\.${table}`) })).toBeVisible({ timeout: 15_000 })
+	await closeTab(page)
+	await write(page, queryWindow(page), `DROP TABLE audit.${table};`)
+	await page.keyboard.press('F5')
+	await expect(queryWindow(page).getByRole('status')).toContainText('Query executed', { timeout: 20_000 })
 })
 
 serverTest('server configuration, as a script', async ({ page, name, tree }) => {
