@@ -11,7 +11,7 @@ use ssmw_domain::backup::{
 use ssmw_domain::server::{Engine, ServerPaths};
 use ssmw_protocol::{BackupCall, ConnectionId, Reply, ServerCall};
 
-use ssmw_ui_kit::{icon, known};
+use ssmw_ui_kit::{HeadColumn, Sort, SortHead, SortKey, icon, known, sort_rows};
 
 use crate::connection::use_link;
 use crate::documents::{RunStep, use_documents};
@@ -55,6 +55,34 @@ fn set_text(set: &BackupSet) -> String {
 		text.push_str(t!(" (copy-only)"));
 	}
 	text
+}
+
+/// The backup sets' columns, in order.
+const SET_COLUMNS: [HeadColumn; 7] = [
+	HeadColumn::plain(n!("Restore")),
+	HeadColumn::text(n!("Type")),
+	HeadColumn::text(n!("Name")),
+	HeadColumn::text(n!("Finished")),
+	HeadColumn::text(n!("Database")),
+	HeadColumn::number(n!("Position")),
+	HeadColumn::text(n!("Files")),
+];
+
+/// Where each row of the list is in `sets`: ordered on the screen only, a restore goes by their own order.
+fn set_order(sets: &[BackupSet], sort: Option<Sort>) -> Vec<usize> {
+	let mut order: Vec<usize> = (0..sets.len()).collect();
+	sort_rows(&mut order, sort, |&i, column| {
+		let set = &sets[i];
+		match column {
+			1 => SortKey::text(&set_text(set)),
+			2 => SortKey::text(&set.name),
+			3 => SortKey::text(&set.finished),
+			4 => SortKey::text(&set.database),
+			5 => SortKey::wide(set.position.into()),
+			_ => SortKey::text(&set.files.join(", ")),
+		}
+	});
+	order
 }
 
 /// The last part of a path or URL.
@@ -187,6 +215,7 @@ pub(crate) fn RestoreDialog(doc: u32, connection: ConnectionId, database: Option
 	let device_files = RwSignal::new(String::new());
 	let sets = RwSignal::new(Vec::<BackupSet>::new());
 	let chosen = RwSignal::new(Vec::<bool>::new());
+	let sort = RwSignal::new(None::<Sort>);
 	let stop_at = RwSignal::new(String::new());
 	let target = RwSignal::new(database.unwrap_or_default());
 	let files = RwSignal::new(Vec::<BackupFile>::new());
@@ -1047,18 +1076,10 @@ pub(crate) fn RestoreDialog(doc: u32, connection: ConnectionId, database: Option
 				}}
 				<table class="details-table sets-table">
 					<thead>
-						<tr>
-							<th>{t!("Restore")}</th>
-							<th>{t!("Type")}</th>
-							<th>{t!("Name")}</th>
-							<th>{t!("Finished")}</th>
-							<th>{t!("Database")}</th>
-							<th>{t!("Position")}</th>
-							<th>{t!("Files")}</th>
-						</tr>
+						<SortHead columns=SET_COLUMNS.to_vec() sort=sort />
 					</thead>
 					<tbody>
-						<For each=move || 0..sets.with(Vec::len) key=|i| *i let:i>
+						<For each=move || sets.with(|s| set_order(s, sort.get())) key=|i| *i let:i>
 							{move || {
 								sets
 									.with(|all| all.get(i).cloned())

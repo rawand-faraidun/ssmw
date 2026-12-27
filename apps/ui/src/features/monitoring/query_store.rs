@@ -91,6 +91,30 @@ fn columns(report: Report) -> Vec<Col> {
 }
 
 /// A column's header; totals and averages of the metric are in its unit.
+/// A query's plans, in order.
+const PLAN_COLUMNS: [HeadColumn; 8] = [
+	HeadColumn::number(n!("Plan")),
+	HeadColumn::number(n!("Executions")),
+	HeadColumn::number(n!("Avg duration (ms)")),
+	HeadColumn::number(n!("Avg CPU (ms)")),
+	HeadColumn::number(n!("Avg reads")),
+	HeadColumn::text(n!("Last run")),
+	HeadColumn::text(n!("Forced")),
+	HeadColumn::hidden(n!("Actions")),
+];
+
+fn plan_sort_key(plan: &StoredPlan, column: usize) -> SortKey {
+	match column {
+		0 => SortKey::wide(plan.plan_id),
+		1 => SortKey::wide(plan.executions),
+		2 => SortKey::Number(plan.avg_duration_ms),
+		3 => SortKey::Number(plan.avg_cpu_ms),
+		4 => SortKey::Number(plan.avg_reads),
+		5 => SortKey::text(plan.last_execution.as_deref().unwrap_or_default()),
+		_ => SortKey::text(if plan.forced { "yes" } else { "" }),
+	}
+}
+
 fn head(col: Col, unit: &str) -> HeadColumn {
 	let pages = unit == "pages";
 	match col {
@@ -416,6 +440,7 @@ pub(crate) fn QueryStoreView(connection: ConnectionId, database: String) -> impl
 	let top_sort = RwSignal::new(None::<Sort>);
 	let plans = RwSignal::new(None::<Result<Vec<StoredPlan>, String>>);
 	let shown_plan = RwSignal::new(None::<i64>);
+	let plan_sort = RwSignal::new(None::<Sort>);
 	// Another of the query's plans to compare the shown one with (SSMS's Compare Plans).
 	let compare_with = RwSignal::new(None::<i64>);
 	// Choosing the plan it is compared with shows that plan alone.
@@ -951,89 +976,82 @@ pub(crate) fn QueryStoreView(connection: ConnectionId, database: String) -> impl
 									view! {
 										<table class="details-table" aria-label=t!("Plans")>
 											<thead>
-												<tr>
-													<th>{t!("Plan")}</th>
-													<th class="num">{t!("Executions")}</th>
-													<th class="num">{t!("Avg duration (ms)")}</th>
-													<th class="num">{t!("Avg CPU (ms)")}</th>
-													<th class="num">{t!("Avg reads")}</th>
-													<th>{t!("Last run")}</th>
-													<th>{t!("Forced")}</th>
-													<th>
-														<span class="visually-hidden">{t!("Actions")}</span>
-													</th>
-												</tr>
+												<SortHead columns=PLAN_COLUMNS.to_vec() sort=plan_sort />
 											</thead>
 											<tbody>
-												{list
-													.into_iter()
-													.map(|p| {
-														let plan_id = p.plan_id;
-														let forced = p.forced;
-														let failure = p
-															.last_force_failure
-															.clone()
-															.filter(|f| !f.is_empty() && f != "NONE")
-															.map(|f| t!(" (forcing failed {0}×: {f})", 0 = p.force_failures, f = f));
-														view! {
-															<tr
-																class=move || if shown_plan.get() == Some(plan_id) { "selected" } else { "" }
-																aria-current=move || (shown_plan.get() == Some(plan_id)).then_some("true")
-																tabindex="0"
-																on:click=move |_| shown_plan.set(Some(plan_id))
-																on:keydown=move |ev| {
-																	if ev.key() == "Enter" || ev.key() == " " {
-																		ev.prevent_default();
-																		shown_plan.set(Some(plan_id));
+												{move || {
+													let mut list = list.clone();
+													sort_rows(&mut list, plan_sort.get(), plan_sort_key);
+													list
+														.into_iter()
+														.map(|p| {
+															let plan_id = p.plan_id;
+															let forced = p.forced;
+															let failure = p
+																.last_force_failure
+																.clone()
+																.filter(|f| !f.is_empty() && f != "NONE")
+																.map(|f| t!(" (forcing failed {0}×: {f})", 0 = p.force_failures, f = f));
+															view! {
+																<tr
+																	class=move || if shown_plan.get() == Some(plan_id) { "selected" } else { "" }
+																	aria-current=move || (shown_plan.get() == Some(plan_id)).then_some("true")
+																	tabindex="0"
+																	on:click=move |_| shown_plan.set(Some(plan_id))
+																	on:keydown=move |ev| {
+																		if ev.key() == "Enter" || ev.key() == " " {
+																			ev.prevent_default();
+																			shown_plan.set(Some(plan_id));
+																		}
 																	}
-																}
-															>
-																<td>{plan_id}</td>
-																<td class="num">{p.executions}</td>
-																<td class="num">{number(p.avg_duration_ms)}</td>
-																<td class="num">{number(p.avg_cpu_ms)}</td>
-																<td class="num">{number(p.avg_reads)}</td>
-																<td>{p.last_execution.clone()}</td>
-																<td>{if forced { t!("Yes") } else { "" }}{failure}</td>
-																<td>
-																	<button
-																		class="ghost"
-																		aria-label=t!(
-																			"{0} plan {plan_id}", 0 = if forced { t!("Unforce") } else { t!("Force") }, plan_id = plan_id
-																		)
-																		on:click=move |ev| {
-																			ev.stop_propagation();
-																			force(query_id, plan_id, !forced);
-																		}
-																	>
-																		{if forced { t!("Unforce plan") } else { t!("Force plan") }}
-																	</button>
-																	<button
-																		class="ghost"
-																		aria-label=t!("Script plan {plan_id}", plan_id = plan_id)
-																		on:click=move |ev| {
-																			ev.stop_propagation();
-																			let call = if forced {
-																				"sp_query_store_unforce_plan"
-																			} else {
-																				"sp_query_store_force_plan"
-																			};
-																			crate::workspace::open_script(
-																				open,
-																				docs,
-																				connection,
-																				Some(database.get_value()),
-																				format!("EXEC sys.{call} @query_id = {query_id}, @plan_id = {plan_id};\n"),
-																			);
-																		}
-																	>
-																		{t!("Script")}
-																	</button>
-																</td>
-															</tr>
-														}
-													})
-													.collect_view()}
+																>
+																	<td class="num">{plan_id}</td>
+																	<td class="num">{p.executions}</td>
+																	<td class="num">{number(p.avg_duration_ms)}</td>
+																	<td class="num">{number(p.avg_cpu_ms)}</td>
+																	<td class="num">{number(p.avg_reads)}</td>
+																	<td>{p.last_execution.clone()}</td>
+																	<td>{if forced { t!("Yes") } else { "" }}{failure}</td>
+																	<td>
+																		<button
+																			class="ghost"
+																			aria-label=t!(
+																				"{0} plan {plan_id}", 0 = if forced { t!("Unforce") } else { t!("Force") }, plan_id = plan_id
+																			)
+																			on:click=move |ev| {
+																				ev.stop_propagation();
+																				force(query_id, plan_id, !forced);
+																			}
+																		>
+																			{if forced { t!("Unforce plan") } else { t!("Force plan") }}
+																		</button>
+																		<button
+																			class="ghost"
+																			aria-label=t!("Script plan {plan_id}", plan_id = plan_id)
+																			on:click=move |ev| {
+																				ev.stop_propagation();
+																				let call = if forced {
+																					"sp_query_store_unforce_plan"
+																				} else {
+																					"sp_query_store_force_plan"
+																				};
+																				crate::workspace::open_script(
+																					open,
+																					docs,
+																					connection,
+																					Some(database.get_value()),
+																					format!("EXEC sys.{call} @query_id = {query_id}, @plan_id = {plan_id};\n"),
+																				);
+																			}
+																		>
+																			{t!("Script")}
+																		</button>
+																	</td>
+																</tr>
+															}
+														})
+														.collect_view()
+												}}
 											</tbody>
 										</table>
 										{move || {

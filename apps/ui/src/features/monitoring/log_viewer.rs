@@ -2,9 +2,9 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use ssmw_domain::logs::{LogArchive, LogKind, LogPage};
+use ssmw_domain::logs::{LogArchive, LogEntry, LogKind, LogPage};
 use ssmw_protocol::{ConnectionId, Reply, ServerCall};
-use ssmw_ui_kit::icon;
+use ssmw_ui_kit::{HeadColumn, Sort, SortHead, SortKey, icon, sort_rows};
 
 use crate::connection::use_link;
 
@@ -17,6 +17,27 @@ fn is_error(source: &str, text: &str, kind: LogKind) -> bool {
 	}
 }
 
+/// The entries' columns; the Agent's log has levels where SQL Server's has sources.
+fn columns(kind: LogKind) -> Vec<HeadColumn> {
+	vec![
+		HeadColumn::text(n!("Date")),
+		if kind == LogKind::Agent {
+			HeadColumn::text(n!("Level"))
+		} else {
+			HeadColumn::text(n!("Source"))
+		},
+		HeadColumn::text(n!("Message")),
+	]
+}
+
+fn sort_key(entry: &LogEntry, column: usize) -> SortKey {
+	SortKey::text(match column {
+		0 => &entry.date,
+		1 => &entry.source,
+		_ => &entry.text,
+	})
+}
+
 #[component]
 pub(crate) fn LogViewer(connection: ConnectionId, kind: LogKind, archive: i32) -> impl IntoView {
 	let api = use_link();
@@ -27,6 +48,7 @@ pub(crate) fn LogViewer(connection: ConnectionId, kind: LogKind, archive: i32) -
 	let applied = RwSignal::new(String::new());
 	let page = RwSignal::new(None::<Result<LogPage, String>>);
 	let refresh = RwSignal::new(0_u32);
+	let sort = RwSignal::new(None::<Sort>);
 	// A log can be gigabytes: by default only the last week is read.
 	let since = RwSignal::new(Some(7_u32));
 
@@ -63,7 +85,7 @@ pub(crate) fn LogViewer(connection: ConnectionId, kind: LogKind, archive: i32) -
 		<div class="page-form activity-monitor" role="region" aria-label=t!("Log File Viewer")>
 			<header class="page-head">
 				<h2>{t!("Log File Viewer")}</h2>
-				<p class="hint">{t!("Newest first. Times are the server's.")}</p>
+				<p class="hint">{t!("Times are the server's.")}</p>
 			</header>
 			<div class="toolbar">
 				<label>
@@ -151,7 +173,8 @@ pub(crate) fn LogViewer(connection: ConnectionId, kind: LogKind, archive: i32) -
 					}
 						.into_any()
 				}
-				Some(Ok(p)) => {
+				Some(Ok(mut p)) => {
+					sort_rows(&mut p.entries, sort.get(), sort_key);
 					let count = format!(
 						"{}{}",
 						tn!(p.entries.len(), "{n} entry", "{n} entries"),
@@ -177,11 +200,7 @@ pub(crate) fn LogViewer(connection: ConnectionId, kind: LogKind, archive: i32) -
 						<div class="table-scroll log-table">
 							<table class="details-table" aria-label=t!("Log entries")>
 								<thead>
-									<tr>
-										<th>{t!("Date")}</th>
-										<th>{if kind == LogKind::Agent { t!("Level") } else { t!("Source") }}</th>
-										<th>{t!("Message")}</th>
-									</tr>
+									<SortHead columns=columns(kind) sort=sort />
 								</thead>
 								<tbody>{rows}</tbody>
 							</table>

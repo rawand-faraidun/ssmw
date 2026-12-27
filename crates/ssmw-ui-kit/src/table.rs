@@ -73,6 +73,8 @@ pub struct HeadColumn {
 	pub sortable: bool,
 	/// Numbers start with the largest (what one looks for in a metric); text starts at A.
 	pub numeric: bool,
+	/// Its label is only read aloud (a column of buttons or bars).
+	pub hidden: bool,
 }
 
 impl HeadColumn {
@@ -81,6 +83,7 @@ impl HeadColumn {
 			label,
 			sortable: true,
 			numeric: false,
+			hidden: false,
 		}
 	}
 
@@ -89,6 +92,7 @@ impl HeadColumn {
 			label,
 			sortable: true,
 			numeric: true,
+			hidden: false,
 		}
 	}
 
@@ -98,6 +102,15 @@ impl HeadColumn {
 			label,
 			sortable: false,
 			numeric: false,
+			hidden: false,
+		}
+	}
+
+	/// A column that can't be sorted and explains itself on the screen.
+	pub const fn hidden(label: &'static str) -> Self {
+		Self {
+			hidden: true,
+			..Self::plain(label)
 		}
 	}
 }
@@ -125,7 +138,12 @@ pub fn SortHead(columns: Vec<HeadColumn>, sort: RwSignal<Option<Sort>>) -> impl 
 		.enumerate()
 		.map(|(i, column)| {
 			if !column.sortable {
-				return view! { <th scope="col">{tr(column.label)}</th> }.into_any();
+				return view! {
+					<th scope="col">
+						<span class:visually-hidden=column.hidden>{tr(column.label)}</span>
+					</th>
+				}
+				.into_any();
 			}
 			let state = move || sort.get().filter(|s| s.column == i);
 			view! {

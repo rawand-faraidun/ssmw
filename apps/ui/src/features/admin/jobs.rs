@@ -68,6 +68,25 @@ const JOB_COLUMNS: [HeadColumn; 9] = [
 	HeadColumn::text(n!("Owner")),
 ];
 
+/// A job's history, in order.
+const RUN_COLUMNS: [HeadColumn; 5] = [
+	HeadColumn::text(n!("Run")),
+	HeadColumn::number(n!("Step")),
+	HeadColumn::text(n!("Outcome")),
+	HeadColumn::number(n!("Duration")),
+	HeadColumn::text(n!("Message")),
+];
+
+fn run_sort_key(run: &JobRun, column: usize) -> SortKey {
+	match column {
+		0 => SortKey::text(&run.run),
+		1 => SortKey::wide(run.step_id.into()),
+		2 => SortKey::text(&run.outcome),
+		3 => SortKey::wide(run.duration_s),
+		_ => SortKey::text(&run.message),
+	}
+}
+
 /// What a job sorts as in a column of [`JOB_COLUMNS`] (times are `yyyy-mm-dd hh:mm:ss` text, which sorts as time).
 fn job_sort_key(job: &Job, column: usize) -> SortKey {
 	match column {
@@ -168,6 +187,7 @@ pub(crate) fn JobActivityMonitor(doc: u32, connection: ConnectionId) -> impl Int
 				.and_then(|list| list.iter().find(|job| job.id == id).cloned())
 		})
 	};
+	let run_sort = RwSignal::new(None::<Sort>);
 	// Start at Step: the job's steps once asked for, and the one picked.
 	let steps = RwSignal::new(None::<(String, Vec<(i32, String)>)>);
 	let step_pick = RwSignal::new(String::new());
@@ -489,7 +509,7 @@ pub(crate) fn JobActivityMonitor(doc: u32, connection: ConnectionId) -> impl Int
 										</div>
 									}
 								})}
-							<h3 class="hint">{t!("History (newest first)")}</h3>
+							<h3 class="hint">{t!("History")}</h3>
 							{move || match history.get() {
 								None => view! { <p class="empty">{t!("Loading…")}</p> }.into_any(),
 								Some(Err(e)) => {
@@ -503,18 +523,13 @@ pub(crate) fn JobActivityMonitor(doc: u32, connection: ConnectionId) -> impl Int
 								Some(Ok(runs)) if runs.is_empty() => {
 									view! { <p class="empty">{t!("It has not run (or its history was cleaned up).")}</p> }.into_any()
 								}
-								Some(Ok(runs)) => {
+								Some(Ok(mut runs)) => {
+									sort_rows(&mut runs, run_sort.get(), run_sort_key);
 									view! {
 										<div class="table-scroll">
 											<table class="details-table job-history" aria-label=t!("Job history")>
 												<thead>
-													<tr>
-														<th>{t!("Run")}</th>
-														<th>{t!("Step")}</th>
-														<th>{t!("Outcome")}</th>
-														<th>{t!("Duration")}</th>
-														<th>{t!("Message")}</th>
-													</tr>
+													<SortHead columns=RUN_COLUMNS.to_vec() sort=run_sort />
 												</thead>
 												<tbody>
 													{runs

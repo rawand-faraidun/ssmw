@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use ssmw_domain::query::Value;
-use ssmw_domain::reports::{DiskUsage, IndexAction, IndexReport, IndexStat};
+use ssmw_domain::reports::{DatabaseFile, DiskUsage, IndexAction, IndexReport, IndexStat};
 use ssmw_domain::server::Engine;
 use ssmw_protocol::{ConnectionId, DiagnosticsCall, Reply};
 use ssmw_scripting::maintenance::{index_maintenance, use_database};
@@ -19,6 +19,29 @@ use crate::workspace::use_open_servers;
 
 /// Tables in the "Largest tables" chart.
 const LARGEST: usize = 10;
+
+/// A database's files, in order.
+const FILE_COLUMNS: [HeadColumn; 7] = [
+	HeadColumn::text(n!("Name")),
+	HeadColumn::text(n!("Holds")),
+	HeadColumn::number(n!("Size")),
+	HeadColumn::number(n!("Used")),
+	HeadColumn::hidden(n!("Share used")),
+	HeadColumn::text(n!("Grows by")),
+	HeadColumn::number(n!("Up to")),
+];
+
+fn file_sort_key(file: &DatabaseFile, column: usize) -> SortKey {
+	match column {
+		0 => SortKey::text(&file.name),
+		1 => SortKey::text(&file.kind),
+		2 => SortKey::Number(file.size_mb),
+		3 => SortKey::optional(file.used_mb),
+		5 => SortKey::text(&file.growth),
+		// Without a limit is the most.
+		_ => file.max_size_mb.map_or(SortKey::Number(f64::INFINITY), SortKey::wide),
+	}
+}
 
 fn kb(value: i64) -> String {
 	#[allow(clippy::cast_precision_loss, reason = "display")]
@@ -261,49 +284,54 @@ fn DiskUsageCard(usage: DiskUsage, database: String) -> impl IntoView {
 			}
 		})
 		.collect_view();
-	let files = usage
-		.files
-		.into_iter()
-		.map(|f| {
-			let percent = f.used_mb.filter(|_| f.size_mb > 0.0).map(|u| u / f.size_mb * 100.0);
-			let kind = match f.kind.as_str() {
-				"ROWS" => t!("Data").to_owned(),
-				"LOG" => t!("Log").to_owned(),
-				other => other.to_owned(),
-			};
-			let limit = f.max_size_mb.map_or_else(
-				|| t!("Unlimited").to_owned(),
-				|m| {
-					format!(
-						"{} MB",
-						crate::features::query::results::thousands(u64::try_from(m).unwrap_or_default())
-					)
-				},
-			);
-			view! {
-				<tr>
-					<td>
-						<strong>{f.name}</strong>
-					</td>
-					<td>{kind}</td>
-					<td class="num">{size(f.size_mb)}</td>
-					<td class="num">{f.used_mb.map(size)}</td>
-					<td>
-						{percent
-							.map(|p| {
-								view! {
-									<span class="used-bar" title=t!("{p}% used", p = format_args!("{:.0}", p))>
-										<i style:width=format!("{p:.1}%") />
-									</span>
-								}
-							})}
-					</td>
-					<td class="num">{f.growth}</td>
-					<td class="num">{limit}</td>
-				</tr>
-			}
-		})
-		.collect_view();
+	let file_sort = RwSignal::new(None::<Sort>);
+	let all_files = usage.files;
+	let files = move || {
+		let mut list = all_files.clone();
+		sort_rows(&mut list, file_sort.get(), file_sort_key);
+		list
+			.into_iter()
+			.map(|f| {
+				let percent = f.used_mb.filter(|_| f.size_mb > 0.0).map(|u| u / f.size_mb * 100.0);
+				let kind = match f.kind.as_str() {
+					"ROWS" => t!("Data").to_owned(),
+					"LOG" => t!("Log").to_owned(),
+					other => other.to_owned(),
+				};
+				let limit = f.max_size_mb.map_or_else(
+					|| t!("Unlimited").to_owned(),
+					|m| {
+						format!(
+							"{} MB",
+							crate::features::query::results::thousands(u64::try_from(m).unwrap_or_default())
+						)
+					},
+				);
+				view! {
+					<tr>
+						<td>
+							<strong>{f.name}</strong>
+						</td>
+						<td>{kind}</td>
+						<td class="num">{size(f.size_mb)}</td>
+						<td class="num">{f.used_mb.map(size)}</td>
+						<td>
+							{percent
+								.map(|p| {
+									view! {
+										<span class="used-bar" title=t!("{p}% used", p = format_args!("{:.0}", p))>
+											<i style:width=format!("{p:.1}%") />
+										</span>
+									}
+								})}
+						</td>
+						<td class="num">{f.growth}</td>
+						<td class="num">{limit}</td>
+					</tr>
+				}
+			})
+			.collect_view()
+	};
 	let table_sort = RwSignal::new(None::<Sort>);
 	let largest = largest_tables(&usage.tables);
 	let tables_visible = usage.tables_visible;
@@ -350,17 +378,7 @@ fn DiskUsageCard(usage: DiskUsage, database: String) -> impl IntoView {
 			<div class="table-scroll">
 				<table class="details-table boxed" aria-label=t!("Files")>
 					<thead>
-						<tr>
-							<th>{t!("Name")}</th>
-							<th>{t!("Holds")}</th>
-							<th class="num">{t!("Size")}</th>
-							<th class="num">{t!("Used")}</th>
-							<th>
-								<span class="visually-hidden">{t!("Share used")}</span>
-							</th>
-							<th class="num">{t!("Grows by")}</th>
-							<th class="num">{t!("Up to")}</th>
-						</tr>
+						<SortHead columns=FILE_COLUMNS.to_vec() sort=file_sort />
 					</thead>
 					<tbody>{files}</tbody>
 				</table>

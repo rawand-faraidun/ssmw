@@ -5,7 +5,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use ssmw_domain::server::{ServerDrive, ServerEntry, ServerFolder, free_space};
 use ssmw_protocol::{ConnectionId, Reply, ServerCall};
-use ssmw_ui_kit::{Dialog, icon, takes_focus};
+use ssmw_ui_kit::{Dialog, HeadColumn, Sort, SortHead, SortKey, icon, sort_rows, takes_focus};
 
 use crate::connection::use_link;
 
@@ -17,6 +17,24 @@ pub(crate) enum PickMode {
 	/// A database's data or log file (Attach).
 	DatabaseFile,
 	Folder,
+}
+
+const COLUMNS: [HeadColumn; 3] = [
+	HeadColumn::text(n!("Name")),
+	HeadColumn::number(n!("Size")),
+	HeadColumn::text(n!("Modified")),
+];
+
+/// The entries in the order asked for: folders before files, whatever it is.
+fn ordered(mut entries: Vec<ServerEntry>, sort: Option<Sort>) -> Vec<ServerEntry> {
+	sort_rows(&mut entries, sort, |e, column| match column {
+		0 => SortKey::text(&e.name),
+		1 if e.directory => SortKey::Missing,
+		1 => SortKey::wide(i64::try_from(e.size).unwrap_or(i64::MAX)),
+		_ => SortKey::text(&e.modified),
+	});
+	entries.sort_by_key(|e| !e.directory);
+	entries
 }
 
 const BACKUP_EXTENSIONS: [&str; 4] = [".bak", ".trn", ".dif", ".log"];
@@ -103,6 +121,7 @@ pub(crate) fn FilePickerDialog(
 		&BACKUP_EXTENSIONS
 	};
 	let only_backups = RwSignal::new(picks_file);
+	let sort = RwSignal::new(None::<Sort>);
 	let shares = RwSignal::new(Vec::<String>::new());
 	spawn_local(async move {
 		if let Ok(list) = crate::api::get::<Vec<String>>("/api/shares").await {
@@ -288,16 +307,12 @@ pub(crate) fn FilePickerDialog(
 							.into_any()
 					}
 					Some(Ok(f)) => {
-						let entries = visible(&f.entries);
+						let entries = ordered(visible(&f.entries), sort.get());
 						let truncated = f.truncated;
 						view! {
 							<table class="details-table">
 								<thead>
-									<tr>
-										<th>{t!("Name")}</th>
-										<th class="num">{t!("Size")}</th>
-										<th>{t!("Modified")}</th>
-									</tr>
+									<SortHead columns=COLUMNS.to_vec() sort=sort />
 								</thead>
 								<tbody>
 									{entries
@@ -412,6 +427,31 @@ pub(crate) fn FilePickerDialog(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn folders_stay_before_files_in_every_order() {
+		let entry = |name: &str, directory, size, modified: &str| ServerEntry {
+			name: name.into(),
+			directory,
+			size,
+			modified: modified.into(),
+		};
+		let entries = vec![
+			entry("new", true, 0, "2026-12-02"),
+			entry("a.bak", false, 5, "2026-12-03"),
+			entry("B.bak", false, 90, "2026-12-01"),
+			entry("old", true, 0, "2026-12-01"),
+		];
+		let by = |column, descending| {
+			ordered(entries.clone(), Some(Sort { column, descending }))
+				.into_iter()
+				.map(|e| e.name)
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(by(0, true), ["old", "new", "B.bak", "a.bak"]);
+		assert_eq!(by(1, true), ["new", "old", "B.bak", "a.bak"]);
+		assert_eq!(by(2, false), ["old", "new", "B.bak", "a.bak"]);
+	}
 
 	#[test]
 	fn walks_up_linux_and_windows_paths() {

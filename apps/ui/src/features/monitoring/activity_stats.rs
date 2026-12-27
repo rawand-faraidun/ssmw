@@ -3,8 +3,9 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use ssmw_domain::activity::{Rates, ServerStats};
+use ssmw_domain::activity::{ExpensiveQuery, FileRate, Rates, ServerStats};
 use ssmw_protocol::{ConnectionId, DiagnosticsCall, Reply};
+use ssmw_ui_kit::{HeadColumn, Sort, SortHead, SortKey, sort_rows};
 
 use crate::connection::use_link;
 
@@ -336,55 +337,91 @@ pub(crate) fn summary(counters: ServerCounters, on_all: Callback<()>) -> impl In
 	}
 }
 
+const WAIT_COLUMNS: [HeadColumn; 4] = [
+	HeadColumn::text(n!("Category")),
+	HeadColumn::number(n!("Wait time (ms/s)")),
+	HeadColumn::number(n!("Since start (s)")),
+	HeadColumn::number(n!("Waits since start")),
+];
+
 /// Every wait category since the server started.
 pub(crate) fn waits_table(counters: ServerCounters) -> impl IntoView {
-	move || {
-		let (Some(Ok(now)), rates) = (counters.latest.get(), counters.rates.get()) else {
-			return ().into_any();
+	let sort = RwSignal::new(None::<Sort>);
+	let rows = move || {
+		let waits = match counters.latest.get() {
+			Some(Ok(now)) => now.waits,
+			_ => Vec::new(),
 		};
-		let rows = now
-			.waits
-			.iter()
+		let rates = counters.rates.get();
+		let mut rows: Vec<_> = waits
+			.into_iter()
 			.map(|w| {
 				let per_second = rates
 					.as_ref()
 					.and_then(|r| r.waits.iter().find(|(c, _)| *c == w.category))
-					.map(|(_, v)| rate(*v));
+					.map(|(_, v)| *v);
+				(w, per_second)
+			})
+			.collect();
+		sort_rows(&mut rows, sort.get(), |(w, per_second), column| match column {
+			0 => SortKey::text(&w.category),
+			1 => SortKey::optional(*per_second),
+			2 => SortKey::wide(w.wait_ms),
+			_ => SortKey::wide(w.waiting_tasks),
+		});
+		rows
+			.into_iter()
+			.map(|(w, per_second)| {
 				view! {
 					<tr>
-						<td>{w.category.clone()}</td>
-						<td class="num">{per_second}</td>
+						<td>{w.category}</td>
+						<td class="num">{per_second.map(rate)}</td>
 						<td class="num">{w.wait_ms / 1000}</td>
 						<td class="num">{w.waiting_tasks}</td>
 					</tr>
 				}
 			})
-			.collect_view();
-		view! {
-			<table class="details-table" aria-label=t!("Resource waits")>
-				<thead>
-					<tr>
-						<th>{t!("Category")}</th>
-						<th class="num">{t!("Wait time (ms/s)")}</th>
-						<th class="num">{t!("Since start (s)")}</th>
-						<th class="num">{t!("Waits since start")}</th>
-					</tr>
-				</thead>
-				<tbody>{rows}</tbody>
-			</table>
-		}
-		.into_any()
+			.collect_view()
+	};
+	view! {
+		<table class="details-table" aria-label=t!("Resource waits")>
+			<thead>
+				<SortHead columns=WAIT_COLUMNS.to_vec() sort=sort />
+			</thead>
+			<tbody>{rows}</tbody>
+		</table>
+	}
+}
+
+const FILE_COLUMNS: [HeadColumn; 7] = [
+	HeadColumn::text(n!("Database")),
+	HeadColumn::text(n!("File")),
+	HeadColumn::text(n!("Type")),
+	HeadColumn::number(n!("Read (MB/s)")),
+	HeadColumn::number(n!("Written (MB/s)")),
+	HeadColumn::number(n!("Read latency (ms)")),
+	HeadColumn::number(n!("Write latency (ms)")),
+];
+
+fn file_sort_key(file: &FileRate, column: usize) -> SortKey {
+	match column {
+		0 => SortKey::text(&file.database),
+		1 => SortKey::text(&file.file),
+		2 => SortKey::text(&file.kind),
+		3 => SortKey::Number(file.read_mb),
+		4 => SortKey::Number(file.write_mb),
+		5 => SortKey::optional(file.read_latency_ms),
+		_ => SortKey::optional(file.write_latency_ms),
 	}
 }
 
 /// Reads and writes of every database file.
 pub(crate) fn files_table(counters: ServerCounters) -> impl IntoView {
-	move || {
-		let Some(r) = counters.rates.get() else {
-			return view! { <p class="empty">{t!("Rates appear after the second refresh.")}</p> }.into_any();
-		};
-		let rows = r
-			.files
+	let sort = RwSignal::new(None::<Sort>);
+	let rows = move || {
+		let mut files = counters.rates.get().map(|r| r.files).unwrap_or_default();
+		sort_rows(&mut files, sort.get(), file_sort_key);
+		files
 			.into_iter()
 			.map(|f| {
 				view! {
@@ -399,39 +436,68 @@ pub(crate) fn files_table(counters: ServerCounters) -> impl IntoView {
 					</tr>
 				}
 			})
-			.collect_view();
-		view! {
+			.collect_view()
+	};
+	view! {
+		<Show
+			when=move || counters.rates.with(Option::is_some)
+			fallback=|| view! { <p class="empty">{t!("Rates appear after the second refresh.")}</p> }
+		>
 			<table class="details-table" aria-label=t!("Data file I/O")>
 				<thead>
-					<tr>
-						<th>{t!("Database")}</th>
-						<th>{t!("File")}</th>
-						<th>{t!("Type")}</th>
-						<th class="num">{t!("Read (MB/s)")}</th>
-						<th class="num">{t!("Written (MB/s)")}</th>
-						<th class="num">{t!("Read latency (ms)")}</th>
-						<th class="num">{t!("Write latency (ms)")}</th>
-					</tr>
+					<SortHead columns=FILE_COLUMNS.to_vec() sort=sort />
 				</thead>
 				<tbody>{rows}</tbody>
 			</table>
-		}
-		.into_any()
+		</Show>
+	}
+}
+
+const QUERY_COLUMNS: [HeadColumn; 9] = [
+	HeadColumn::text(n!("Query")),
+	HeadColumn::text(n!("Database")),
+	HeadColumn::number(n!("Executions")),
+	HeadColumn::number(n!("CPU (ms)")),
+	HeadColumn::number(n!("Avg CPU (ms)")),
+	HeadColumn::number(n!("Avg duration (ms)")),
+	HeadColumn::number(n!("Avg reads")),
+	HeadColumn::number(n!("Plans")),
+	HeadColumn::text(n!("Last run")),
+];
+
+/// A total per run.
+#[allow(clippy::cast_precision_loss, reason = "averages")]
+fn average(query: &ExpensiveQuery, total: i64) -> f64 {
+	total as f64 / query.executions.max(1) as f64
+}
+
+fn query_sort_key(query: &ExpensiveQuery, column: usize) -> SortKey {
+	match column {
+		0 => SortKey::text(&one_line(&query.text, 90)),
+		1 => SortKey::text(query.database.as_deref().unwrap_or_default()),
+		2 => SortKey::wide(query.executions),
+		3 => SortKey::wide(query.cpu_ms),
+		4 => SortKey::Number(average(query, query.cpu_ms)),
+		5 => SortKey::Number(average(query, query.duration_ms)),
+		6 => SortKey::Number(average(query, query.reads)),
+		7 => SortKey::wide(query.plans),
+		_ => SortKey::text(&query.last_execution),
 	}
 }
 
 /// Statements whose plans ran in the last minutes, by CPU.
 pub(crate) fn queries_table(counters: ServerCounters, open: Callback<String>) -> impl IntoView {
-	move || {
-		let Some(Ok(now)) = counters.latest.get() else {
-			return ().into_any();
+	let sort = RwSignal::new(None::<Sort>);
+	let rows = move || {
+		let mut queries = match counters.latest.get() {
+			Some(Ok(now)) => now.expensive,
+			_ => Vec::new(),
 		};
-		let rows = now
-			.expensive
+		sort_rows(&mut queries, sort.get(), query_sort_key);
+		queries
 			.into_iter()
 			.map(|q| {
-				#[allow(clippy::cast_precision_loss, reason = "averages")]
-				let avg = |total: i64| format!("{:.1}", total as f64 / q.executions.max(1) as f64);
+				let avg = |total: i64| format!("{:.1}", average(&q, total));
 				let text = q.text.clone();
 				view! {
 					<tr>
@@ -451,31 +517,18 @@ pub(crate) fn queries_table(counters: ServerCounters, open: Callback<String>) ->
 					</tr>
 				}
 			})
-			.collect_view();
-		view! {
-			<table class="details-table" aria-label=t!("Recent expensive queries")>
-				<caption class="hint">
-					{t!(
-						"Statements whose plans ran in the last 10 minutes; totals since the plan was cached. Read once a minute."
-					)}
-				</caption>
-				<thead>
-					<tr>
-						<th>{t!("Query")}</th>
-						<th>{t!("Database")}</th>
-						<th class="num">{t!("Executions")}</th>
-						<th class="num">{t!("CPU (ms)")}</th>
-						<th class="num">{t!("Avg CPU (ms)")}</th>
-						<th class="num">{t!("Avg duration (ms)")}</th>
-						<th class="num">{t!("Avg reads")}</th>
-						<th class="num">{t!("Plans")}</th>
-						<th>{t!("Last run")}</th>
-					</tr>
-				</thead>
-				<tbody>{rows}</tbody>
-			</table>
-		}
-		.into_any()
+			.collect_view()
+	};
+	view! {
+		<table class="details-table" aria-label=t!("Recent expensive queries")>
+			<caption class="hint">
+				{t!("Statements whose plans ran in the last 10 minutes; totals since the plan was cached. Read once a minute.")}
+			</caption>
+			<thead>
+				<SortHead columns=QUERY_COLUMNS.to_vec() sort=sort />
+			</thead>
+			<tbody>{rows}</tbody>
+		</table>
 	}
 }
 
