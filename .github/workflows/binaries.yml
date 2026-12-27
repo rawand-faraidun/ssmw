@@ -2,10 +2,16 @@ name: Binaries
 
 # Standalone `ssmw` binaries for Linux (static musl, x86_64 + aarch64), macOS (universal) and Windows.
 # - called by the release workflow → attached to the GitHub Release with SHA256SUMS and build provenance
-# - run by hand (Run workflow) → a dry run: everything is built and kept as workflow artifacts, nothing is published.
+# - a push to dev that changes the web product or this file, or run by hand (Run workflow) → a dry run: everything is
+#   built and kept as workflow artifacts, nothing is published.
 #   Use it after touching the build, so a release is never the first time the macOS and Windows builds run.
 on:
   workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - apps/web/**
+      - .github/workflows/binaries.yml
   workflow_call:
     inputs:
       version:
@@ -14,6 +20,11 @@ on:
         type: string
 
 permissions: {}
+
+# A newer push makes an older dry run pointless; a release is never cut off.
+concurrency:
+  group: binaries-${{ inputs.version || github.ref }}
+  cancel-in-progress: ${{ inputs.version == '' }}
 
 env:
   CARGO_TERM_COLOR: always

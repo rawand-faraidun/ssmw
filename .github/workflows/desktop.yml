@@ -2,11 +2,16 @@ name: Desktop
 
 # The desktop app and its installers: macOS (universal .dmg), Windows (installer), Linux (.deb and AppImage).
 # - called by the release workflow → attached to the GitHub Release
-# - run by hand (Run workflow) → a dry run: everything is built, tried and kept as workflow artifacts, nothing is
-#   published
+# - a push to dev that changes the app or this file, or run by hand (Run workflow) → a dry run: everything is built,
+#   tried and kept as workflow artifacts, nothing is published
 # Signed when the certificates are there, and able to update themselves when the update key is (docs/release.md).
 on:
   workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - apps/desktop/**
+      - .github/workflows/desktop.yml
   workflow_call:
     inputs:
       version:
@@ -15,6 +20,11 @@ on:
         type: string
 
 permissions: {}
+
+# A newer push makes an older dry run pointless; a release is never cut off.
+concurrency:
+  group: desktop-${{ inputs.version || github.ref }}
+  cancel-in-progress: ${{ inputs.version == '' }}
 
 env:
   CARGO_TERM_COLOR: always
