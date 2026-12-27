@@ -249,6 +249,7 @@ fn screens(root: &Path) -> Result<()> {
 		"crates/ssmw-protocol",
 		"crates/ssmw-domain",
 		"crates/ssmw-scripting",
+		"crates/ssmw-tabular",
 		"crates/ssmw-tsql",
 	];
 	if built.is_some_and(|built| sources.iter().all(|dir| newest(&root.join(dir)) <= Some(built))) {

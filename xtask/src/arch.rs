@@ -26,7 +26,7 @@ enum Layer {
 
 fn layer(name: &str) -> Option<Layer> {
 	Some(match name {
-		"ssmw-domain" | "ssmw-protocol" | "ssmw-tsql" | "ssmw-showplan" | "ssmw-scripting" => Layer::Core,
+		"ssmw-domain" | "ssmw-protocol" | "ssmw-tsql" | "ssmw-showplan" | "ssmw-scripting" | "ssmw-tabular" => Layer::Core,
 		"ssmw-application" => Layer::Application,
 		n if n.starts_with("ssmw-adapter-") => Layer::Adapter,
 		"ssmw-ui-kit" => Layer::UiKit,

@@ -27,6 +27,7 @@ ssmw-host = { path = "crates/ssmw-host" }
 ssmw-protocol = { path = "crates/ssmw-protocol" }
 ssmw-scripting = { path = "crates/ssmw-scripting" }
 ssmw-showplan = { path = "crates/ssmw-showplan" }
+ssmw-tabular = { path = "crates/ssmw-tabular" }
 ssmw-tsql = { path = "crates/ssmw-tsql" }
 ssmw-ui-kit = { path = "crates/ssmw-ui-kit" }
 

@@ -5390,6 +5390,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ssmw-tabular"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "ssmw-tsql"
 version = "0.1.0"
 dependencies = [
@@ -5411,6 +5419,7 @@ dependencies = [
  "ssmw-domain",
  "ssmw-protocol",
  "ssmw-scripting",
+ "ssmw-tabular",
  "ssmw-tsql",
  "ssmw-ui-kit",
  "wasm-bindgen",

@@ -11,7 +11,7 @@ Read `docs/architecture.md` for the full picture. These rules are enforced by `c
 
 | Layer | Crates | May depend on |
 |---|---|---|
-| Core (WASM-safe) | `ssmw-domain`, `ssmw-protocol`, `ssmw-tsql`, `ssmw-showplan`, `ssmw-scripting` | each other (domain is the root), `serde`, small pure crates |
+| Core (WASM-safe) | `ssmw-domain`, `ssmw-protocol`, `ssmw-tsql`, `ssmw-showplan`, `ssmw-scripting`, `ssmw-tabular` | each other (domain is the root), `serde`, small pure crates |
 | Application | `ssmw-application` | core crates only |
 | Adapters | `ssmw-adapter-{mssql,sqlite,crypto,entra,http}` | application + core + their I/O crates |
 | UI kit | `ssmw-ui-kit` | core crates, `leptos`, `web-sys` |

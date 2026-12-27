@@ -53,6 +53,7 @@ pub(crate) const WASM_CRATES: &[&str] = &[
 	"ssmw-tsql",
 	"ssmw-showplan",
 	"ssmw-scripting",
+	"ssmw-tabular",
 	"ssmw-ui-kit",
 	"ssmw-ui",
 ];

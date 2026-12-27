@@ -27,6 +27,7 @@ browser reuses them (protocol types, T-SQL lexer/completion, plan parser).
 | `ssmw-tsql` | T-SQL text: quoting, lexer, batch splitter, completion, formatting. |
 | `ssmw-showplan` | Showplan XML → plan model. |
 | `ssmw-scripting` | Pure generators: metadata and admin intents → reviewable T-SQL scripts. |
+| `ssmw-tabular` | Reads tables out of files for *Import Data*: CSV, JSON, Excel workbooks; finds the type of each column. |
 | `ssmw-application` | Use cases, one service per context, and the ports they need (`SqlSessionFactory`, `ConnectionCatalog`, `SecretVault`, …). |
 | `ssmw-adapter-mssql` | SQL Server via Microsoft `mssql-tds`: sessions, streaming execution, version-gated catalog queries. |
 | `ssmw-adapter-sqlite` | SSMW's own store: users, saved connections and logins, history, settings. |
@@ -37,7 +38,7 @@ browser reuses them (protocol types, T-SQL lexer/completion, plan parser).
 | `ssmw-host` | Starts SSMW for either product: `start(listener, HostConfig)` opens the data folder, wires the use cases and serves the embedded screens (`build.rs`) until its handle stops it. Reads no options and no environment. |
 | `apps/web` | The web product, program `ssmw`: options and environment, `ssmw admin`, health check, signals. |
 | `apps/desktop` | The desktop app (Tauri 2, [ADR-0011](adr/0011-desktop-app.md)): the same host inside a native window. |
-| `apps/ui` | The screens both products show: Leptos CSR app, one folder for each area in `src/features` (`servers`, `explorer`, `query`, `backup`, `monitoring`, `admin`, `settings`, `shell`), what they share beside it, and the CodeMirror 6 island (`js/editor`). |
+| `apps/ui` | The screens both products show: Leptos CSR app, one folder for each area in `src/features` (`servers`, `explorer`, `query`, `backup`, `monitoring`, `admin`, `design`, `movement`, `settings`, `shell`), what they share beside it, and the CodeMirror 6 island (`js/editor`). |
 | `xtask` | Developer tasks and CI gates. |
 
 ## Bounded contexts

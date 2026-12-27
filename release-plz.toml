@@ -26,6 +26,7 @@ changelog_include = [
 	"ssmw-tsql",
 	"ssmw-showplan",
 	"ssmw-scripting",
+	"ssmw-tabular",
 	"ssmw-application",
 	"ssmw-adapter-mssql",
 	"ssmw-adapter-sqlite",
