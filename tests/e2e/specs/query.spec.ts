@@ -32,10 +32,46 @@ serverTest('a script runs: grid, NULL, messages, CSV', async ({ page, tree }) =>
 	await page.getByRole('menuitem', { name: /CSV/ }).first().click()
 	const csv = await saved
 	expect(csv.suggestedFilename()).toBe('results-1.csv')
-	expect(readFileSync(await csv.path(), 'utf8')).toBe('answer,nothing\r\n42,NULL\r\n')
+	expect(readFileSync(await csv.path(), 'utf8')).toBe('\ufeffanswer,nothing\r\n42,NULL\r\n')
 	await expect(window.getByRole('status')).toContainText('Query executed successfully')
 	await window.getByRole('tab', { name: 'Messages' }).click()
 	await expect(window.getByRole('tabpanel', { name: 'Messages' })).toContainText('hello')
+})
+
+serverTest('values typed over in a result are saved, reverted one by one, and not lost', async ({ page, tree }) => {
+	const window = await newQuery(page, tree)
+	await write(page, window, 'SELECT CustomerId, Name FROM sales.Customer ORDER BY CustomerId;')
+	await window.getByRole('button', { name: /Execute/ }).click()
+	await expect(window.getByRole('status').first()).toContainText('Query executed successfully')
+	const names = window.locator('.vgrid-row .vgrid-cell:nth-child(3)')
+	const before = await names.first().innerText()
+	for (const [row, name] of ['=typed(1)', 'typed 2'].entries()) {
+		await names.nth(row).dblclick()
+		await window.getByLabel('Value of Name').fill(name)
+		await window.getByLabel('Value of Name').press('Enter')
+	}
+	await expect(window.locator('.vgrid')).toContainText('2 values changed, not saved yet')
+	const saved = page.waitForEvent('download')
+	await window.getByRole('button', { name: 'Save as' }).click()
+	await page.getByRole('menuitem', { name: /CSV/ }).first().click()
+	const csv = readFileSync(await (await saved).path(), 'utf8')
+	expect(csv).toContain(",'=typed(1)\r\n")
+	expect(csv).toContain(',typed 2\r\n')
+
+	await names.first().click()
+	await names.first().click({ button: 'right' })
+	await page.getByRole('menuitem', { name: 'Revert the changed values' }).click()
+	await expect(names.first()).toHaveText(before)
+	await expect(window.locator('.vgrid')).toContainText('1 value changed, not saved yet')
+
+	await closeTab(page)
+	const question = page.getByRole('alertdialog')
+	await expect(question).toContainText('1 changed value in the results was not applied')
+	await question.getByRole('button', { name: 'Cancel' }).click()
+	await expect(names.nth(1)).toHaveText('typed 2')
+	await closeTab(page)
+	await question.getByRole('button', { name: 'Close window' }).click()
+	await expect(names).toHaveCount(0)
 })
 
 serverTest('a .sql file is opened and saved again', async ({ page, tree }) => {

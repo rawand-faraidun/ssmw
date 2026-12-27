@@ -365,6 +365,25 @@ pub(crate) struct Documents {
 	confirm: Confirm,
 }
 
+/// Adds what happens to values typed over in results, when there are any.
+fn mention_unapplied(question: &mut Question, values: usize) {
+	if values > 0 {
+		if !question.detail.is_empty() {
+			question.detail.push(' ');
+		}
+		question.detail.push_str(&unapplied_text(values));
+	}
+}
+
+/// `2 changed values in the results were not applied and are lost.`
+pub(crate) fn unapplied_text(values: usize) -> String {
+	tn!(
+		values,
+		"{n} changed value in the results was not applied and is lost.",
+		"{n} changed values in the results were not applied and are lost."
+	)
+}
+
 impl Documents {
 	pub(crate) fn new(confirm: Confirm) -> Self {
 		let home = Doc {
@@ -465,6 +484,7 @@ impl Documents {
 		let open: u32 = self
 			.open_transactions
 			.with_untracked(|m| ids.iter().filter_map(|id| m.get(id)).sum());
+		let values = self.unapplied_in(&ids);
 		let windows = self.docs.with_untracked(|d| {
 			d.iter()
 				.filter(|doc| doc.owner == owner && matches!(doc.kind, DocKind::Query { .. }))
@@ -506,6 +526,7 @@ impl Documents {
 		match question {
 			Some(mut question) => {
 				question.place = place;
+				mention_unapplied(&mut question, values);
 				self.confirm.ask(question, close);
 			}
 			None => close(),
@@ -1405,6 +1426,17 @@ impl Documents {
 		self.windows.with(|w| w.get(&id).copied())
 	}
 
+	/// How many values in these windows' results would be lost with them.
+	fn unapplied_in(self, ids: &[u32]) -> usize {
+		self.windows.with_untracked(|w| {
+			ids
+				.iter()
+				.filter_map(|id| w.get(id))
+				.map(|w| w.unapplied.get_untracked())
+				.sum()
+		})
+	}
+
 	/// Marks a query window's script as changed since it was last saved, or not.
 	pub(crate) fn set_unsaved(self, id: u32, unsaved: bool) {
 		if self.unsaved.with_untracked(|u| u.contains(&id)) != unsaved {
@@ -1444,6 +1476,7 @@ impl Documents {
 		let open = self
 			.open_transactions
 			.with_untracked(|m| m.get(&id).copied().unwrap_or(0));
+		let values = self.unapplied_in(&[id]);
 		let title = self
 			.docs
 			.with_untracked(|d| d.iter().find(|doc| doc.id == id).map(|doc| doc.title.clone()))
@@ -1473,23 +1506,28 @@ impl Documents {
 				});
 			}
 		};
-		if open == 0 {
+		if open == 0 && values == 0 {
 			move_it();
 			return;
 		}
-		let question = Question::new(
-			&tn!(
-				open,
-				"Change this window's connection? It has {n} open transaction. Changing rolls it back.",
-				"Change this window's connection? It has {n} open transactions. Changing rolls them back."
-			),
-			t!("Change connection"),
-		)
+		let mut question = if open > 0 {
+			Question::new(
+				&tn!(
+					open,
+					"Change this window's connection? It has {n} open transaction. Changing rolls it back.",
+					"Change this window's connection? It has {n} open transactions. Changing rolls them back."
+				),
+				t!("Change connection"),
+			)
+		} else {
+			Question::new(t!("Change this window's connection?"), t!("Change connection"))
+		}
 		.danger();
+		mention_unapplied(&mut question, values);
 		self.confirm.ask(question, move_it);
 	}
 
-	/// Closes a tab after the user confirms rolling back its open transactions, if any.
+	/// Closes a tab after the user confirms losing its open transactions and changed values, if any.
 	pub(crate) fn request_close(self, id: u32) {
 		let open = self
 			.open_transactions
@@ -1500,19 +1538,25 @@ impl Documents {
 			});
 			self.close(id);
 		};
-		if open == 0 {
+		let values = self.unapplied_in(&[id]);
+		if open == 0 && values == 0 {
 			close();
 			return;
 		}
-		let question = Question::new(
-			&tn!(
-				open,
-				"Close this window? It has {n} open transaction. Closing rolls it back.",
-				"Close this window? It has {n} open transactions. Closing rolls them back."
-			),
-			t!("Close window"),
-		)
+		let mut question = if open > 0 {
+			Question::new(
+				&tn!(
+					open,
+					"Close this window? It has {n} open transaction. Closing rolls it back.",
+					"Close this window? It has {n} open transactions. Closing rolls them back."
+				),
+				t!("Close window"),
+			)
+		} else {
+			Question::new(t!("Close this window?"), t!("Close window"))
+		}
 		.danger();
+		mention_unapplied(&mut question, values);
 		self.confirm.ask(question, close);
 	}
 

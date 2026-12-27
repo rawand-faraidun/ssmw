@@ -12,13 +12,16 @@ use std::collections::BTreeMap;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use ssmw_domain::edit::{NotEditable, ResultEdit, ResultSource, RowEdit};
-use ssmw_domain::query::{Cell, Column};
+use ssmw_domain::query::{Cell, Column, Value};
 use ssmw_domain::server::Engine;
 use ssmw_protocol::{ConnectionId, ExplorerCall, Reply};
 
 use crate::connection::Api;
 use crate::documents::Documents;
 use crate::workspace::OpenServers;
+
+/// Values typed over in one result, by (row in the result, column); `None` is NULL.
+pub(crate) type Changes = BTreeMap<(usize, usize), Option<String>>;
 
 /// What a query window lends its grids to change their cells.
 #[derive(Clone, Copy)]
@@ -31,6 +34,63 @@ pub(crate) struct ResultEditing {
 	pub(crate) changes: RwSignal<BTreeMap<(usize, usize, usize), Option<String>>>,
 	/// The changes went to a query window with Apply (running the query again needn't ask).
 	pub(crate) handed: RwSignal<bool>,
+}
+
+impl ResultEditing {
+	/// The changes of one result.
+	pub(crate) fn of(changes: &BTreeMap<(usize, usize, usize), Option<String>>, grid: usize) -> Changes {
+		changes
+			.range((grid, 0, 0)..(grid + 1, 0, 0))
+			.map(|((_, r, c), v)| ((*r, *c), v.clone()))
+			.collect()
+	}
+}
+
+/// A typed value as its column would hold it, so that it is copied and saved like the values around it.
+pub(crate) fn typed(type_name: &str, text: Option<&str>) -> Value {
+	let Some(text) = text else {
+		return Value::Null;
+	};
+	let base = type_name
+		.split('(')
+		.next()
+		.unwrap_or_default()
+		.trim()
+		.to_ascii_lowercase();
+	let value = text.trim();
+	let other = || Value::Text(text.to_owned());
+	match base.as_str() {
+		"bit" => match value.to_ascii_lowercase().as_str() {
+			"true" | "1" => Value::Bool(true),
+			"false" | "0" => Value::Bool(false),
+			_ => other(),
+		},
+		"int" | "bigint" | "smallint" | "tinyint" => value.parse().map_or_else(|_| other(), Value::Int),
+		"float" | "real" => match value.parse::<f64>() {
+			Ok(f) if f.is_finite() => Value::Float(f),
+			_ => other(),
+		},
+		"decimal" | "numeric" | "money" | "smallmoney"
+			if value.parse::<f64>().is_ok() && value.contains(|c: char| c.is_ascii_digit()) =>
+		{
+			Value::Decimal(value.to_owned())
+		}
+		"binary" | "varbinary" | "timestamp" | "rowversion" => bytes(value).map_or_else(other, Value::Binary),
+		_ => other(),
+	}
+}
+
+/// `0x…` as bytes.
+fn bytes(text: &str) -> Option<Vec<u8>> {
+	let digits = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X"))?;
+	(digits.is_ascii() && digits.len().is_multiple_of(2))
+		.then(|| {
+			(0..digits.len())
+				.step_by(2)
+				.map(|i| u8::from_str_radix(&digits[i..i + 2], 16).ok())
+				.collect()
+		})
+		.flatten()
 }
 
 /// A batch that may leave the database, user or settings it started with (what follows can't be described from
@@ -156,7 +216,7 @@ pub(crate) fn describe(
 /// The changed cells, by (row in the result, column), as rows of the table.
 pub(crate) fn row_edits(
 	edit: &ResultEdit,
-	changes: &BTreeMap<(usize, usize), Option<String>>,
+	changes: &Changes,
 	row: impl Fn(usize) -> Vec<Option<String>>,
 ) -> Vec<RowEdit> {
 	let mut rows: BTreeMap<usize, Vec<(usize, Option<String>)>> = BTreeMap::new();
@@ -209,6 +269,20 @@ pub(crate) fn hand_over(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn typed_values_are_like_their_columns() {
+		assert_eq!(typed("bit", Some("True")), Value::Bool(true));
+		assert_eq!(typed("int", Some(" 12 ")), Value::Int(12));
+		assert_eq!(typed("int", Some("twelve")), Value::Text("twelve".into()));
+		assert_eq!(typed("decimal(10,2)", Some("1.50")), Value::Decimal("1.50".into()));
+		assert_eq!(typed("money", Some("inf")), Value::Text("inf".into()));
+		assert_eq!(typed("float", Some("NaN")), Value::Text("NaN".into()));
+		assert_eq!(typed("varbinary(max)", Some("0x01FF")), Value::Binary(vec![1, 255]));
+		assert_eq!(typed("varbinary(max)", Some("0x1")), Value::Text("0x1".into()));
+		assert_eq!(typed("nvarchar(20)", Some(" x ")), Value::Text(" x ".into()));
+		assert_eq!(typed("nvarchar(20)", None), Value::Null);
+	}
 
 	#[test]
 	fn a_batch_that_moves_elsewhere_is_noticed() {

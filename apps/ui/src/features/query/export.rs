@@ -40,15 +40,42 @@ impl Format {
 
 pub(crate) fn export(grid: &Grid, format: Format) -> String {
 	match format {
-		Format::Csv => delimited(grid, ','),
-		Format::Tsv => delimited(grid, '\t'),
+		Format::Csv => csv(grid),
+		Format::Tsv => tsv(grid),
 		Format::Json => json(grid),
 		Format::Insert => inserts(grid),
 	}
 }
 
-/// One CSV field (RFC 4180 quoting).
-pub(crate) fn field(text: &str, sep: char) -> String {
+/// What a CSV file starts with, so that spreadsheet programs read it as UTF-8.
+pub(crate) const BYTE_ORDER_MARK: char = '\u{feff}';
+
+/// Text a spreadsheet would run as a formula (`=HYPERLINK(…)`, but also a query that starts with `--`) is kept as
+/// text by a leading `'`. Tab-separated text and JSON have the values as they are.
+fn harmless(text: String) -> String {
+	if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+		format!("'{text}")
+	} else {
+		text
+	}
+}
+
+/// A column's name in a CSV file.
+pub(crate) fn csv_name(name: &str) -> String {
+	field(&harmless(name.to_owned()), ',')
+}
+
+/// A value in a CSV file; numbers are left alone.
+pub(crate) fn csv_cell(cell: Cell<'_>) -> String {
+	let text = cell_text(cell);
+	match cell {
+		Cell::Text(kind, _) if kind != TextKind::Decimal => field(&harmless(text), ','),
+		_ => field(&text, ','),
+	}
+}
+
+/// One field (RFC 4180 quoting).
+fn field(text: &str, sep: char) -> String {
 	if text.contains([sep, '"', '\r', '\n']) {
 		format!("\"{}\"", text.replace('"', "\"\""))
 	} else {
@@ -56,18 +83,30 @@ pub(crate) fn field(text: &str, sep: char) -> String {
 	}
 }
 
-/// RFC 4180 quoting; NULL is written as `NULL`, as SSMS does.
-fn delimited(grid: &Grid, sep: char) -> String {
-	let field = |text: &str| field(text, sep);
+fn csv(grid: &Grid) -> String {
+	let mut out = String::from(BYTE_ORDER_MARK);
+	out.push_str(&delimited(grid, ",", csv_name, csv_cell));
+	out
+}
+
+fn tsv(grid: &Grid) -> String {
+	delimited(
+		grid,
+		"\t",
+		|name| field(name, '\t'),
+		|cell| field(&cell_text(cell), '\t'),
+	)
+}
+
+/// NULL is written as `NULL`, as SSMS does.
+fn delimited(grid: &Grid, sep: &str, name: impl Fn(&str) -> String, value: impl Fn(Cell<'_>) -> String) -> String {
 	let mut out = String::new();
-	let header: Vec<String> = grid.columns.iter().map(|c| field(&c.name)).collect();
-	out.push_str(&header.join(&sep.to_string()));
+	let header: Vec<String> = grid.columns.iter().map(|c| name(&c.name)).collect();
+	out.push_str(&header.join(sep));
 	out.push_str("\r\n");
 	for r in 0..grid.loaded {
-		let row: Vec<String> = (0..grid.columns.len())
-			.map(|c| field(&cell_text(grid.cell(r, c))))
-			.collect();
-		out.push_str(&row.join(&sep.to_string()));
+		let row: Vec<String> = (0..grid.columns.len()).map(|c| value(grid.cell(r, c))).collect();
+		out.push_str(&row.join(sep));
 		out.push_str("\r\n");
 	}
 	out
@@ -193,7 +232,24 @@ mod tests {
 	fn csv_quotes_like_rfc_4180() {
 		assert_eq!(
 			export(&sample(), Format::Csv),
-			"id,note,price\r\n1,\"say \"\"hi\"\", it's\",12.50\r\n2,NULL,NULL\r\n"
+			"\u{feff}id,note,price\r\n1,\"say \"\"hi\"\", it's\",12.50\r\n2,NULL,NULL\r\n"
+		);
+	}
+
+	#[test]
+	fn csv_has_no_formulas() {
+		let mut grid = Grid::new(vec![Column::untyped("=1+1", false), Column::untyped("n", true)]);
+		let mut batch = RowBatch::new(2);
+		batch.push(&[Value::Text("=HYPERLINK(\"x\")".into()), Value::Int(-1)]);
+		batch.push(&[Value::Text("-- a, b".into()), Value::Decimal("-2.5".into())]);
+		grid.push(batch);
+		assert_eq!(
+			export(&grid, Format::Csv),
+			"\u{feff}'=1+1,n\r\n\"'=HYPERLINK(\"\"x\"\")\",-1\r\n\"'-- a, b\",-2.5\r\n"
+		);
+		assert_eq!(
+			export(&grid, Format::Tsv),
+			"=1+1\tn\r\n\"=HYPERLINK(\"\"x\"\")\"\t-1\r\n-- a, b\t-2.5\r\n"
 		);
 	}
 

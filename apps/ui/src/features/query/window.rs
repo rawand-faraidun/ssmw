@@ -1393,6 +1393,13 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 			WindowHandle {
 				ready,
 				running: is_running,
+				unapplied: Signal::derive(move || {
+					if result_editing.handed.get() {
+						0
+					} else {
+						result_editing.changes.with(std::collections::BTreeMap::len)
+					}
+				}),
 				actual_plan,
 				live_stats,
 				client_stats,

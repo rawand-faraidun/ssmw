@@ -33,22 +33,8 @@ impl Table {
 		grid
 	}
 
-	/// CSV for spreadsheet programs: a byte order mark (so they read UTF-8), and text that would start a formula
-	/// (`=`, `+`, `-`, `@`, tab, carriage return — a table named `=HYPERLINK(…)`, a query starting with `--`) kept as
-	/// text by a leading `'`. Numbers are left alone.
-	pub(crate) fn csv(mut self) -> Vec<u8> {
-		for row in &mut self.rows {
-			for value in row {
-				if let Value::Text(s) = value
-					&& s.starts_with(['=', '+', '-', '@', '\t', '\r'])
-				{
-					s.insert(0, '\'');
-				}
-			}
-		}
-		let mut bytes = "\u{feff}".as_bytes().to_vec();
-		bytes.extend_from_slice(export(&self.grid(), Format::Csv).as_bytes());
-		bytes
+	pub(crate) fn csv(&self) -> Vec<u8> {
+		export(&self.grid(), Format::Csv).into_bytes()
 	}
 }
 

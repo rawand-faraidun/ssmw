@@ -281,6 +281,10 @@ class Locator {
 	async count() {
 		return this.find().length
 	}
+	async innerText() {
+		await expect(this).toBeVisible()
+		return this.find()[0].innerText
+	}
 	async isVisible() {
 		return this.find().some(isVisible)
 	}
@@ -394,7 +398,7 @@ class Bytes extends Uint8Array {
 		return new Bytes(new TextEncoder().encode(text))
 	}
 	toString() {
-		return new TextDecoder().decode(this)
+		return new TextDecoder('utf-8', { ignoreBOM: true }).decode(this)
 	}
 }
 globalThis.Buffer = Bytes
@@ -501,8 +505,8 @@ const VALUES = {
 const text = e => squash(e?.textContent ?? '')
 /** On elements: what is seen of the first one, and whether it is as it should be. */
 const ELEMENTS = {
-	toBeVisible: ([e]) => [Boolean(e && isVisible(e)), 'visible'],
-	toBeHidden: ([e]) => [!(e && isVisible(e)), 'hidden'],
+	toBeVisible: ([e]) => [Boolean(e && isVisible(e)), e ? 'hidden' : 'missing'],
+	toBeHidden: ([e]) => [!(e && isVisible(e)), 'visible'],
 	toBeFocused: ([e]) => [Boolean(e) && active() === e, active()?.outerHTML.slice(0, 200)],
 	toBeChecked: ([e]) => [e?.checked ?? e?.getAttribute('aria-checked') === 'true', 'checked'],
 	toBeDisabled: ([e]) => [Boolean(e?.matches(':disabled')), 'disabled'],

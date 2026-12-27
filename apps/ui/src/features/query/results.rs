@@ -12,15 +12,16 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use leptos::html;
 use leptos::prelude::*;
-use ssmw_domain::query::{Cell, Column, RowBatch, TextKind};
+use ssmw_domain::query::{Cell, Column, RowBatch, TextKind, Value};
 use ssmw_ui_kit::{Menu, MenuItem, icon, rtl, start_edge, takes_focus, toward};
 use wasm_bindgen::JsCast;
 
 use crate::features::query::export::{Format, export, insert_script, literal};
-use crate::features::query::result_edit::{ResultEditing, Source, describe, edit_text, row_edits};
+use crate::features::query::result_edit::{Changes, ResultEditing, Source, describe, edit_text, row_edits, typed};
 use crate::files::download;
 use crate::settings::rem;
 
@@ -45,7 +46,7 @@ const ROWNUM_WIDTH: f64 = 56.0;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Grid {
 	pub(crate) columns: Vec<Column>,
-	batches: Vec<RowBatch>,
+	batches: Vec<Arc<RowBatch>>,
 	/// First row of each batch.
 	starts: Vec<usize>,
 	/// Rows received so far.
@@ -71,7 +72,30 @@ impl Grid {
 		}
 		self.starts.push(self.loaded);
 		self.loaded += batch.len();
-		self.batches.push(batch);
+		self.batches.push(Arc::new(batch));
+	}
+
+	/// The result with values typed over: what is shown, to copy or save. Batches without a change are shared.
+	fn with_changes(&self, changes: &Changes) -> Self {
+		let mut grid = self.clone();
+		for (batch, &start) in grid.batches.iter_mut().zip(&self.starts) {
+			let end = start + batch.len();
+			if changes.range((start, 0)..(end, 0)).next().is_none() {
+				continue;
+			}
+			let mut rows = RowBatch::new(self.columns.len());
+			for r in start..end {
+				let row: Vec<Value> = (0..self.columns.len())
+					.map(|c| match changes.get(&(r, c)) {
+						Some(value) => typed(&self.columns[c].type_name, value.as_deref()),
+						None => batch.cell(r - start, c).to_value(),
+					})
+					.collect();
+				rows.push(&row);
+			}
+			*batch = Arc::new(rows);
+		}
+		grid
 	}
 
 	pub(crate) fn cell(&self, row: usize, column: usize) -> Cell<'_> {
@@ -435,11 +459,14 @@ pub(crate) fn ResultGrid(
 		}
 	};
 
+	let editing = use_context::<ResultEditing>();
 	// The selection in the given form.
 	let selection_text = move |mode: CopyAs| {
 		let rect = selection.get_untracked()?;
 		grids.with_untracked(|g| {
 			g.get(index).map(|grid| {
+				let typed_over = as_shown(grid, editing, index);
+				let grid = typed_over.as_ref().unwrap_or(grid);
 				order.with_untracked(|o| {
 					let o = o.as_deref();
 					match mode {
@@ -556,7 +583,6 @@ pub(crate) fn ResultGrid(
 	};
 	// In place: the cell being typed over (shown row, row in the result, column) and the values typed over, kept by
 	// the window (a grid shown as text and back still has them).
-	let editing = use_context::<ResultEditing>();
 	let api = crate::connection::use_link();
 	let hand_to = (crate::documents::use_documents(), crate::workspace::use_open_servers());
 	let source = RwSignal::new(Source::Unknown);
@@ -565,11 +591,6 @@ pub(crate) fn ResultGrid(
 	let draft = RwSignal::new(String::new());
 	let dirty = RwSignal::new(false);
 	let note = RwSignal::new(None::<String>);
-	let ours = move |m: &BTreeMap<(usize, usize, usize), Option<String>>| {
-		m.range((index, 0, 0)..(index + 1, 0, 0))
-			.map(|((_, r, c), v)| ((*r, *c), v.clone()))
-			.collect::<BTreeMap<(usize, usize), Option<String>>>()
-	};
 	let pending = move || changes.with(|m| m.range((index, 0, 0)..(index + 1, 0, 0)).count());
 	let original =
 		move |row: usize, c: usize| grids.with_untracked(|g| g.get(index).and_then(|g| edit_text(g.cell(row, c))));
@@ -733,8 +754,11 @@ pub(crate) fn ResultGrid(
 		};
 		let (found, edit) = *found;
 		let width = edit.at.len();
-		let edits =
-			changes.with_untracked(|m| row_edits(&edit, &ours(m), |r| (0..width).map(|c| original(r, c)).collect()));
+		let edits = changes.with_untracked(|m| {
+			row_edits(&edit, &ResultEditing::of(m, index), |r| {
+				(0..width).map(|c| original(r, c)).collect()
+			})
+		});
 		crate::features::query::result_edit::hand_over(hand_to, ctx, &found, edits, run, move |problem| match problem {
 			Some(problem) => {
 				note.set(Some(problem));
@@ -755,6 +779,25 @@ pub(crate) fn ResultGrid(
 	let revert = move || {
 		changes.update(|m| m.retain(|(g, _, _), _| *g != index));
 		note.set(None);
+		focus_grid();
+	};
+	// The changed cells in the selection, for the menu.
+	let changed_here = move || {
+		selection.get_untracked().map_or_else(Vec::new, |rect| {
+			changes.with_untracked(|m| {
+				ResultEditing::of(m, index)
+					.into_keys()
+					.filter(|(r, c)| shown_at(*r).is_some_and(|display| rect.contains(display, *c)))
+					.collect()
+			})
+		})
+	};
+	let revert_selected = move || {
+		let cells = changed_here();
+		changes.update(|m| m.retain(|(g, r, c), _| *g != index || !cells.contains(&(*r, *c))));
+		if let Some(e) = editing {
+			e.handed.set(false);
+		}
 		focus_grid();
 	};
 	let select_all = move |()| {
@@ -1084,7 +1127,7 @@ pub(crate) fn ResultGrid(
 					.map(|at| {
 						view! {
 							<Menu
-								items=cell_menu(copy, select_all, open_viewer)
+								items=cell_menu(copy, select_all, open_viewer, (!changed_here().is_empty()).then_some(revert_selected))
 								at=at
 								label=t!("Results actions")
 								on_close=Callback::new(move |()| menu.set(None))
@@ -1101,8 +1144,9 @@ fn cell_menu(
 	copy: impl Fn(CopyAs) + Copy + Send + Sync + 'static,
 	select_all: impl Fn(()) + Copy + Send + Sync + 'static,
 	open_viewer: impl Fn() + Copy + Send + Sync + 'static,
+	revert: Option<impl Fn() + Copy + Send + Sync + 'static>,
 ) -> Vec<MenuItem> {
-	vec![
+	let mut items = vec![
 		MenuItem::new("copy", t!("Copy"), move || copy(CopyAs::Text { headers: false })).keys("Ctrl C"),
 		MenuItem::new("copy-plus", t!("Copy with Headers"), move || {
 			copy(CopyAs::Text { headers: true });
@@ -1113,20 +1157,37 @@ fn cell_menu(
 		MenuItem::Rule,
 		MenuItem::new("eye", t!("Show the whole value"), open_viewer),
 		MenuItem::new("table-2", t!("Select All"), move || select_all(())).keys("Ctrl A"),
-	]
+	];
+	if let Some(revert) = revert {
+		items.push(MenuItem::Rule);
+		items.push(MenuItem::new("undo-2", t!("Revert the changed values"), revert));
+	}
+	items
+}
+
+/// A grid with the values typed over, when it has any: what copying and saving take.
+fn as_shown(grid: &Grid, editing: Option<ResultEditing>, index: usize) -> Option<Grid> {
+	let changes = editing?.changes.with_untracked(|m| ResultEditing::of(m, index));
+	(!changes.is_empty()).then(|| grid.with_changes(&changes))
 }
 
 /// Save as… (a file) and Copy of one result set.
 #[component]
 pub(crate) fn ResultActions(grids: RwSignal<Vec<Grid>>, index: usize, on_copy: Callback<()>) -> impl IntoView {
 	let menu = RwSignal::new(None::<(f64, f64)>);
+	let editing = use_context::<ResultEditing>();
+	let shown = move || {
+		grids.with_untracked(|g| {
+			g.get(index)
+				.map(|g| as_shown(g, editing, index).unwrap_or_else(|| g.clone()))
+		})
+	};
 	let items = move || {
 		let mut items: Vec<MenuItem> = Format::ALL
 			.into_iter()
 			.map(|format| {
 				MenuItem::new("file-text", format.label(), move || {
-					let text = grids.with_untracked(|g| g.get(index).map(|g| export(g, format)));
-					if let Some(text) = text {
+					if let Some(text) = shown().map(|g| export(&g, format)) {
 						download(
 							&format!("results-{}.{}", index + 1, format.extension()),
 							text.as_bytes(),
@@ -1137,7 +1198,10 @@ pub(crate) fn ResultActions(grids: RwSignal<Vec<Grid>>, index: usize, on_copy: C
 			.collect();
 		items.push(MenuItem::new("table", t!("Excel workbook"), move || {
 			leptos::task::spawn_local(async move {
-				if let Some(bytes) = crate::lazy::xlsx(grids, index).await {
+				let Some(grid) = shown() else {
+					return;
+				};
+				if let Some(bytes) = crate::lazy::table_xlsx(grid).await {
 					download(&format!("results-{}.xlsx", index + 1), &bytes);
 				}
 			});
@@ -1278,6 +1342,17 @@ mod tests {
 		assert_eq!(g.cell(0, 0), Cell::Int(3));
 		assert_eq!(g.cell(3, 0), Cell::Int(-1));
 		assert_eq!(g.cell(4, 0), Cell::Null);
+	}
+
+	#[test]
+	fn typed_values_are_copied_like_the_rest() {
+		let mut g = sample();
+		g.columns[0].type_name = "int".into();
+		let changes = Changes::from([((0, 0), Some("7".into())), ((3, 1), None)]);
+		let shown = g.with_changes(&changes);
+		assert_eq!((shown.cell(0, 0), shown.cell(3, 1)), (Cell::Int(7), Cell::Null));
+		assert_eq!(shown.cell(2, 0), Cell::Int(10));
+		assert_eq!((g.cell(0, 0), shown.loaded), (Cell::Int(3), 4));
 	}
 
 	#[test]

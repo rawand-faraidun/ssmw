@@ -3,8 +3,7 @@
 
 use ssmw_domain::query::{Column, RowBatch};
 
-use crate::features::query::export::field;
-use crate::features::query::results::cell_text;
+use crate::features::query::export::{BYTE_ORDER_MARK, csv_cell, csv_name};
 
 /// Text gathered before it is handed to the browser as one part.
 const PART: usize = 1 << 20;
@@ -21,7 +20,7 @@ impl ResultsFile {
 	pub(crate) fn new() -> Self {
 		Self {
 			parts: js_sys::Array::new(),
-			buffer: String::new(),
+			buffer: BYTE_ORDER_MARK.into(),
 			columns: 0,
 			result_sets: 0,
 			rows: 0,
@@ -55,12 +54,12 @@ impl ResultsFile {
 		}
 		self.result_sets += 1;
 		self.columns = columns.len();
-		self.line(columns.iter().map(|c| field(&c.name, ',')));
+		self.line(columns.iter().map(|c| csv_name(&c.name)));
 	}
 
 	pub(crate) fn rows(&mut self, batch: &RowBatch) {
 		for r in 0..batch.len() {
-			self.line((0..self.columns).map(|c| field(&cell_text(batch.cell(r, c)), ',')));
+			self.line((0..self.columns).map(|c| csv_cell(batch.cell(r, c))));
 		}
 		self.rows += batch.len() as u64;
 	}

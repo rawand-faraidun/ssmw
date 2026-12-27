@@ -805,17 +805,8 @@ pub(crate) fn cell_viewer(
 	Suspend::new(async move { cell_viewer_panel(value, on_close).await })
 }
 
-/// A result set as an Excel workbook (`None` when too large for a zip); the writer loads on first use.
-#[lazy]
-fn xlsx_file(grids: RwSignal<Vec<crate::features::query::results::Grid>>, index: usize) -> Option<Vec<u8>> {
-	grids.with_untracked(|g| g.get(index).and_then(crate::features::query::xlsx::workbook))
-}
-
-pub(crate) async fn xlsx(grids: RwSignal<Vec<crate::features::query::results::Grid>>, index: usize) -> Option<Vec<u8>> {
-	xlsx_file(grids, index).await
-}
-
-/// A report's table as an Excel workbook (`None` when too large for a zip), through the same chunk.
+/// A result set or a report's table as an Excel workbook (`None` when too large for a zip); the writer loads on first
+/// use.
 #[lazy]
 fn table_xlsx_file(grid: crate::features::query::results::Grid) -> Option<Vec<u8>> {
 	crate::features::query::xlsx::workbook(&grid)

@@ -37,6 +37,8 @@ pub(crate) struct WindowHandle {
 	/// Connected and not running anything.
 	pub(crate) ready: Signal<bool>,
 	pub(crate) running: Signal<bool>,
+	/// Values typed over in the results that were not applied (closing asks first).
+	pub(crate) unapplied: Signal<usize>,
 	pub(crate) actual_plan: RwSignal<bool>,
 	pub(crate) live_stats: RwSignal<bool>,
 	pub(crate) client_stats: RwSignal<bool>,

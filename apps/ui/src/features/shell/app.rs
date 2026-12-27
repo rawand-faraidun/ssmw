@@ -171,9 +171,14 @@ pub(crate) fn Shell(
 	// Leaving the page drops every connection and the windows on it: ask first while a server is open.
 	let transactions = Signal::derive(move || docs.open_transactions.with(|m| m.values().sum::<u32>()));
 	let running = Signal::derive(move || docs.windows.with(|w| w.values().filter(|w| w.running.get()).count()));
+	let unapplied = Signal::derive(move || {
+		docs
+			.windows
+			.with(|w| w.values().map(|w| w.unapplied.get()).sum::<usize>())
+	});
 	crate::platform::guard_leaving(
 		Signal::derive(move || !open.with(Vec::is_empty)),
-		Signal::derive(move || transactions.get() > 0 || running.get() > 0),
+		Signal::derive(move || transactions.get() > 0 || running.get() > 0 || unapplied.get() > 0),
 		move |close| {
 			let (open, running) = (transactions.get_untracked(), running.get_untracked());
 			let mut lost = Vec::new();
@@ -190,6 +195,9 @@ pub(crate) fn Shell(
 					"{n} running script is stopped.",
 					"{n} running scripts are stopped."
 				));
+			}
+			if unapplied.get_untracked() > 0 {
+				lost.push(crate::documents::unapplied_text(unapplied.get_untracked()));
 			}
 			lost.push(t!("Scripts in query windows are kept for the next start.").to_owned());
 			let mut question = Question::new(t!("Close SSMW?"), t!("Close")).danger();
