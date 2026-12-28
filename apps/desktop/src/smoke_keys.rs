@@ -133,7 +133,12 @@ pub(crate) async fn press(window: &WebviewWindow, keys: &str) -> Result<(), Stri
 		"Space" => "space".to_owned(),
 		"-" => "minus".to_owned(),
 		key if key.len() == 1 => key.to_lowercase(),
-		key => key.trim_start_matches("Arrow").to_owned(),
+		// By their numbers: for the names the tool of Ubuntu 26.04 holds Alt down as well.
+		key => match key.strip_prefix('F').and_then(|n| n.parse::<u8>().ok()) {
+			Some(n @ 1..=10) => (66 + n).to_string(),
+			Some(n @ 11..=12) => (84 + n).to_string(),
+			_ => key.trim_start_matches("Arrow").to_owned(),
+		},
 	};
 	let keys = if before.is_empty() {
 		key
