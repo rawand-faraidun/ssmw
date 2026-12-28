@@ -1,5 +1,5 @@
 # Example deployment: SSMW plus (optionally) a SQL Server to try it with. To download and upload its backup files from
-# the browser, share a folder between the two: docs/configuration.md, "Backup shares".
+# the browser, share a folder between the two: "Backup shares" in the README.
 # docker compose -f docker/compose.yml up -d
 name: ssmw
 
@@ -28,7 +28,8 @@ services:
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: Developer
-      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set MSSQL_SA_PASSWORD}
+      # Set it when you start this one; without it the SQL Server stops and says why.
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-}
     ports:
       - "1433:1433"
     volumes:
