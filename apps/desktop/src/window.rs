@@ -69,6 +69,9 @@ pub(crate) fn open(app: &App, address: &str, data_dir: &Path) -> Result<(), Box<
 		})
 		// The page saves files with the commands (`page.js`).
 		.on_download(|_, _| false);
+	// A window that is covered draws nothing, and the tests wait for what it draws.
+	#[cfg(feature = "smoke")]
+	let builder = builder.always_on_top(true);
 	let window = builder.build()?;
 	let place = Place::load(data_dir);
 	place.apply(&window);

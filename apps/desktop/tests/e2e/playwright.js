@@ -400,7 +400,10 @@ const keyboard = {
 			while (!done && Date.now() - begun < (mac() ? 400 : down ? 5000 : 3000)) await sleep(10)
 			removeEventListener('keydown', hear, true)
 			removeEventListener('keyup', hear, true)
-			if (down || done || mac()) break
+			if (down || done || mac()) {
+				did(down ? 'heard' : 'not heard by the page')
+				break
+			}
 		}
 		await sleep(20)
 	},
@@ -465,7 +468,7 @@ const heard = { pageerror: [], console: [] }
 const trail = []
 const did = what => {
 	trail.push(what)
-	if (trail.length > 6) trail.shift()
+	if (trail.length > 8) trail.shift()
 }
 addEventListener(
 	'error',
@@ -667,6 +670,15 @@ test.skip = (when, why) => {
 }
 
 /** One test for each load of the page, as each has a new page in a browser. */
+/** A window that is covered draws nothing: the system stops the frames that some steps wait for. */
+const states = []
+const seen = () =>
+	`${states.join(', ')}; now ${document.visibilityState}, ${document.hasFocus() ? 'with' : 'without'} the keyboard`
+document.addEventListener('visibilitychange', () => {
+	states.push(`${document.visibilityState} at ${Math.round(performance.now())}`)
+	states.splice(0, states.length - 6)
+})
+
 const run = async () => {
 	await sleep(50)
 	const wanted = await ask({ do: 'setting', name: 'ONLY' })
@@ -691,8 +703,9 @@ const run = async () => {
 		else {
 			state.failed += 1
 			const front = [...document.querySelectorAll('[role=dialog], [role=alertdialog], .tab-panel:not([hidden])')]
+			const editors = deep(document, '.cm-content').map(e => squash(e.textContent).slice(0, 200))
 			const text = front.map(e => squash(e.innerText).slice(0, 1000)).join('\n--\n')
-			const why = `${error.message ?? error}\n${error.stack ?? ''}\nbefore: ${trail.join('; ')}\nthe page says: ${text}`
+			const why = `${error.message ?? error}\n${error.stack ?? ''}\nbefore: ${trail.join('; ')}\nwindow: ${seen()}\nfocus: ${active()?.outerHTML.slice(0, 200)}\neditors: ${editors.join(' | ')}\nthe page says: ${text}`
 			await ask({ do: 'say', text: `✗  ${title}: ${why}` })
 		}
 	}
