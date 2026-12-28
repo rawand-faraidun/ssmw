@@ -235,7 +235,10 @@ async fn run(args: ServeArgs) -> Result<(), String> {
 		None => ssmw_host::start(listener, config).await?,
 	};
 	let addr = running.addr();
-	let base = args.public_url.clone().unwrap_or_else(|| format!("{scheme}://{addr}"));
+	let base = args
+		.public_url
+		.clone()
+		.unwrap_or_else(|| format!("{scheme}://{}", as_opened(addr)));
 	match running.bootstrap() {
 		Bootstrap::Ready => {}
 		Bootstrap::AdminCreated(user) => tracing::info!(user = user.as_str(), "created administrator from SSMW_ADMIN_USER"),
@@ -542,5 +545,29 @@ fn healthcheck(url: &str, https: bool) -> ExitCode {
 			eprintln!("healthcheck failed: {err}");
 			ExitCode::FAILURE
 		}
+	}
+}
+
+/// The address as a browser on this computer opens it: `0.0.0.0` stands for every address of it, and not every browser
+/// goes there.
+fn as_opened(addr: std::net::SocketAddr) -> String {
+	if addr.ip().is_unspecified() || addr.ip().is_loopback() {
+		format!("localhost:{}", addr.port())
+	} else {
+		addr.to_string()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::as_opened;
+
+	#[test]
+	fn the_log_names_an_address_that_opens() {
+		let opened = |addr: &str| as_opened(addr.parse().expect("address"));
+		assert_eq!(opened("0.0.0.0:8080"), "localhost:8080");
+		assert_eq!(opened("[::]:80"), "localhost:80");
+		assert_eq!(opened("127.0.0.1:9000"), "localhost:9000");
+		assert_eq!(opened("192.168.1.20:8080"), "192.168.1.20:8080");
 	}
 }
