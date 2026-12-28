@@ -358,11 +358,14 @@ fn RenameTab(docs: Documents, id: u32) -> impl IntoView {
 		if keep && !new.is_empty() {
 			docs.rename(id, new);
 		}
-		// Its tab is there again in a moment.
-		request_animation_frame(move || {
-			let tab = document().get_element_by_id(&format!("doc-tab-{id}"));
-			ssmw_ui_kit::refocus(tab.and_then(|t| t.dyn_into().ok()));
-		});
+		// Its tab is there again in a moment. Not in the next frame: a window that is covered draws none.
+		set_timeout(
+			move || {
+				let tab = document().get_element_by_id(&format!("doc-tab-{id}"));
+				ssmw_ui_kit::refocus(tab.and_then(|t| t.dyn_into().ok()));
+			},
+			std::time::Duration::ZERO,
+		);
 	};
 	view! {
 		<input
