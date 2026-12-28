@@ -170,8 +170,9 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           mkdir -p pkg
-          shopt -s nullglob globstar
-          for file in "target/$TARGET/release/bundle/"**/*.{dmg,exe,deb,AppImage,app.tar.gz}; do
+          # `**` isn't known to the bash of macOS (3.2).
+          shopt -s nullglob
+          for file in "target/$TARGET/release/bundle/"*/*.{dmg,exe,deb,AppImage,app.tar.gz}; do
             kind="${file##*.}"
             [[ "$file" != *.app.tar.gz ]] || kind=app.tar.gz
             name="ssmw-desktop-${VERSION:-dry-run}-$NAME.$kind"
