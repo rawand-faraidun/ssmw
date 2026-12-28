@@ -347,6 +347,7 @@ export class EditorHandle {
 		this.#extensions = (primary: boolean) => [
 			EditorState.phrases.of(options.phrases ?? {}),
 			EditorView.theme({ '.cm-panels': { direction: document.dir || 'ltr' } }),
+			EditorView.contentAttributes.of({ 'aria-label': options.phrases?.['SQL editor'] ?? 'SQL editor' }),
 			bookmarkGutter,
 			lineNumbers(),
 			highlightActiveLineGutter(),

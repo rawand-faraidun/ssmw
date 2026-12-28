@@ -170,7 +170,7 @@ pub(crate) fn JobActivityMonitor(doc: u32, connection: ConnectionId) -> impl Int
 	});
 	if let Ok(handle) = set_interval_with_handle(
 		move || {
-			if docs.active.get_untracked() == doc {
+			if docs.seen_now(doc) {
 				refresh();
 			}
 		},

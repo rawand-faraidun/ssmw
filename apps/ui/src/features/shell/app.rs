@@ -13,11 +13,13 @@ use crate::features::explorer::properties::{PropertiesPane, Selection};
 use crate::features::explorer::tree::ObjectExplorer;
 use crate::features::servers::Home;
 use crate::features::settings::auth::sign_out;
-use crate::features::shell::menubar::{MenuNames, Opened, Top};
+use crate::features::shell::menubar::{MenuNames, OpenMenu, Opened, Top};
 use crate::layout::Splitter;
 use crate::notices::{Bell, Notices, Toasts};
 use crate::open_files::OpenFiles;
-use crate::workspace::{OpenServers, custom_color, environment_class};
+use crate::own_keys::Catching;
+use crate::window_handle::Action;
+use crate::workspace::OpenServers;
 
 #[component]
 pub(crate) fn Shell(
@@ -120,7 +122,12 @@ pub(crate) fn Shell(
 		}
 		"F5" if !ev.default_prevented() && !ev.ctrl_key() && !ev.meta_key() => {
 			ev.prevent_default();
-			docs.request_refresh();
+			// In a query window F5 is Execute, wherever the focus is; the tree has its own.
+			match untrack(|| docs.window()) {
+				Some(window) if window.ready.get_untracked() => window.act.run(Action::Execute),
+				Some(_) => {}
+				None => docs.request_refresh(),
+			}
 		}
 		"PageUp" | "PageDown" if (ev.ctrl_key() || ev.meta_key()) && ev.alt_key() => {
 			ev.prevent_default();
@@ -237,6 +244,14 @@ pub(crate) fn Shell(
 	});
 	on_cleanup(move || new_query_keys.remove());
 	crate::features::shell::shortcuts::listen(docs, new_query);
+	// The user's own keys, and the command they chose with them.
+	let catching = Catching {
+		now: RwSignal::new(false),
+		asked: RwSignal::new(false),
+	};
+	provide_context(catching);
+	let command = RwSignal::new(None::<String>);
+	crate::own_keys::listen(settings.commands, command, catching.now);
 	let in_server = move || docs.current.get().is_some();
 	let speak = Callback::new(move |tag: &'static str| {
 		let go = move || settings.speak(api, tag);
@@ -276,6 +291,7 @@ pub(crate) fn Shell(
 		open_details: Callback::new(move |()| open_details()),
 		sign_out: can_sign_out.then(|| Callback::new(move |()| sign_out(on_sign_out))),
 	};
+	provide_context(actions);
 
 	// A lost socket alone changes nothing: the server keeps this tab's connections for a while and a reconnect gets
 	// them back. Only when they are really gone (the grace period ran out, the server restarted, or it refuses this
@@ -322,6 +338,7 @@ pub(crate) fn Shell(
 	let explorer_right = move || settings.look.with(|l| l.explorer_right);
 	let link = crate::connection::use_link();
 	let opened_menu = RwSignal::new(None::<Opened>);
+	provide_context(OpenMenu(opened_menu));
 	// The server to go back to from the servers page: the one in front last, else the first open.
 	let last_server = RwSignal::new(None::<ssmw_protocol::ConnectionId>);
 	Effect::new(move |_| {
@@ -360,7 +377,14 @@ pub(crate) fn Shell(
 				.map(|d| (d.id, d.kind.icon(), d.kind.full_page()))
 		})
 	});
-	Effect::new(move |_| layout.in_front(page.get().is_some_and(|(_, _, full)| full)));
+	// Beside a window that isn't a full page, a full page isn't one either.
+	let beside_full = Memo::new(move |_| {
+		let other = docs.other.get();
+		docs
+			.docs
+			.with(|d| other.is_none_or(|other| d.iter().any(|d| d.id == other && d.kind.full_page())))
+	});
+	Effect::new(move |_| layout.in_front(page.get().is_some_and(|(_, _, full)| full) && beside_full.get()));
 	let on_page = move |icon: &str| page.with(|p| p.is_some_and(|(_, i, _)| i == icon));
 	let elsewhere = move || {
 		["history", "file-stack", "activity", "settings"]
@@ -377,6 +401,7 @@ pub(crate) fn Shell(
 		.flat_map(char::to_uppercase)
 		.collect();
 	let display_name = user.display_name.clone();
+	let split = move || docs.other.with(Option::is_some);
 
 	view! {
 		<div
@@ -478,9 +503,7 @@ pub(crate) fn Shell(
 					{icon("sun-moon")}
 				</button> <Bell />
 			</header>
-			<Show when=move || { open.with(|o| o.len() > 1) }>
-				<WorkspaceTabs docs=docs open=open />
-			</Show>
+			<Show when=move || { open.with(|o| o.len() > 1) }>{crate::lazy::server_tabs(docs, open)}</Show>
 			// Kept once shown: what is open in the tree survives the pages that hide it.
 			<Show when=move || explorer_seen.get()>
 				<aside class="explorer" aria-label=t!("Object Explorer") hidden=move || !explorer_shown.get()>
@@ -525,8 +548,18 @@ pub(crate) fn Shell(
 					label=t!("Resize Object Explorer")
 				/>
 			</Show>
-			<main class="documents">
-				<DocumentTabs docs=docs new_query=new_query can_query=can_query />
+			<main
+				class="documents"
+				class:split=split
+				class:below=move || split() && docs.below.get()
+				style=("--first", move || format!("minmax(0, {}fr)", layout.group_share.get()))
+				style=("--second", move || format!("minmax(0, {}fr)", 100 - layout.group_share.get()))
+			>
+				// For screen readers: the page's own name; the windows' titles come under it.
+				<Show when=in_server>
+					<h1 class="visually-hidden">{status_server}</h1>
+				</Show>
+				{crate::lazy::window_tabs(docs, new_query, can_query)}
 				<DocumentPanels docs=docs />
 				<Show when=move || in_server() && docs.active.get() == 0>
 					<div class="tab-panel blank">
@@ -548,10 +581,11 @@ pub(crate) fn Shell(
 			</Show>
 			{move || menu.get().map(crate::lazy::explorer_menu)}
 			{move || opened_menu.with(Option::is_some).then(|| crate::lazy::menubar_menu(opened_menu, actions))}
+			{move || command.get().map(|name| crate::lazy::command(name, actions))}
 			<Show when=move || palette.get()>{move || crate::lazy::palette(palette, actions)}</Show>
 			<ssmw_ui_kit::ConfirmHost confirm=confirm />
 			<Toasts />
-			<footer class="statusbar" role="status">
+			<div class="statusbar" role="status">
 				<span class="status-message">{move || icon(status().0)} {move || status().1}</span>
 				{read_only
 					.then(|| {
@@ -567,207 +601,43 @@ pub(crate) fn Shell(
 					})}
 				<span>{status_server}</span>
 				<span>{status_app}</span>
-			</footer>
-		</div>
-	}
-}
-
-fn workspace_tab_id(owner: Option<ssmw_protocol::ConnectionId>) -> String {
-	owner.map_or_else(|| "ws-tab-home".to_owned(), |c| format!("ws-tab-{c}"))
-}
-
-/// Arrows, Home and End go from tab to tab ([`ssmw_ui_kit::tab_keys`]); Delete closes the one with the focus.
-fn tab_keys(ev: &leptos::ev::KeyboardEvent) {
-	use wasm_bindgen::JsCast;
-	if ev.key() != "Delete" {
-		ssmw_ui_kit::tab_keys(ev);
-		return;
-	}
-	if let Some(close) = ev
-		.target()
-		.and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-		.and_then(|tab| tab.parent_element())
-		.and_then(|w| w.query_selector(".tab-close").ok().flatten())
-		.and_then(|c| c.dyn_into::<web_sys::HtmlElement>().ok())
-	{
-		ev.prevent_default();
-		close.click();
-	}
-}
-
-/// The Connections home, then one tab per open server (environment-colored and labelled), closing = disconnecting.
-#[component]
-fn WorkspaceTabs(docs: Documents, open: OpenServers) -> impl IntoView {
-	let link = crate::connection::use_link();
-	view! {
-		<div class="workspace-tabs" role="tablist" aria-label=t!("Servers")>
-			<div role="none" class="workspace-tab" class:is-active=move || docs.current.get().is_none()>
-				<button
-					role="tab"
-					id=workspace_tab_id(None)
-					tabindex=move || if docs.current.get().is_none() { "0" } else { "-1" }
-					aria-selected=move || docs.current.get().is_none().to_string()
-					on:click=move |_| docs.switch(None)
-					on:keydown=move |ev| tab_keys(&ev)
-				>
-					{icon("server")}
-					{t!("Servers")}
-				</button>
 			</div>
-			<For each=move || open.get() key=|s| s.connection let:server>
-				{
-					let connection = server.connection;
-					let title = format!("{} ({}, {})", server.name, server.info.product_name(), server.login);
-					let duplicates = move || open.with(|o| o.iter().filter(|s| s.server == server.server).count() > 1);
-					let (name, login) = (server.name.clone(), server.login.clone());
-					let label = move || {
-						if duplicates() { t!("{name} · {login}", name = name, login = login) } else { name.clone() }
-					};
-					let badge = crate::workspace::environment_badge(server.environment);
-					let close_label = t!("Disconnect {0}", 0 = server.name);
-					let selected = move || docs.current.get() == Some(connection);
-					view! {
-						<div
-							role="none"
-							class=format!("workspace-tab {}", environment_class(server.environment))
-							class:is-active=selected
-							style=("--env", custom_color(server.environment))
-						>
-							<button
-								role="tab"
-								id=workspace_tab_id(Some(connection))
-								title=title
-								tabindex=move || if selected() { "0" } else { "-1" }
-								aria-selected=move || selected().to_string()
-								on:click=move |_| docs.switch(Some(connection))
-								on:keydown=move |ev| tab_keys(&ev)
-							>
-								{(!badge.is_empty())
-									.then(|| {
-										view! {
-											<span class="env-badge">{badge}</span>
-											" "
-										}
-									})}
-								{label}
-							</button>
-							<button
-								class="tab-close"
-								tabindex="-1"
-								aria-label=close_label
-								title=t!("Disconnect (Delete on the tab)")
-								on:click=move |_| crate::workspace::disconnect(link, open, docs, connection)
-							>
-								{icon("x")}
-							</button>
-						</div>
-					}
-				}
-			</For>
 		</div>
 	}
 }
 
-/// The document tabs of the workspace in front (the home shows none until a second document opens there).
+/// Every open document stays mounted (keeps its state); only the one in front of each group is visible.
 #[component]
-fn DocumentTabs(docs: Documents, new_query: Callback<()>, can_query: bool) -> impl IntoView {
-	let here = move || {
-		let current = docs.current.get();
-		let list: Vec<_> = docs.docs.with(|d| {
-			d.iter()
-				.filter(|d| d.owner == current)
-				.map(|d| (d.id, d.closable))
-				.collect()
-		});
-		if current.is_none() && list.len() <= 1 {
-			Vec::new()
-		} else {
-			list
+fn DocumentPanels(docs: Documents) -> impl IntoView {
+	let panels = move || {
+		let mut ids: Vec<u32> = docs.docs.with(|d| d.iter().map(|d| d.id).collect());
+		ids.sort_unstable();
+		ids
+	};
+	let kind = move |id: u32| {
+		docs
+			.docs
+			.with_untracked(|d| d.iter().find(|d| d.id == id).map_or(DocKind::Home, |d| d.kind.clone()))
+	};
+	// With two groups, the window that is used is the one the menus and keys are for.
+	let used = move |id: u32| {
+		if docs.active.get_untracked() != id && docs.other.get_untracked() == Some(id) {
+			docs.active.set(id);
 		}
 	};
 	view! {
-		<div class="tabs" role="tablist" aria-label=t!("Windows") hidden=move || here().is_empty()>
-			<For each=here key=|(id, _)| *id let:doc>
-				{
-					let (id, closable) = doc;
-					let kind = docs.docs.with_untracked(|d| d.iter().find(|x| x.id == id).map(|x| x.kind.icon()));
-					let title = move || {
-						docs.docs.with(|d| d.iter().find(|x| x.id == id).map(|x| x.title.clone()).unwrap_or_default())
-					};
-					let selected = move || docs.active.get() == id;
-					view! {
-						<div role="none" class="tab" class:is-active=selected>
-							<button
-								role="tab"
-								id=format!("doc-tab-{id}")
-								aria-controls=format!("doc-panel-{id}")
-								title=title
-								tabindex=move || if selected() { "0" } else { "-1" }
-								aria-selected=move || selected().to_string()
-								on:click=move |_| docs.active.set(id)
-								on:keydown=move |ev| tab_keys(&ev)
-							>
-								{kind.map(icon)}
-								<span class="tab-name">{title}</span>
-								{move || {
-									docs
-										.unsaved
-										.with(|u| u.contains(&id))
-										.then(|| view! { <span class="tab-unsaved" title=t!("Not saved") aria-label=t!("not saved") /> })
-								}}
-								{move || {
-									let held = docs.open_transactions.with(|t| t.get(&id).copied().unwrap_or(0)) > 0;
-									let rows = docs.held_rows.with(|h| h.get(&id).copied().unwrap_or(0));
-									held
-										.then(|| {
-											view! {
-												<span class="tab-count" title=t!("Changes held in an open transaction")>
-													{if rows == 0 { "!".to_owned() } else { rows.to_string() }}
-												</span>
-											}
-										})
-								}}
-							</button>
-							<Show when=move || closable>
-								<button
-									class="tab-close"
-									tabindex="-1"
-									aria-label=move || t!("Close {0}", 0 = title())
-									on:click=move |_| docs.request_close(id)
-								>
-									{icon("x")}
-								</button>
-							</Show>
-						</div>
-					}
-				}
-			</For>
-			<Show when=move || can_query && docs.current.get().is_some()>
-				<button
-					class="icon-only"
-					aria-label=t!("New Query")
-					title=format!("{} ({})", t!("New Query on this server"), ssmw_ui_kit::key_label("Ctrl Alt N"))
-					on:click=move |_| new_query.run(())
-				>
-					{icon("plus")}
-				</button>
-			</Show>
-		</div>
-	}
-}
-
-/// Every open document stays mounted (keeps its state); only the active one is visible.
-#[component]
-fn DocumentPanels(docs: Documents) -> impl IntoView {
-	view! {
-		<For each=move || docs.docs.get() key=|d| d.id let:doc>
+		// By their numbers, not in the order of the tabs: a panel that moves in the page would lose its scroll place.
+		<For each=panels key=|id| *id let:id>
 			<div
 				class="tab-panel"
-				id=format!("doc-panel-{}", doc.id)
-				aria-labelledby=format!("doc-tab-{}", doc.id)
-				hidden=move || docs.active.get() != doc.id
+				class:aside=move || docs.aside.with(|a| a.contains(&id))
+				id=format!("doc-panel-{}", id)
+				aria-labelledby=format!("doc-tab-{}", id)
+				hidden=move || !docs.shows(id)
+				on:pointerdown=move |_| used(id)
+				on:focusin=move |_| used(id)
 			>
-				{match doc.kind.clone() {
+				{match kind(id) {
 					DocKind::Home => view! { <Home /> }.into_any(),
 					DocKind::Query { connection, server, database, text, file, run, steps, reload } => {
 						let start = crate::features::query::window::Start {
@@ -779,15 +649,15 @@ fn DocumentPanels(docs: Documents) -> impl IntoView {
 							steps,
 							reload,
 						};
-						crate::lazy::query_document(doc.id, connection, start).into_any()
+						crate::lazy::query_document(id, connection, start).into_any()
 					}
 					DocKind::Details { connection, node } => crate::lazy::details_document(connection, *node).into_any(),
 					kind @ (DocKind::Restore { .. }
 					| DocKind::MultiBackup { .. }
 					| DocKind::BackupHistory { .. }
-					| DocKind::Backup { .. }) => crate::lazy::backup_document(doc.id, kind).into_any(),
-					DocKind::ActivityMonitor { connection } => crate::lazy::activity_document(doc.id, connection).into_any(),
-					DocKind::JobActivity { connection } => crate::lazy::jobs_document(doc.id, connection).into_any(),
+					| DocKind::Backup { .. }) => crate::lazy::backup_document(id, kind).into_any(),
+					DocKind::ActivityMonitor { connection } => crate::lazy::activity_document(id, connection).into_any(),
+					DocKind::JobActivity { connection } => crate::lazy::jobs_document(id, connection).into_any(),
 					DocKind::QueryStore { connection, database } => {
 						crate::lazy::query_store_document(connection, database).into_any()
 					}
@@ -801,21 +671,21 @@ fn DocumentPanels(docs: Documents) -> impl IntoView {
 					}
 					DocKind::ServerConfig { connection } => crate::lazy::server_config_document(connection).into_any(),
 					DocKind::NewDatabase { connection } => crate::lazy::new_database_document(connection).into_any(),
-					DocKind::Login { connection, name } => crate::lazy::login_document(doc.id, connection, name).into_any(),
+					DocKind::Login { connection, name } => crate::lazy::login_document(id, connection, name).into_any(),
 					DocKind::DbUser { connection, database, name } => {
-						crate::lazy::user_document(doc.id, connection, database, name).into_any()
+						crate::lazy::user_document(id, connection, database, name).into_any()
 					}
 					DocKind::Role { connection, database, name } => {
-						crate::lazy::role_document(doc.id, connection, database, name).into_any()
+						crate::lazy::role_document(id, connection, database, name).into_any()
 					}
 					DocKind::Schema { connection, database, name } => {
-						crate::lazy::schema_document(doc.id, connection, database, name).into_any()
+						crate::lazy::schema_document(id, connection, database, name).into_any()
 					}
 					DocKind::MoveObjects { connection, database, schema, object } => {
-						crate::lazy::move_objects_document(doc.id, connection, (database, schema), object).into_any()
+						crate::lazy::move_objects_document(id, connection, (database, schema), object).into_any()
 					}
 					DocKind::Credential { connection, database, name } => {
-						crate::lazy::credential_document(doc.id, connection, database, name).into_any()
+						crate::lazy::credential_document(id, connection, database, name).into_any()
 					}
 					DocKind::DatabaseTask { connection, database, kind } => {
 						crate::lazy::database_task_document(connection, database, kind).into_any()
@@ -823,25 +693,23 @@ fn DocumentPanels(docs: Documents) -> impl IntoView {
 					DocKind::AttachDatabase { connection } => crate::lazy::attach_document(connection).into_any(),
 					DocKind::ServerProperties { connection } => crate::lazy::server_document(connection).into_any(),
 					DocKind::Job { connection, job_id, name } => {
-						crate::lazy::job_document(doc.id, connection, job_id, name).into_any()
+						crate::lazy::job_document(id, connection, job_id, name).into_any()
 					}
 					DocKind::AgentObject { connection, kind, name } => {
-						crate::lazy::agent_object_document(doc.id, connection, kind, name).into_any()
+						crate::lazy::agent_object_document(id, connection, kind, name).into_any()
 					}
-					DocKind::LinkedServer { connection, name } => {
-						crate::lazy::linked_document(doc.id, connection, name).into_any()
-					}
+					DocKind::LinkedServer { connection, name } => crate::lazy::linked_document(id, connection, name).into_any(),
 					DocKind::XeSession { connection, name } => {
-						crate::lazy::xe_document(doc.id, connection, crate::lazy::XePage::Session(name)).into_any()
+						crate::lazy::xe_document(id, connection, crate::lazy::XePage::Session(name)).into_any()
 					}
 					DocKind::XeData { connection, name } => {
-						crate::lazy::xe_document(doc.id, connection, crate::lazy::XePage::Data(name)).into_any()
+						crate::lazy::xe_document(id, connection, crate::lazy::XePage::Data(name)).into_any()
 					}
 					DocKind::DatabaseMail { connection } => {
-						crate::lazy::admin_document(doc.id, connection, crate::lazy::AdminPage::Mail).into_any()
+						crate::lazy::admin_document(id, connection, crate::lazy::AdminPage::Mail).into_any()
 					}
 					DocKind::ResourceGovernor { connection } => {
-						crate::lazy::admin_document(doc.id, connection, crate::lazy::AdminPage::Governor).into_any()
+						crate::lazy::admin_document(id, connection, crate::lazy::AdminPage::Governor).into_any()
 					}
 					DocKind::Masking { connection, database } => crate::lazy::masking_document(connection, database).into_any(),
 					DocKind::Policies { connection, database } => crate::lazy::policy_document(connection, database).into_any(),
@@ -855,22 +723,19 @@ fn DocumentPanels(docs: Documents) -> impl IntoView {
 						crate::lazy::key_document(connection, database, kind, name).into_any()
 					}
 					DocKind::TableDesign { connection, database, schema, name } => {
-						crate::lazy::table_design_document(doc.id, connection, database, schema, name).into_any()
+						crate::lazy::table_design_document(id, connection, database, schema, name).into_any()
 					}
 					DocKind::Movement { connection, database, tool } => {
 						crate::lazy::movement_document(connection, database, tool).into_any()
 					}
 					DocKind::Permissions { connection, database, subject } => {
-						crate::lazy::permissions_document(doc.id, connection, database, subject).into_any()
+						crate::lazy::permissions_document(id, connection, database, subject).into_any()
 					}
-					DocKind::History => {
-						let id = doc.id;
-						crate::lazy::history_document(id).into_any()
-					}
-					DocKind::ManyServers { chosen } => crate::lazy::many_servers_document(doc.id, chosen).into_any(),
-					DocKind::Scripts => crate::lazy::scripts_document(doc.id).into_any(),
+					DocKind::History => crate::lazy::history_document(id).into_any(),
+					DocKind::ManyServers { chosen } => crate::lazy::many_servers_document(id, chosen).into_any(),
+					DocKind::Scripts => crate::lazy::scripts_document(id).into_any(),
 					DocKind::Settings => crate::lazy::settings_document().into_any(),
-					DocKind::Templates => crate::lazy::templates_document(doc.id).into_any(),
+					DocKind::Templates => crate::lazy::templates_document(id).into_any(),
 					DocKind::FindObject { connection } => crate::lazy::find_document(connection).into_any(),
 				}}
 			</div>

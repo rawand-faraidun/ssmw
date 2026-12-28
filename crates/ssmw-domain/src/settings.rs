@@ -126,11 +126,17 @@ pub struct PaneLayout {
 	pub properties: bool,
 	pub explorer_width: i32,
 	pub properties_width: i32,
+	/// A query window's results beside its script instead of below it.
+	pub results_beside: bool,
+	/// The script's part of a query window, in percent; the results have the rest.
+	pub script_share: u8,
 }
 
 impl PaneLayout {
 	pub const MIN_WIDTH: i32 = 160;
 	pub const MAX_WIDTH: i32 = 720;
+	/// What a pane that shares the room with another keeps at least, and gets at most, in percent.
+	pub const SHARES: std::ops::RangeInclusive<u8> = 15..=85;
 
 	/// Widths kept in range (a stored value may come from an older build or another screen).
 	#[must_use]
@@ -138,6 +144,7 @@ impl PaneLayout {
 		Self {
 			explorer_width: self.explorer_width.clamp(Self::MIN_WIDTH, Self::MAX_WIDTH),
 			properties_width: self.properties_width.clamp(Self::MIN_WIDTH, Self::MAX_WIDTH),
+			script_share: self.script_share.clamp(*Self::SHARES.start(), *Self::SHARES.end()),
 			..self
 		}
 	}
@@ -150,6 +157,123 @@ impl Default for PaneLayout {
 			properties: false,
 			explorer_width: 300,
 			properties_width: 260,
+			results_beside: false,
+			script_share: 43,
+		}
+	}
+}
+
+/// Keys the user gave a command, besides those it has anyway.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct OwnKeys {
+	/// The command, by the name the app has for it (`parse`, `own-2`).
+	pub command: String,
+	/// `Ctrl Alt G`: Ctrl, Alt, Shift in this order, then one key.
+	pub keys: String,
+}
+
+/// A statement of the user's own, run with a key, from the menu or from the toolbar, with what is selected behind it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnQuery {
+	pub name: String,
+	pub text: String,
+	/// It has a button in the toolbar of query windows.
+	pub in_toolbar: bool,
+}
+
+impl OwnQuery {
+	/// Its name, else the start of its text.
+	#[must_use]
+	pub fn label(&self, at: usize) -> String {
+		if !self.name.is_empty() {
+			return self.name.clone();
+		}
+		match self.text.lines().next().unwrap_or_default() {
+			"" => (at + 1).to_string(),
+			line => line.chars().take(40).collect(),
+		}
+	}
+
+	/// What runs: the selected text takes the place of `{selection}`, or goes behind the text.
+	#[must_use]
+	pub fn with_selection(&self, selected: &str) -> String {
+		if self.text.contains("{selection}") {
+			self.text.replace("{selection}", selected)
+		} else if selected.is_empty() {
+			self.text.clone()
+		} else {
+			format!("{} {selected}", self.text)
+		}
+	}
+}
+
+/// What the user made of keys and toolbar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Commands {
+	pub keys: Vec<OwnKeys>,
+	pub queries: Vec<OwnQuery>,
+	/// The buttons of a query window's toolbar, by command, besides Execute, Stop and the database.
+	pub toolbar: Vec<String>,
+}
+
+impl Commands {
+	pub const MOST_KEYS: usize = 100;
+	pub const MOST_QUERIES: usize = 10;
+	pub const NAME_CHARS: usize = 60;
+	pub const TEXT_CHARS: usize = 4_000;
+
+	/// Without what can't be used: a stored value may come from another build.
+	#[must_use]
+	pub fn normalized(mut self) -> Self {
+		let short = |text: &str, most: usize| -> String { text.trim().chars().take(most).collect() };
+		self
+			.keys
+			.retain(|k| !k.command.is_empty() && !k.keys.is_empty() && k.command.len() <= 40 && k.keys.len() <= 40);
+		self.keys.truncate(Self::MOST_KEYS);
+		self.queries.truncate(Self::MOST_QUERIES);
+		for query in &mut self.queries {
+			query.name = short(&query.name, Self::NAME_CHARS);
+			query.text = short(&query.text, Self::TEXT_CHARS);
+		}
+		self.toolbar.retain(|c| !c.is_empty() && c.len() <= 40);
+		self.toolbar.truncate(40);
+		self
+	}
+
+	/// The command these keys belong to.
+	#[must_use]
+	pub fn of_keys(&self, keys: &str) -> Option<&str> {
+		self.keys.iter().find(|k| k.keys == keys).map(|k| k.command.as_str())
+	}
+
+	#[must_use]
+	pub fn keys_of(&self, command: &str) -> Option<&str> {
+		self.keys.iter().find(|k| k.command == command).map(|k| k.keys.as_str())
+	}
+
+	/// Gives a command these keys (none: takes them away). Another command that had them loses them.
+	pub fn set_keys(&mut self, command: &str, keys: Option<&str>) {
+		self
+			.keys
+			.retain(|k| k.command != command && Some(k.keys.as_str()) != keys);
+		if let Some(keys) = keys {
+			self.keys.push(OwnKeys {
+				command: command.to_owned(),
+				keys: keys.to_owned(),
+			});
+		}
+	}
+}
+
+impl Default for Commands {
+	fn default() -> Self {
+		let toolbar = ["parse", "estimated-plan", "actual-plan", "format"];
+		Self {
+			keys: Vec::new(),
+			queries: Vec::new(),
+			toolbar: toolbar.map(str::to_owned).to_vec(),
 		}
 	}
 }
@@ -175,6 +299,7 @@ pub struct UserSettings {
 	pub hold_writes_on_production: bool,
 	/// The language of the app as a BCP 47 tag (`ckb`); empty when never chosen: the browser's.
 	pub language: String,
+	pub commands: Commands,
 }
 
 impl Default for UserSettings {
@@ -187,6 +312,7 @@ impl Default for UserSettings {
 			look: Look::default(),
 			hold_writes_on_production: false,
 			language: String::new(),
+			commands: Commands::default(),
 		}
 	}
 }
@@ -199,6 +325,7 @@ impl UserSettings {
 		self.look = self.look.clamped();
 		self.query_options = self.query_options.clamped();
 		self.max_rows = self.max_rows.clamp(1, MAX_ROWS_LIMIT);
+		self.commands = self.commands.normalized();
 		let tag = self.language.as_str();
 		if tag.len() > 35 || !tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
 			self.language.clear();
@@ -226,6 +353,59 @@ mod tests {
 	}
 
 	#[test]
+	fn keys_belong_to_one_command() {
+		let mut commands = Commands::default();
+		commands.set_keys("parse", Some("Ctrl Alt G"));
+		commands.set_keys("format", Some("F9"));
+		assert_eq!(commands.of_keys("Ctrl Alt G"), Some("parse"));
+		commands.set_keys("format", Some("Ctrl Alt G"));
+		assert_eq!(commands.of_keys("Ctrl Alt G"), Some("format"));
+		assert_eq!((commands.keys_of("parse"), commands.of_keys("F9")), (None, None));
+		commands.set_keys("format", None);
+		assert_eq!(commands.keys.len(), 0);
+	}
+
+	#[test]
+	fn own_queries_run_with_the_selection() {
+		let query = |text: &str| OwnQuery {
+			text: text.into(),
+			..OwnQuery::default()
+		};
+		assert_eq!(
+			query("EXEC sp_helptext").with_selection("vOrders"),
+			"EXEC sp_helptext vOrders"
+		);
+		assert_eq!(query("EXEC sp_who2").with_selection(""), "EXEC sp_who2");
+		assert_eq!(
+			query("SELECT COUNT(*) FROM {selection};").with_selection("dbo.Order"),
+			"SELECT COUNT(*) FROM dbo.Order;"
+		);
+		assert_eq!(
+			(query("SELECT 1\nGO").label(0), query("").label(4)),
+			("SELECT 1".into(), "5".into())
+		);
+	}
+
+	#[test]
+	fn own_queries_have_limits() {
+		let wild = Commands {
+			keys: vec![OwnKeys::default(); 3],
+			queries: vec![
+				OwnQuery {
+					name: format!(" {} ", "n".repeat(90)),
+					text: "x".repeat(9_000),
+					in_toolbar: true,
+				};
+				30
+			],
+			toolbar: vec![String::new(), "parse".into()],
+		}
+		.normalized();
+		assert_eq!((wild.keys.len(), wild.queries.len(), wild.toolbar.len()), (0, 10, 1));
+		assert_eq!((wild.queries[0].name.len(), wild.queries[0].text.len()), (60, 4_000));
+	}
+
+	#[test]
 	fn numbers_are_kept_in_range() {
 		let wild = UserSettings {
 			max_rows: 0,
@@ -238,6 +418,7 @@ mod tests {
 			layout: PaneLayout {
 				explorer_width: 5,
 				properties_width: 99_999,
+				script_share: 99,
 				..PaneLayout::default()
 			},
 			look: Look {
@@ -259,7 +440,10 @@ mod tests {
 			(1, i32::MAX.unsigned_abs(), -1)
 		);
 		assert_eq!((wild.look.code_size, wild.look.row_height), (18, 28));
-		assert_eq!(wild.layout.explorer_width, PaneLayout::MIN_WIDTH);
+		assert_eq!(
+			(wild.layout.explorer_width, wild.layout.script_share),
+			(PaneLayout::MIN_WIDTH, 85)
+		);
 		assert_eq!(wild.layout.properties_width, PaneLayout::MAX_WIDTH);
 	}
 }

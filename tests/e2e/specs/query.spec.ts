@@ -278,11 +278,48 @@ serverTest('many rows stay fast and sort', async ({ page, tree }) => {
 	)
 	await window.getByRole('button', { name: /Execute/ }).click()
 	await expect(window.getByRole('status')).toContainText('Query executed successfully', { timeout: 30_000 })
-	await expect(window.locator('.vgrid')).toHaveAttribute('aria-rowcount', '50001')
+	await expect(window.getByRole('grid')).toHaveAttribute('aria-rowcount', '50001')
 	expect(await window.locator('.vgrid-row').count()).toBeLessThan(200)
 	await window.getByRole('button', { name: 'Sort by n' }).click()
 	await window.getByRole('button', { name: 'Sort by n' }).click()
 	await expect(window.locator('.vgrid-row').first().locator('.vgrid-cell')).toHaveText('50000')
+})
+
+serverTest('a million rows, down to the last one', async ({ page, tree }) => {
+	test.setTimeout(180_000)
+	const window = await newQuery(page, tree)
+	await menu(page, 'Query', 'Query options…')
+	const options = page.getByRole('dialog', { name: 'Query Options' })
+	await options.getByLabel(/^Rows kept per result set/).fill('2000000')
+	await options.getByRole('button', { name: 'OK' }).click()
+	await write(
+		page,
+		window,
+		'SELECT TOP (1000000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n, a.name FROM sys.all_objects a CROSS JOIN sys.all_columns b;'
+	)
+	const started = Date.now()
+	await window.getByRole('button', { name: /Execute/ }).click()
+	await expect(window.getByRole('status')).toContainText('Query executed successfully', { timeout: 120_000 })
+	expect(Date.now() - started).toBeLessThan(60_000)
+	const grid = window.getByRole('grid')
+	await expect(grid).toHaveAttribute('aria-rowcount', '1000001')
+	const numbers = grid.locator('.vgrid-row .vgrid-cell.num')
+	await numbers.first().click()
+	await page.keyboard.press('ControlOrMeta+End')
+	await expect(numbers.last()).toHaveText('1000000')
+	await page.keyboard.press('ControlOrMeta+Home')
+	await expect(numbers.first()).toHaveText('1')
+	// The scroll bar reaches every row, though the page is no taller than browsers can draw.
+	const ends = await grid.evaluate(element => {
+		const all = [element, ...element.querySelectorAll('*')]
+		const bar = all.find(e => e.scrollHeight > 1_000_000 && e.clientHeight < 10_000)
+		if (bar) bar.scrollTop = bar.scrollHeight
+		return bar?.scrollHeight ?? 0
+	})
+	expect(ends).toBeGreaterThan(1_000_000)
+	expect(ends).toBeLessThan(16_000_000)
+	await expect(numbers.last()).toHaveText('1000000')
+	expect(await grid.locator('.vgrid-row').count()).toBeLessThan(200)
 })
 
 serverTest('closing a window with an open transaction asks first', async ({ page, tree }) => {

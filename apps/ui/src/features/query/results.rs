@@ -357,6 +357,48 @@ fn estimate_widths(grid: &Grid) -> Vec<f64> {
 		.collect()
 }
 
+/// Browsers cut off what is taller than some 17 to 33 million pixels. A longer result is drawn in a shorter body: its
+/// scroll bar goes through all rows, faster than the pointer or the wheel says.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Scale {
+	/// The height of the body.
+	height: f64,
+	/// How much further the rows go than the scroll bar.
+	by: f64,
+}
+
+impl Scale {
+	const TALLEST: f64 = 15_000_000.0;
+
+	/// `view`: the height of the part that is seen, with the line of names.
+	fn of(rows: usize, row_h: f64, view: f64) -> Self {
+		let full = rows as f64 * row_h;
+		let height = full.min(Self::TALLEST);
+		let seen = (view - row_h).max(0.0);
+		let by = if full > height {
+			(full - seen) / (height - seen)
+		} else {
+			1.0
+		};
+		Self { height, by }
+	}
+
+	/// Where in all rows a place of the scroll bar is.
+	fn real(self, scroll_top: f64) -> f64 {
+		scroll_top * self.by
+	}
+
+	/// The place of the scroll bar for one in all rows.
+	fn shown(self, top: f64) -> f64 {
+		top / self.by
+	}
+
+	/// How far up the rows are drawn, so that the right ones are in sight.
+	fn moved(self, scroll_top: f64) -> f64 {
+		self.real(scroll_top) - scroll_top
+	}
+}
+
 /// One virtualized result set.
 #[component]
 pub(crate) fn ResultGrid(
@@ -378,7 +420,6 @@ pub(crate) fn ResultGrid(
 	let anchor = RwSignal::new((0_usize, 0_usize));
 	// The grid's context menu, at the pointer.
 	let menu = RwSignal::new(None::<(f64, f64)>);
-	let grid_ref = NodeRef::<html::Div>::new();
 
 	let loaded = move || grids.with(|g| g.get(index).map_or(0, |g| g.loaded));
 	let columns = move || grids.with(|g| g.get(index).map(|g| g.columns.clone()).unwrap_or_default());
@@ -428,8 +469,9 @@ pub(crate) fn ResultGrid(
 		t
 	};
 	let total_width = move || ROWNUM_WIDTH + widths.with(|w| w.iter().sum::<f64>());
+	let scale = move || Scale::of(loaded(), row_h.get(), height.get());
 	let window_rows = move || {
-		let first = ((scroll_top.get() / row_h.get()) as usize).saturating_sub(OVERSCAN);
+		let first = ((scale().real(scroll_top.get()) / row_h.get()) as usize).saturating_sub(OVERSCAN);
 		let count = (height.get() / row_h.get()) as usize + 2 * OVERSCAN;
 		first..(first + count).min(loaded())
 	};
@@ -451,11 +493,12 @@ pub(crate) fn ResultGrid(
 		let row_h = row_h.get_untracked();
 		let top = row as f64 * row_h;
 		let visible = f64::from(el.client_height()) - row_h * 2.0;
-		let current = f64::from(el.scroll_top());
+		let scale = untrack(scale);
+		let current = scale.real(f64::from(el.scroll_top()));
 		if top < current {
-			el.set_scroll_top(top as i32);
+			el.set_scroll_top(scale.shown(top) as i32);
 		} else if top > current + visible {
-			el.set_scroll_top((top - visible) as i32);
+			el.set_scroll_top(scale.shown(top - visible).ceil() as i32);
 		}
 	};
 
@@ -484,7 +527,7 @@ pub(crate) fn ResultGrid(
 		if let Some(text) = selection_text(mode) {
 			crate::files::copy_text(&text);
 		}
-		if let Some(el) = grid_ref.get_untracked() {
+		if let Some(el) = viewport.get_untracked() {
 			let _ = el.focus();
 		}
 	};
@@ -613,7 +656,7 @@ pub(crate) fn ResultGrid(
 		}
 	};
 	let focus_grid = move || {
-		if let Some(el) = grid_ref.get_untracked() {
+		if let Some(el) = viewport.get_untracked() {
 			let _ = el.focus();
 		}
 	};
@@ -814,26 +857,12 @@ pub(crate) fn ResultGrid(
 	};
 	let indexed_columns = move || columns().into_iter().enumerate().collect::<Vec<(usize, Column)>>();
 	let header_width = move || rem(total_width());
-	let body_height = move || format!("{}px", loaded() as f64 * row_h.get());
+	let body_height = move || format!("{}px", scale().height);
 
 	view! {
 		<div
 			class="vgrid"
 			class:fill=move || fill.get()
-			role="grid"
-			aria-rowcount=move || loaded() + 1
-			aria-colcount=move || columns().len() + 1
-			tabindex="0"
-			node_ref=grid_ref
-			on:keydown=move |ev| {
-				if ev.key() == "F2" && selection.with_untracked(Option::is_some) {
-					ev.prevent_default();
-					let (display, col) = anchor.get_untracked();
-					begin_edit(untrack(|| data_row(display)), col);
-				} else {
-					on_key(ev);
-				}
-			}
 			on:copy=on_copy
 			on:contextmenu=move |ev| {
 				if selection.with_untracked(Option::is_some) {
@@ -850,7 +879,21 @@ pub(crate) fn ResultGrid(
 			</Show>
 			<div
 				class="vgrid-viewport"
+				role="grid"
+				aria-label=t!("Results")
+				aria-rowcount=move || loaded() + 1
+				aria-colcount=move || columns().len() + 1
+				tabindex="0"
 				node_ref=viewport
+				on:keydown=move |ev| {
+					if ev.key() == "F2" && selection.with_untracked(Option::is_some) {
+						ev.prevent_default();
+						let (display, col) = anchor.get_untracked();
+						begin_edit(untrack(|| data_row(display)), col);
+					} else {
+						on_key(ev);
+					}
+				}
 				on:scroll=move |ev| {
 					if let Some(el) = ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()) {
 						scroll_top.set(f64::from(el.scroll_top()));
@@ -863,7 +906,9 @@ pub(crate) fn ResultGrid(
 						role="columnheader"
 						title=t!("Select all (Ctrl+A)")
 						on:click=move |_| select_all(())
-					/>
+					>
+						<span class="visually-hidden">{t!("Select all")}</span>
+					</div>
 					<For each=indexed_columns key=column_key let:item>
 						{
 							let (col, column) = item;
@@ -919,6 +964,7 @@ pub(crate) fn ResultGrid(
 						let at = sel.map(|_| anchor.get());
 						let bars = largest.get();
 						let row_h = row_h.get();
+						let moved = scale().moved(scroll_top.get());
 						range
 							.map(|display| {
 								let row = data_row(display);
@@ -960,7 +1006,7 @@ pub(crate) fn ResultGrid(
 										class="vgrid-row"
 										role="row"
 										aria-rowindex=display + 2
-										style:transform=format!("translateY({}px)", display as f64 * row_h)
+										style:transform=format!("translateY({}px)", (display as f64).mul_add(row_h, -moved))
 										style:grid-template-columns=template
 									>
 										<div
@@ -1022,63 +1068,68 @@ pub(crate) fn ResultGrid(
 							.map(|(display, _, c)| {
 								let start = ROWNUM_WIDTH + widths.with_untracked(|w| w.iter().take(c).sum::<f64>());
 								let width = widths.with_untracked(|w| w.get(c).copied().unwrap_or(100.0));
-								let top = display as f64 * row_h.get_untracked();
+								let moved = untrack(|| scale().moved(scroll_top.get()));
+								let top = (display as f64).mul_add(row_h.get_untracked(), -moved);
 								let (name, numeric) = grids
 									.with_untracked(|g| {
 										g.get(index).and_then(|g| g.columns.get(c)).map(|col| (col.name.clone(), is_number(&col.type_name)))
 									})
 									.unwrap_or_default();
 								view! {
-									<input
-										class="vgrid-editor"
-										class:num=numeric
-										aria-label=t!("Value of {name}", name = name)
-										use:takes_focus
-										style:top=format!("{top}px")
-										style:inset-inline-start=rem(start)
-										style:width=rem(width)
-										prop:value=move || draft.get()
-										on:input=move |ev| {
-											draft.set(event_target_value(&ev));
-											dirty.set(true);
-										}
-										on:keydown=move |ev| {
-											ev.stop_propagation();
-											if ev.is_composing() {
-												return;
-											}
-											match ev.key().as_str() {
-												"Enter" => {
-													ev.prevent_default();
-													commit();
-													focus_grid();
+									<div class="vgrid-over" role="row">
+										<div class="vgrid-over" role="gridcell">
+											<input
+												class="vgrid-editor"
+												class:num=numeric
+												aria-label=t!("Value of {name}", name = name)
+												use:takes_focus
+												style:top=format!("{top}px")
+												style:inset-inline-start=rem(start)
+												style:width=rem(width)
+												prop:value=move || draft.get()
+												on:input=move |ev| {
+													draft.set(event_target_value(&ev));
+													dirty.set(true);
 												}
-												"Escape" => {
-													cancel();
-													focus_grid();
-												}
-												"Tab" => {
-													ev.prevent_default();
-													step(ev.shift_key());
-												}
-												"0" if ev.ctrl_key() || ev.meta_key() => {
-													ev.prevent_default();
-													if let Some((_, row, c)) = cell_edit.get_untracked() {
-														cancel();
-														set_value(row, c, None);
+												on:keydown=move |ev| {
+													ev.stop_propagation();
+													if ev.is_composing() {
+														return;
 													}
-													focus_grid();
+													match ev.key().as_str() {
+														"Enter" => {
+															ev.prevent_default();
+															commit();
+															focus_grid();
+														}
+														"Escape" => {
+															cancel();
+															focus_grid();
+														}
+														"Tab" => {
+															ev.prevent_default();
+															step(ev.shift_key());
+														}
+														"0" if ev.ctrl_key() || ev.meta_key() => {
+															ev.prevent_default();
+															if let Some((_, row, c)) = cell_edit.get_untracked() {
+																cancel();
+																set_value(row, c, None);
+															}
+															focus_grid();
+														}
+														"F5" => ev.prevent_default(),
+														_ => {}
+													}
 												}
-												"F5" => ev.prevent_default(),
-												_ => {}
-											}
-										}
-										on:blur=move |_| commit()
-										on:copy=|ev| ev.stop_propagation()
-										on:mousedown=|ev| ev.stop_propagation()
-										on:dblclick=|ev| ev.stop_propagation()
-										on:contextmenu=|ev| ev.stop_propagation()
-									/>
+												on:blur=move |_| commit()
+												on:copy=|ev| ev.stop_propagation()
+												on:mousedown=|ev| ev.stop_propagation()
+												on:dblclick=|ev| ev.stop_propagation()
+												on:contextmenu=|ev| ev.stop_propagation()
+											/>
+										</div>
+									</div>
 								}
 							})
 					}}
@@ -1333,6 +1384,22 @@ mod tests {
 			],
 			3,
 		)
+	}
+
+	#[test]
+	fn a_long_result_scrolls_to_its_last_row() {
+		let short = Scale::of(1000, 23.0, 400.0);
+		assert_eq!((short.height, short.by), (23_000.0, 1.0));
+		assert!(short.moved(700.0).abs() < 1e-9);
+
+		let (rows, row_h, view) = (2_000_000, 23.0, 423.0);
+		let long = Scale::of(rows, row_h, view);
+		assert_eq!(long.height, Scale::TALLEST);
+		// The scroll bar at its end: the last row ends where the view does.
+		let end = long.height - (view - row_h);
+		let last = (rows as f64) * row_h - long.moved(end);
+		assert!((last - (end + view - row_h)).abs() < 0.01, "{last}");
+		assert!((long.shown(long.real(1234.0)) - 1234.0).abs() < 1e-6);
 	}
 
 	#[test]

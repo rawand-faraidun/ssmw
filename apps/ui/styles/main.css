@@ -9,6 +9,7 @@
 		color-scheme: light dark;
 		/* The side lines start at, for texts that stay there whatever way they run. */
 		--start: left;
+		--dir: 1;
 		--end: right;
 		--font-ui: "IBM Plex Sans Arabic", system-ui, -apple-system, "Segoe UI", sans-serif;
 		--font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -245,6 +246,7 @@
 	[dir="rtl"] {
 		--end: left;
 		--start: right;
+		--dir: -1;
 	}
 
 	/* Names, sizes and what is typed run their own way; they stay on the page's side. */
@@ -506,6 +508,15 @@
 	input[type="checkbox"]:disabled {
 		opacity: 0.5;
 		cursor: default;
+	}
+
+	/* A finger needs more than a pointer does. */
+	@media (pointer: coarse) {
+		input[type="checkbox"]:not(.switch),
+		input[type="radio"] {
+			width: 24px;
+			height: 24px;
+		}
 	}
 
 	input[type="search"]::-webkit-search-cancel-button {
@@ -1198,6 +1209,43 @@
 		background: var(--accent);
 	}
 
+	.splitter.share {
+		background: var(--line2);
+	}
+
+	.splitter.share:hover,
+	.splitter.share:focus-visible {
+		background: var(--accent);
+	}
+
+	.splitter.flat {
+		cursor: row-resize;
+	}
+
+	/* On the line between the script and the results; it takes no room. */
+	.query-window > .splitter {
+		z-index: 1;
+		grid-row: 4;
+		grid-column: 1;
+		align-self: start;
+		height: 6px;
+		margin-top: -3px;
+	}
+
+	.query-window > .splitter:not(:hover, :focus-visible) {
+		background: none;
+	}
+
+	.query-window.beside > .splitter {
+		grid-row: 2;
+		grid-column: 2;
+		place-self: stretch start;
+		width: 6px;
+		height: auto;
+		margin-top: 0;
+		margin-inline-start: -3px;
+	}
+
 	/* Object Explorer on the right: after the documents and Properties. */
 	.explorer-right > .explorer {
 		order: 2;
@@ -1261,6 +1309,7 @@
 	}
 
 	.documents {
+		position: relative;
 		grid-row: 3;
 		display: grid;
 		grid-template-rows: auto minmax(0, 1fr);
@@ -1277,6 +1326,88 @@
 		grid-row: 2;
 	}
 
+	/* Two groups of windows: beside each other, or one below the other. */
+	.documents.split {
+		grid-template-columns: var(--first) 5px var(--second);
+	}
+
+	.documents.split > .aside {
+		grid-column: 3;
+	}
+
+	.documents.split > .splitter {
+		grid-row: 1 / -1;
+		grid-column: 2;
+	}
+
+	.documents.split.below {
+		grid-template-rows: auto var(--first) 5px auto var(--second);
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.documents.split.below > * {
+		grid-column: 1;
+	}
+
+	.documents.split.below > .splitter {
+		grid-row: 3;
+	}
+
+	.documents.split.below > .tabs.aside {
+		grid-row: 4;
+	}
+
+	.documents.split.below > .tab-panel.aside {
+		grid-row: 5;
+	}
+
+	/* The front window of the group that isn't used now. */
+	.documents.split .tab.is-active:not(.is-used) {
+		border-top-color: var(--line);
+	}
+
+	/* While a tab is dragged: where it can go. The tabs stay above, they take it too. */
+	.drop-zones {
+		position: absolute;
+		inset: 0.4rem 0 0;
+		z-index: 3;
+		pointer-events: none;
+	}
+
+	.drop-zone {
+		position: absolute;
+		display: grid;
+		place-content: center;
+		justify-items: center;
+		gap: 0.06rem;
+		margin: 0.1rem;
+		border: 1px dashed var(--line);
+		background: color-mix(in srgb, var(--leaf2) 82%, transparent);
+		color: var(--ink2);
+		pointer-events: auto;
+	}
+
+	.drop-zone.over {
+		border-color: var(--accent);
+		background: var(--sel);
+		color: var(--ink);
+	}
+
+	.drop-zone.beside {
+		inset-block: 0 32%;
+		inset-inline: 66% 0;
+	}
+
+	.drop-zone.below {
+		inset-block: 68% 0;
+		inset-inline: 0;
+	}
+
+	.drop-zone.back {
+		inset-block: 0 32%;
+		inset-inline: 0 34%;
+	}
+
 	.tabs {
 		display: flex;
 		align-items: end;
@@ -1287,6 +1418,35 @@
 		padding: 0 0.08rem;
 		border-bottom: 1px solid var(--line2);
 		background: var(--desk);
+	}
+
+	.documents:has(> .drop-zones) > .tabs {
+		position: relative;
+		z-index: 4;
+	}
+
+	.tabs.drop-here {
+		background: var(--sel);
+	}
+
+	.tab.is-dragged {
+		opacity: 0.5;
+	}
+
+	.tab.drop-before {
+		box-shadow: calc(-2px * var(--dir)) 0 0 var(--accent);
+	}
+
+	.tab.drop-after {
+		box-shadow: calc(2px * var(--dir)) 0 0 var(--accent);
+	}
+
+	.tab-rename {
+		width: 1.8rem;
+		height: 0.28rem;
+		min-height: 0;
+		margin-inline: 0.06rem;
+		padding: 0 0.06rem;
 	}
 
 	.tab {
@@ -1362,6 +1522,7 @@
 	}
 
 	.pane-close,
+	.tab-pin,
 	.tab-close {
 		width: 0.24rem;
 		min-height: 0.24rem;
@@ -1372,12 +1533,14 @@
 	}
 
 	.pane-close .i,
+	.tab-pin .i,
 	.tab-close .i {
 		width: 0.13rem;
 		height: 0.13rem;
 	}
 
 	.pane-close:hover,
+	.tab-pin:hover,
 	.tab-close:hover {
 		color: var(--ink);
 	}
@@ -1452,6 +1615,26 @@
 		.explorer,
 		.documents {
 			grid-column: 2;
+		}
+
+		/* No room beside each other. */
+		.documents.split,
+		.documents.split.below {
+			grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 1fr);
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.documents.split > *,
+		.documents.split > .aside {
+			grid-column: 1;
+		}
+
+		.documents.split > .tabs.aside {
+			grid-row: 3;
+		}
+
+		.documents.split > .tab-panel.aside {
+			grid-row: 4;
 		}
 
 		.explorer {
@@ -2216,14 +2399,52 @@
 		display: grid;
 		/* One column no wider than the window: wide results or plans scroll inside, not the window. */
 		grid-template-columns: minmax(0, 1fr);
-		grid-template-rows: 0.48rem minmax(0, 3fr) auto minmax(0, 4fr);
+		grid-template-rows: 0.48rem var(--script) auto var(--results);
 		height: 100%;
 		background: var(--leaf);
+	}
+
+	/* Each has its place: what is placed by itself would step around the splitter. */
+	.query-window > * {
+		grid-column: 1;
+	}
+
+	.query-window > .query-toolbar {
+		grid-row: 1;
+	}
+
+	.query-window > .editor {
+		grid-row: 2;
+	}
+
+	.query-window > .tran-row {
+		grid-row: 3;
+	}
+
+	.query-window > .query-output {
+		grid-row: 4;
+	}
+
+	/* The results beside the script. */
+	.query-window.beside {
+		grid-template-rows: 0.48rem minmax(0, 1fr) auto;
+		grid-template-columns: var(--script) var(--results);
+	}
+
+	.query-window.beside > :is(.query-toolbar, .tran-row) {
+		grid-column: 1 / -1;
+	}
+
+	.query-window.beside > .query-output {
+		grid-row: 2;
+		grid-column: 2;
+		border-inline-start: 1px solid var(--line2);
 	}
 
 	/* Ctrl+R: the editor takes the window. */
 	.query-window.results-hidden {
 		grid-template-rows: 0.48rem minmax(0, 1fr) auto;
+		grid-template-columns: minmax(0, 1fr);
 	}
 
 	.query-window.results-hidden .query-output {
@@ -2516,7 +2737,6 @@
 		flex-direction: column;
 		height: 3rem;
 		min-height: 0;
-		outline: none;
 	}
 
 	.vgrid:not(.fill) {
@@ -2545,6 +2765,12 @@
 		flex: 1;
 		min-height: 0;
 		overflow: auto;
+		outline: none;
+	}
+
+	/* A row and a cell for screen readers, around the box to type in. */
+	.vgrid-over {
+		display: contents;
 	}
 
 	.vgrid-header,
@@ -2725,7 +2951,7 @@
 		text-align: right;
 	}
 
-	.vgrid:not(:focus, :focus-within) .vgrid-cell.anchor {
+	.vgrid:not(:focus-within) .vgrid-cell.anchor {
 		outline-color: var(--p5);
 	}
 
@@ -4601,17 +4827,17 @@
 		font-weight: 500;
 	}
 
-	.activity-side h3,
-	.activity-plan h3 {
+	.activity-side h2,
+	.activity-plan h2 {
 		margin: 0;
 		font-size: 0.14rem;
 	}
 
-	.activity-side > h3 {
+	.activity-side > h2 {
 		margin-bottom: 0.1rem;
 	}
 
-	.activity-side > :not(:first-child) + h3 {
+	.activity-side > :not(:first-child) + h2 {
 		margin-top: 0.2rem;
 	}
 
@@ -6658,6 +6884,58 @@
 		--code-string: light-dark(#c00000, #ce9178);
 		--code-function: light-dark(#c400c4, #dcaaf0);
 		--code-comment: light-dark(#007a00, #6a9955);
+	}
+
+	.keys-page {
+		max-width: 8.6rem;
+	}
+
+	.own-query {
+		display: grid;
+		grid-template-columns: 1.8rem minmax(0, 1fr);
+		gap: 0.06rem 0.1rem;
+		align-items: start;
+		margin-block: 0.1rem;
+		padding-block-end: 0.1rem;
+		border-bottom: 1px solid var(--line2);
+	}
+
+	.own-query-foot,
+	.keys-of,
+	.keys-search {
+		display: flex;
+		align-items: center;
+		gap: 0.1rem;
+	}
+
+	.own-query-foot {
+		grid-column: 2;
+	}
+
+	.own-query-foot > .keys-of {
+		margin-inline-start: auto;
+	}
+
+	.keys-search {
+		margin-block: 0.08rem;
+	}
+
+	.keys-search input {
+		flex: 1;
+	}
+
+	.keys-of {
+		justify-content: end;
+		min-height: 0.3rem;
+	}
+
+	.keys-of .catching {
+		outline: 2px solid var(--focus);
+	}
+
+	kbd.own {
+		border-color: var(--accent);
+		font-weight: 600;
 	}
 
 	.details-table.keys td {

@@ -1,6 +1,8 @@
 //! Menus: the menu bar's, context menus and their submenus. A menu takes a list of [`MenuItem`]s and where to open;
 //! arrow keys, Home / End, the first letter, Enter and Escape work in it, and focus goes back where it was.
 
+use std::borrow::Cow;
+
 use leptos::html;
 use leptos::prelude::*;
 use web_sys::wasm_bindgen::{JsCast, JsValue};
@@ -14,8 +16,10 @@ pub enum MenuItem {
 	Action {
 		icon: &'static str,
 		label: String,
+		/// What the app calls the command, for keys and buttons of the user's own (empty: it can't have any).
+		id: &'static str,
 		/// The shortcut shown at the end of the line (empty: none).
-		keys: &'static str,
+		keys: Cow<'static, str>,
 		run: Callback<()>,
 		disabled: bool,
 		/// Deletes or stops something.
@@ -36,7 +40,8 @@ impl MenuItem {
 		Self::Action {
 			icon,
 			label: label.into(),
-			keys: "",
+			id: "",
+			keys: Cow::Borrowed(""),
 			run: Callback::new(move |()| run()),
 			disabled: false,
 			danger: false,
@@ -53,9 +58,18 @@ impl MenuItem {
 	}
 
 	#[must_use]
-	pub fn keys(mut self, text: &'static str) -> Self {
+	pub fn keys(mut self, text: impl Into<Cow<'static, str>>) -> Self {
 		if let Self::Action { keys, .. } = &mut self {
-			*keys = text;
+			*keys = text.into();
+		}
+		self
+	}
+
+	/// Names the command.
+	#[must_use]
+	pub fn id(mut self, name: &'static str) -> Self {
+		if let Self::Action { id, .. } = &mut self {
+			*id = name;
 		}
 		self
 	}
@@ -315,6 +329,7 @@ fn MenuList(
 				disabled,
 				danger,
 				checked,
+				..
 			} => {
 				let shown = if checked == Some(true) { "check" } else { name };
 				view! {
@@ -340,7 +355,7 @@ fn MenuList(
 							.then(|| {
 								view! {
 									<span class="menu-keys" aria-hidden="true">
-										{crate::key_label(keys)}
+										{crate::key_label(&keys)}
 									</span>
 								}
 							})}

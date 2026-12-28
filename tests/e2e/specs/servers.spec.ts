@@ -41,7 +41,7 @@ test('a server is tried, saved, opened once, and deleted', async ({ page }) => {
 	await expectServer(page, name)
 	await expect(page.getByRole('tab', { name: /^SQLQuery\d+/ })).toHaveAttribute('aria-selected', 'true')
 	await goToServers(page)
-	await page.getByRole('button', { name: `Go to ${name}` }).click()
+	await page.getByRole('button', { name: `Open ${name}` }).click()
 	await expectServer(page, name)
 	await expect(page.getByRole('tablist', { name: 'Servers' })).toHaveCount(0)
 	await page.getByRole('button', { name: /^Close SQLQuery\d+/ }).click()

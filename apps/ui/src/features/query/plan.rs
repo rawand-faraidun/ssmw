@@ -361,15 +361,6 @@ fn StatementPlan(
 				let costly = cost >= 20.0 && cost >= most;
 				let only_here = unmatched.contains(&operator_key(op));
 				let (rows, off) = rows_line(op);
-				let mut label = t!(
-					"{0}, cost {cost}%, {rows}",
-					0 = op.physical,
-					cost = format_args!("{:.0}", cost),
-					rows = rows
-				);
-				if only_here {
-					label.push_str(t!(", not in the other plan"));
-				}
 				let logical = (op.logical != op.physical).then(|| format!("({})", op.logical));
 				let object = op.object.as_deref().map(short_object);
 				let (x, y) = (n.x, n.y);
@@ -379,7 +370,6 @@ fn StatementPlan(
 						class:costly=costly
 						class:unmatched=only_here
 						aria-pressed=move || (selected.get() == Some(i)).to_string()
-						aria-label=label
 						style:inset-inline-start=rem(x)
 						style:top=rem(y)
 						on:click=move |_| selected.update(|s| *s = if *s == Some(i) { None } else { Some(i) })
@@ -392,6 +382,7 @@ fn StatementPlan(
 						{object.or(logical).map(|t| view! { <span>{t}</span> })}
 						<span class="plan-cost">{t!("Cost: {cost}%", cost = format_args!("{:.0}", cost))}</span>
 						<span class:plan-off=off>{rows}</span>
+						{only_here.then(|| view! { <span class="visually-hidden">{t!("not in the other plan")}</span> })}
 					</button>
 				}
 			})

@@ -56,7 +56,7 @@ test('panes hide, show and resize, and the layout is remembered', async ({ page 
 	await goToServers(page)
 	const second = `${name} B`
 	await connectServer(page, second)
-	const tabs = page.getByRole('tablist', { name: 'Servers' })
+	const tabs = page.locator('.workspace-tabs')
 	await expect(tabs.getByRole('tab', { name: second, exact: true, selected: true })).toBeVisible()
 	await tabs.getByRole('tab', { name: second, exact: true }).press('ArrowLeft')
 	await expect(tabs.getByRole('tab', { name, exact: true, selected: true })).toBeFocused()

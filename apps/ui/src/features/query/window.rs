@@ -292,20 +292,20 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 	let last_was_parse = RwSignal::new(false);
 	let lint = Callback::new(|text: String| ssmw_tsql::diagnostics::lexical(&text));
 	let go_to = RwSignal::new(None::<u32>);
-	// Select Top N Rows: run the generated script as soon as the connection is ready.
+	// Autosave: the script is kept in this browser a second after typing stops, and dropped when the window closes.
+	let draft_key = drafts::key_for(doc);
+	let editor = EditorApi::new();
+	// Select Top N Rows: run the generated script as soon as the connection and the editor are there.
 	Effect::new(move |done: Option<bool>| {
 		if done == Some(true) || !autorun || stepping.is_on() {
 			return true;
 		}
-		if matches!(session.get(), Session::Open { .. }) {
+		if matches!(session.get(), Session::Open { .. }) && editor.mounted().get() {
 			execute.notify();
 			return true;
 		}
 		false
 	});
-	// Autosave: the script is kept in this browser a second after typing stops, and dropped when the window closes.
-	let draft_key = drafts::key_for(doc);
-	let editor = EditorApi::new();
 	let edits = StoredValue::new(0_u32);
 	let on_change = {
 		let draft_key = draft_key.clone();
@@ -1368,7 +1368,9 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 		on_cleanup(move || handle.clear());
 	}
 
-	let ready = Signal::derive(move || !busy.get() && matches!(session.get(), Session::Open { .. }));
+	// Without its editor there is nothing to run yet.
+	let ready =
+		Signal::derive(move || !busy.get() && editor.mounted().get() && matches!(session.get(), Session::Open { .. }));
 	let is_running = Signal::derive(move || running.get().is_some() || detached.get());
 	// Copy in the results bar, for the only result set.
 	let copy_results = Trigger::new();
@@ -1439,10 +1441,26 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 			}
 		});
 	};
+	// A tab that got another name: a new file has it too.
+	let tab_name = move || {
+		docs
+			.docs
+			.with_untracked(|d| d.iter().find(|x| x.id == doc).map(|x| x.title.clone()))
+			.unwrap_or_default()
+	};
+	let first_name = StoredValue::new(tab_name());
+	let named_like_tab = move |file: &str| {
+		let tab = tab_name();
+		if place.with_untracked(Option::is_some) || first_name.with_value(|n| *n == tab) {
+			return file.to_owned();
+		}
+		let tab = tab.replace(['/', '\\', ':'], "-");
+		if tab.contains('.') { tab } else { format!("{tab}.sql") }
+	};
 	let save_as = move || {
 		let text = editor.text();
 		let parts = parts_of(&ssmw_tsql::file::write(&text, form.get_value()));
-		let name = file_name.get_untracked();
+		let name = named_like_tab(&file_name.get_untracked());
 		spawn_local(async move {
 			match crate::platform::save(&name, &parts).await {
 				Ok(Saved::Downloads) => mark_saved(text),
@@ -1529,6 +1547,8 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 		estimate_next.set_value(true);
 		execute.notify();
 	};
+	let settings = crate::settings::use_settings();
+	let commands = settings.commands;
 	let act = Callback::new(move |action: Action| match action {
 		Action::Execute => execute.notify(),
 		Action::Parse => parse(),
@@ -1545,6 +1565,16 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 		Action::ChangeConnection => change_connection.set(true),
 		Action::TemplateValues => template_values.set(true),
 		Action::Run(sql) => run((sql.to_owned(), 0)),
+		Action::Own(at) => {
+			let sql = commands.with_untracked(|c| c.queries.get(at).map(|q| q.with_selection(&editor.selected_text())));
+			if let Some(sql) = sql.filter(|sql| !sql.is_empty() && ready.get_untracked()) {
+				run((sql, 0));
+			}
+		}
+		Action::Duplicate => {
+			let database = Some(current_db.get_untracked()).filter(|d| !d.is_empty());
+			docs.open_query(connection, plan_server.get_value(), database, Some(editor.text()));
+		}
 		Action::Editor(name) => editor.command(name),
 	});
 	files.set_value(Some(act));
@@ -1624,17 +1654,8 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 		}
 		facts
 	};
-	// A switch that is on shows in the toolbar; the Query menu has them all.
-	let on_chip = move |signal: RwSignal<bool>, label: &'static str, name: &'static str, title: &'static str| {
-		view! {
-			<Show when=move || signal.get()>
-				<button class="flat" title=title aria-pressed="true" on:click=move |_| signal.set(false)>
-					{icon(name)}
-					{label}
-				</button>
-			</Show>
-		}
-	};
+	let layout = settings.layout;
+	let open_menu = use_context::<crate::features::shell::menubar::OpenMenu>();
 	let output_tab = move |which: Pane, label: &'static str, name: &'static str| {
 		view! {
 			<button
@@ -1650,8 +1671,24 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 	};
 
 	view! {
-		<div class="query-window" class:results-hidden=move || results_hidden.get() on:focusin=move |_| check_metadata()>
-			<div class="query-toolbar" role="toolbar" aria-label=t!("Query")>
+		<div
+			class="query-window"
+			class:beside=layout.results_beside
+			class:results-hidden=move || results_hidden.get()
+			style=("--script", move || format!("minmax(0, {}fr)", layout.script_share.get()))
+			style=("--results", move || format!("minmax(0, {}fr)", 100 - layout.script_share.get()))
+			on:focusin=move |_| check_metadata()
+		>
+			<div
+				class="query-toolbar"
+				role="toolbar"
+				aria-label=t!("Query")
+				on:contextmenu=move |ev| {
+					if let Some(menu) = open_menu {
+						menu.at(crate::features::shell::menubar::Top::Toolbar, &ev);
+					}
+				}
+			>
 				<button
 					class="primary execute"
 					title=t!("Execute (F5)")
@@ -1698,57 +1735,7 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 						}}
 					</select>
 				</span>
-				<button
-					class="flat"
-					title=t!("Parse (Ctrl+F5): check the syntax without running")
-					disabled=move || !ready.get()
-					on:click=move |_| parse()
-				>
-					{icon("check")}
-					{t!("Parse")}
-				</button>
-				<button
-					class="flat"
-					title=t!("Display Estimated Execution Plan (Ctrl+L): the plan without running the query")
-					disabled=move || !ready.get()
-					on:click=move |_| estimate()
-				>
-					{icon("route")}
-					{t!("Estimated plan")}
-				</button>
-				<button
-					class="flat"
-					title=t!("Include Actual Execution Plan (Ctrl+M): runs return their plans with the results")
-					aria-pressed=move || actual_plan.get().to_string()
-					on:click=move |_| actual_plan.update(|on| *on = !*on)
-				>
-					{icon("map")}
-					{t!("Include actual plan")}
-				</button>
-				<button
-					class="flat"
-					title=t!("Format the script (keywords upper case, one clause per line)")
-					on:click=move |_| act.run(Action::Format)
-				>
-					{icon("text-align-start")}
-					{t!("Format")}
-				</button>
-				{on_chip(
-					live_stats,
-					t!("Live statistics"),
-					"activity",
-					t!(
-						"While it runs, the plan with its rows and time so far (SQL Server 2019+ profiles every query; before that, runs turn on STATISTICS XML)"
-					),
-				)}
-				{on_chip(
-					client_stats,
-					t!("Client statistics"),
-					"chart-no-axes-column",
-					t!("Each run's rows and times, the last ten side by side (Shift+Alt+S)"),
-				)}
-				{on_chip(sqlcmd, t!("SQLCMD mode"), "variable", t!("SQLCMD mode: :setvar, :on error, :exit and $(variables)"))}
-				{on_chip(split, t!("Split"), "rows-3", t!("The script in two panes, each scrolled on its own"))}
+				{move || crate::features::query::toolbar::buttons(doc, commands)}
 				<Show when=move || output.get() != Output::Grid>
 					<button
 						class="flat"
@@ -2165,8 +2152,18 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 					</div>
 				</Dialog>
 			</Show>
-			<footer
+			<Show when=move || !results_hidden.get()>
+				<crate::layout::ShareSplitter
+					share=layout.script_share
+					below=Signal::derive(move || !layout.results_beside.get())
+					label=t!("Resize the results")
+					fixed=48.0
+				/>
+			</Show>
+			<div
 				class="query-status"
+				// With two windows side by side, the one that is used tells its state.
+				hidden=move || docs.active.get() != doc
 				class:failed=move || summary.with(|s| s.as_ref().is_some_and(|s| s.errors > 0)) && !busy.get()
 				class:open-tran=move || { open_tran() > 0 }
 				class:on-production=on_production
@@ -2174,7 +2171,7 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 			>
 				<span class="status-message">{move || icon(state().0)} {move || state().1}</span>
 				{move || status_facts().into_iter().map(|f| view! { <span>{f}</span> }).collect_view()}
-			</footer>
+			</div>
 		</div>
 	}
 }

@@ -104,7 +104,7 @@ pub(crate) fn listen(docs: Documents, new_query: Callback<()>) {
 }
 
 /// The next window of this server (the one before with -1), around the ends.
-fn step(docs: Documents, by: isize) {
+pub(crate) fn step(docs: Documents, by: isize) {
 	let here = docs.current.get_untracked();
 	let active = docs.active.get_untracked();
 	let next = docs.docs.with_untracked(|all| {

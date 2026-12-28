@@ -766,13 +766,13 @@ pub(crate) fn ManyServers(doc: u32, chosen: Vec<RegistrationId>) -> impl IntoVie
 						{move || lines.get().into_iter().map(|l| line_view(l, go_to)).collect_view()}
 					</div>
 				</section>
-				<footer class="query-status" role="status">
+				<div class="query-status" role="status">
 					<span class="status-message">{move || icon(status().0)} {move || status().1}</span>
 					{move || {
 						let rows = grids.with(|g| g.iter().map(|g| g.total).sum::<u64>());
 						(rows > 0).then(|| view! { <span>{rows_text(rows)}</span> })
 					}}
-				</footer>
+				</div>
 			</div>
 		</div>
 	}

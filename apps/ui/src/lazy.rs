@@ -851,6 +851,54 @@ pub(crate) fn menubar_menu(
 	Suspend::new(async move { menubar_panel(open, actions).await })
 }
 
+/// The tabs of a server's windows. The first screen has none.
+#[lazy]
+fn window_tabs_bar(docs: crate::documents::Documents, new_query: Callback<()>, can_query: bool) -> AnyView {
+	view! { <crate::features::shell::tabs::WindowTabs docs=docs new_query=new_query can_query=can_query /> }.into_any()
+}
+
+pub(crate) fn window_tabs(
+	docs: crate::documents::Documents,
+	new_query: Callback<()>,
+	can_query: bool,
+) -> impl IntoView {
+	Suspend::new(async move { window_tabs_bar(docs, new_query, can_query).await })
+}
+
+/// The tabs of the open servers, once there are several.
+#[lazy]
+fn server_tabs_bar(docs: crate::documents::Documents, open: crate::workspace::OpenServers) -> AnyView {
+	view! { <crate::features::shell::tabs::WorkspaceTabs docs=docs open=open /> }.into_any()
+}
+
+pub(crate) fn server_tabs(docs: crate::documents::Documents, open: crate::workspace::OpenServers) -> impl IntoView {
+	Suspend::new(async move { server_tabs_bar(docs, open).await })
+}
+
+/// A command by its name, for the user's own keys.
+#[lazy]
+fn command_now(name: String, actions: crate::features::shell::command_palette::ShellActions) -> AnyView {
+	crate::features::shell::menubar::run_command(&name, actions);
+	().into_any()
+}
+
+/// Runs a command by its name.
+pub(crate) fn command(name: String, actions: crate::features::shell::command_palette::ShellActions) -> impl IntoView {
+	Suspend::new(async move { command_now(name, actions).await })
+}
+
+/// Settings › Keyboard.
+#[lazy]
+fn keys_panel(actions: crate::features::shell::command_palette::ShellActions) -> AnyView {
+	view! { <crate::features::settings::keys::KeysPage actions=actions /> }.into_any()
+}
+
+/// The lazily loaded page of the keys and the user's own queries.
+pub(crate) fn keys_page() -> impl IntoView {
+	let actions = expect_context();
+	Suspend::new(async move { keys_panel(actions).await })
+}
+
 /// The menu bar where the system shows it.
 #[lazy]
 fn system_menu_lists(actions: crate::features::shell::command_palette::ShellActions) -> AnyView {

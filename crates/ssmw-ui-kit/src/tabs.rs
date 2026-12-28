@@ -7,7 +7,8 @@ use web_sys::{Element, HtmlElement};
 use crate::i18n::toward;
 
 fn tabs_beside(tab: &Element) -> Vec<HtmlElement> {
-	let list = tab.closest("[role=tablist]").ok().flatten();
+	// `data-tabs`: around tabs with buttons between them, whose list stands beside them.
+	let list = tab.closest("[role=tablist], [data-tabs]").ok().flatten();
 	let Some(all) = list.and_then(|list| list.query_selector_all("[role=tab]").ok()) else {
 		return Vec::new();
 	};

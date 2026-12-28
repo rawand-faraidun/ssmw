@@ -20,5 +20,6 @@ pub(crate) mod spatial_view;
 pub(crate) mod steps;
 pub(crate) mod table_export;
 pub(crate) mod templates;
+mod toolbar;
 pub(crate) mod window;
 pub(crate) mod xlsx;

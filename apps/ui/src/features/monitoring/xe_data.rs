@@ -189,7 +189,7 @@ pub(crate) fn XeDataView(doc: u32, connection: ConnectionId, name: String) -> im
 					if batch.restarted {
 						let _ = gap.try_set(true);
 					}
-					if !take(batch.events) || !batch.more || docs.active.get_untracked() != doc {
+					if !take(batch.events) || !batch.more || !docs.seen_now(doc) {
 						break;
 					}
 				} else {
@@ -237,7 +237,7 @@ pub(crate) fn XeDataView(doc: u32, connection: ConnectionId, name: String) -> im
 	let ticks = StoredValue::new(0_u32);
 	if let Ok(handle) = set_interval_with_handle(
 		move || {
-			if !live.get_untracked() || docs.active.get_untracked() != doc {
+			if !live.get_untracked() || !docs.seen_now(doc) {
 				return;
 			}
 			let n = ticks.get_value() + 1;

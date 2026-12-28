@@ -1,6 +1,7 @@
 //! Workspaces and their document tabs, like MySQL Workbench: the Connections home (saved servers, server editors) and
 //! one workspace per open connection (its query windows, dialogs and reports). Every document belongs to one.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use leptos::prelude::*;
@@ -372,9 +373,37 @@ pub(crate) struct Doc {
 	pub(crate) opener: Option<u32>,
 }
 
-/// Open documents, the workspace in front and its active document, and a counter bumped whenever saved servers change.
+/// The servers page and pinned tabs before the others; otherwise the order stays.
+fn pinned_first(docs: &mut Vec<Doc>, pinned: &HashSet<u32>) {
+	let (mut first, rest): (Vec<Doc>, Vec<Doc>) = std::mem::take(docs)
+		.into_iter()
+		.partition(|doc| doc.id == HOME || pinned.contains(&doc.id));
+	first.extend(rest);
+	*docs = first;
+}
+
+/// What is done with a tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InHand {
+	Dragged,
+	Renamed,
+}
+
+/// The page's documents. One pointer, because it goes everywhere; made once for each sign-in and never given back.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Documents {
+pub(crate) struct Documents(&'static Parts);
+
+impl std::ops::Deref for Documents {
+	type Target = Parts;
+
+	fn deref(&self) -> &Parts {
+		self.0
+	}
+}
+
+/// Open documents, the workspace in front and its active document, and a counter bumped whenever saved servers change.
+#[derive(Debug)]
+pub(crate) struct Parts {
 	pub(crate) docs: RwSignal<Vec<Doc>>,
 	/// The active document (0: none — a workspace with nothing open).
 	pub(crate) active: RwSignal<u32>,
@@ -389,20 +418,30 @@ pub(crate) struct Documents {
 	/// Query windows opened so far (numbers `SQLQuery1`, `SQLQuery2`, … like SSMS).
 	queries: StoredValue<u32>,
 	/// Open transactions per query document (closing asks first, like SSMS).
-	pub(crate) open_transactions: RwSignal<std::collections::HashMap<u32, u32>>,
+	pub(crate) open_transactions: RwSignal<HashMap<u32, u32>>,
 	/// The saved script each query window holds (opened from, or saved to, Scripts).
-	pub(crate) script_paths: RwSignal<std::collections::HashMap<u32, ScriptPath>>,
+	pub(crate) script_paths: RwSignal<HashMap<u32, ScriptPath>>,
 	/// Query windows with changes that were not saved to a file or to Scripts.
-	pub(crate) unsaved: RwSignal<std::collections::HashSet<u32>>,
+	pub(crate) unsaved: RwSignal<HashSet<u32>>,
 	/// Rows changed inside each query window's open transaction, as far as the window saw.
-	pub(crate) held_rows: RwSignal<std::collections::HashMap<u32, u64>>,
+	pub(crate) held_rows: RwSignal<HashMap<u32, u64>>,
 	/// The open query windows, for the menu bar and the command palette.
-	pub(crate) windows: RwSignal<std::collections::HashMap<u32, WindowHandle>>,
+	pub(crate) windows: RwSignal<HashMap<u32, WindowHandle>>,
+	/// The windows of the second group: beside the others, or below them.
+	pub(crate) aside: RwSignal<HashSet<u32>>,
+	/// The second group is below the first, not beside it.
+	pub(crate) below: RwSignal<bool>,
+	/// The window in front in the group that isn't used now; `None`: the workspace in front has one group.
+	pub(crate) other: Memo<Option<u32>>,
+	/// Tabs that stay at the start and are left out of *Close others*.
+	pub(crate) pinned: RwSignal<HashSet<u32>>,
+	/// A tab that is dragged or gets another name now.
+	pub(crate) in_hand: RwSignal<Option<(InHand, u32)>>,
 	confirm: Confirm,
 }
 
 /// The servers page.
-const HOME: u32 = 1;
+pub(crate) const HOME: u32 = 1;
 
 /// Adds what happens to values typed over in results, when there are any.
 fn mention_unapplied(question: &mut Question, values: usize) {
@@ -433,22 +472,57 @@ impl Documents {
 			closable: false,
 			opener: None,
 		};
-		Self {
-			docs: RwSignal::new(vec![home]),
-			active: RwSignal::new(HOME),
-			current: RwSignal::new(None),
+		let (docs, active, current) = (RwSignal::new(vec![home]), RwSignal::new(HOME), RwSignal::new(None));
+		let aside = RwSignal::new(HashSet::new());
+		// The window each group of a workspace had in front last.
+		let fronts = RwSignal::new(HashMap::<(Option<ConnectionId>, bool), u32>::new());
+		let other = Memo::new(move |_| {
+			let (here, active) = (current.get(), active.get());
+			aside.with(|aside: &HashSet<u32>| {
+				let group = !aside.contains(&active);
+				let last = fronts.with(|f: &HashMap<_, u32>| f.get(&(here, group)).copied());
+				docs.with(|d: &Vec<Doc>| {
+					let there = || {
+						d.iter()
+							.filter(|doc| doc.owner == here && aside.contains(&doc.id) == group)
+							.map(|doc| doc.id)
+					};
+					last
+						.filter(|id| there().any(|t| t == *id))
+						.or_else(|| there().next_back())
+				})
+			})
+		});
+		Effect::new(move |_| {
+			let id = active.get();
+			if id != 0 {
+				let key = (current.get(), aside.with(|a| a.contains(&id)));
+				fronts.update(|f| {
+					f.insert(key, id);
+				});
+			}
+		});
+		Self(Box::leak(Box::new(Parts {
+			docs,
+			active,
+			current,
+			aside,
+			below: RwSignal::new(false),
+			other,
+			pinned: RwSignal::new(HashSet::new()),
+			in_hand: RwSignal::new(None),
 			remembered: StoredValue::new(Vec::new()),
 			catalog_version: RwSignal::new(0),
 			refresh: RwSignal::new(0),
 			next: StoredValue::new(2),
 			queries: StoredValue::new(0),
-			open_transactions: RwSignal::new(std::collections::HashMap::new()),
-			script_paths: RwSignal::new(std::collections::HashMap::new()),
-			unsaved: RwSignal::new(std::collections::HashSet::new()),
-			held_rows: RwSignal::new(std::collections::HashMap::new()),
-			windows: RwSignal::new(std::collections::HashMap::new()),
+			open_transactions: RwSignal::new(HashMap::new()),
+			script_paths: RwSignal::new(HashMap::new()),
+			unsaved: RwSignal::new(HashSet::new()),
+			held_rows: RwSignal::new(HashMap::new()),
+			windows: RwSignal::new(HashMap::new()),
 			confirm,
-		}
+		})))
 	}
 
 	/// Retitles a tab (e.g. after opening a `.sql` file into it).
@@ -457,6 +531,123 @@ impl Documents {
 			if let Some(doc) = d.iter_mut().find(|doc| doc.id == id) {
 				doc.title = title;
 			}
+		});
+	}
+
+	/// The tab that is dragged now.
+	pub(crate) fn dragged(self) -> Option<u32> {
+		self
+			.in_hand
+			.get()
+			.and_then(|(how, id)| (how == InHand::Dragged).then_some(id))
+	}
+
+	/// Whether a window is seen now: in front, or in front of the other group.
+	pub(crate) fn shows(self, id: u32) -> bool {
+		self.active.get() == id || self.other.get() == Some(id)
+	}
+
+	/// [`Self::shows`], for what asks from a timer.
+	pub(crate) fn seen_now(self, id: u32) -> bool {
+		self.active.get_untracked() == id || self.other.get_untracked() == Some(id)
+	}
+
+	/// Moves a window into the second group, beside the others or below them. The last one of a workspace stays.
+	pub(crate) fn put_aside(self, id: u32, below: bool) {
+		let owner = self.owner_of(id);
+		let company = self
+			.docs
+			.with_untracked(|d| d.iter().filter(|doc| doc.owner == owner).count() > 1);
+		if id == HOME || !company {
+			return;
+		}
+		self.below.set(below);
+		self.aside.update(|a| {
+			a.insert(id);
+		});
+		self.one_group(owner);
+		self.active.set(id);
+	}
+
+	/// Moves a window back to the first group.
+	pub(crate) fn put_back(self, id: u32) {
+		self.aside.update(|a| {
+			a.remove(&id);
+		});
+		self.active.set(id);
+	}
+
+	/// A second group without a first one is the first one.
+	fn one_group(self, owner: Option<ConnectionId>) {
+		let ids: Vec<u32> = self
+			.docs
+			.with_untracked(|d| d.iter().filter(|doc| doc.owner == owner).map(|doc| doc.id).collect());
+		if self.aside.with_untracked(|a| ids.iter().all(|id| a.contains(id))) {
+			self.aside.update(|a| a.retain(|id| !ids.contains(id)));
+		}
+	}
+
+	/// The server a window belongs to; `None`: the servers page.
+	fn owner_of(self, id: u32) -> Option<ConnectionId> {
+		self
+			.docs
+			.with_untracked(|d| d.iter().find(|doc| doc.id == id).and_then(|doc| doc.owner))
+	}
+
+	/// Puts a tab before or after another one. Pinned tabs stay before the others.
+	pub(crate) fn place(self, id: u32, other: u32, after: bool) {
+		self.docs.update(|d| {
+			let Some(from) = d.iter().position(|doc| doc.id == id) else {
+				return;
+			};
+			let doc = d.remove(from);
+			let at = d
+				.iter()
+				.position(|doc| doc.id == other)
+				.map_or(d.len(), |at| at + usize::from(after));
+			d.insert(at, doc);
+			self
+				.pinned
+				.with_untracked(|p| d.sort_by_key(|doc| doc.id != HOME && !p.contains(&doc.id)));
+		});
+	}
+
+	/// Pins a tab, or lets it go.
+	pub(crate) fn toggle_pin(self, id: u32) {
+		self.pinned.update(|p| {
+			if !p.remove(&id) {
+				p.insert(id);
+			}
+		});
+		self.docs.update(|d| self.pinned.with_untracked(|p| pinned_first(d, p)));
+	}
+
+	/// Closes several windows of the workspace in front, those that would lose something after a question each.
+	pub(crate) fn close_all(self, which: impl Fn(u32) -> bool) {
+		let here = self.current.get_untracked();
+		let pinned = self.pinned.get_untracked();
+		let ids: Vec<u32> = self.docs.with_untracked(|d| {
+			d.iter()
+				.filter(|doc| doc.owner == here && doc.closable && !pinned.contains(&doc.id) && which(doc.id))
+				.map(|doc| doc.id)
+				.collect()
+		});
+		let (free, asking): (Vec<u32>, Vec<u32>) = ids.into_iter().partition(|id| !self.loses(*id));
+		for id in free {
+			self.close(id);
+		}
+		self.close_each(asking);
+	}
+
+	/// One question after the other; the first *Cancel* keeps the rest.
+	fn close_each(self, mut ids: Vec<u32>) {
+		let Some(id) = ids.pop() else {
+			return;
+		};
+		self.active.set(id);
+		// The question before has to be gone.
+		self.ask_and_close(id, move || {
+			set_timeout(move || self.close_each(ids), std::time::Duration::ZERO);
 		});
 	}
 
@@ -506,6 +697,13 @@ impl Documents {
 			.then(|| self.active.get_untracked())
 			.filter(|a| *a != 0);
 		self.switch(owner);
+		// A new window opens in the group that is used.
+		let here = self.active.get_untracked();
+		if self.other.get_untracked().is_some() && self.aside.with_untracked(|a| a.contains(&here)) {
+			self.aside.update(|a| {
+				a.insert(id);
+			});
+		}
 		self.docs.update(|d| {
 			d.push(Doc {
 				id,
@@ -587,6 +785,7 @@ impl Documents {
 			}
 		});
 		self.remembered.update_value(Vec::clear);
+		self.aside.update(HashSet::clear);
 		if self.current.get_untracked().is_some() {
 			self.current.set(None);
 		}
@@ -1718,6 +1917,10 @@ impl Documents {
 
 	/// Closes a tab after the user confirms losing its open transactions, changed values and changes to its file, if any.
 	pub(crate) fn request_close(self, id: u32) {
+		self.ask_and_close(id, || ());
+	}
+
+	fn ask_and_close(self, id: u32, then: impl FnOnce() + 'static) {
 		let open = self
 			.open_transactions
 			.with_untracked(|m| m.get(&id).copied().unwrap_or(0));
@@ -1726,14 +1929,10 @@ impl Documents {
 				m.remove(&id);
 			});
 			self.close(id);
+			then();
 		};
 		let values = self.unapplied_in(&[id]);
-		// A script without a file was never meant to be kept; one with a file is expected to be in it.
-		let file = self
-			.windows
-			.with_untracked(|w| w.get(&id).copied())
-			.filter(|_| self.unsaved.with_untracked(|u| u.contains(&id)))
-			.and_then(|w| w.file.run(()));
+		let file = self.unsaved_file(id);
 		if open == 0 && values == 0 && file.is_none() {
 			close();
 			return;
@@ -1769,6 +1968,24 @@ impl Documents {
 		self.confirm.ask(question, close);
 	}
 
+	/// The file a window's changes aren't in yet. A script without a file was never meant to be kept; one with a file is
+	/// expected to be in it.
+	fn unsaved_file(self, id: u32) -> Option<Arc<Opened>> {
+		self
+			.windows
+			.with_untracked(|w| w.get(&id).copied())
+			.filter(|_| self.unsaved.with_untracked(|u| u.contains(&id)))
+			.and_then(|w| w.file.run(()))
+	}
+
+	/// Whether closing this window needs a question.
+	fn loses(self, id: u32) -> bool {
+		let open = self
+			.open_transactions
+			.with_untracked(|m| m.get(&id).copied().unwrap_or(0));
+		open > 0 || self.unapplied_in(&[id]) > 0 || self.unsaved_file(id).is_some()
+	}
+
 	/// Closes a tab; the one that opened it comes to the front, else a neighbor in the same workspace.
 	pub(crate) fn close(self, id: u32) {
 		self.script_paths.update(|m| {
@@ -1776,10 +1993,17 @@ impl Documents {
 		});
 		self.set_unsaved(id, false);
 		let mut next_active = None;
+		let owner = self.owner_of(id);
+		let aside = self.aside.get_untracked();
 		self.docs.update(|d| {
 			if let Some(i) = d.iter().position(|doc| doc.id == id && doc.closable) {
 				let closed = d.remove(i);
-				let same = |doc: &&Doc| doc.owner == closed.owner;
+				// One of its own group, while there is one.
+				let group = aside.contains(&id);
+				let alone = !d
+					.iter()
+					.any(|doc| doc.owner == closed.owner && aside.contains(&doc.id) == group);
+				let same = |doc: &&Doc| doc.owner == closed.owner && (alone || aside.contains(&doc.id) == group);
 				next_active = Some(
 					closed
 						.opener
@@ -1795,6 +2019,14 @@ impl Documents {
 		{
 			self.active.set(a);
 		}
+		for marks in [self.aside, self.pinned] {
+			if marks.with_untracked(|m| m.contains(&id)) {
+				marks.update(|m| {
+					m.remove(&id);
+				});
+			}
+		}
+		self.one_group(owner);
 	}
 
 	/// Saved servers changed: views showing them reload.

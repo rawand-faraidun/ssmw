@@ -1478,7 +1478,7 @@ pub(crate) fn RestoreDialog(doc: u32, connection: ConnectionId, database: Option
 			<Show when=move || picking.get()>
 				<FilePicker
 					connection=connection
-					start=paths.get_untracked().backup_folder()
+					start=paths.with_untracked(|p| if *p == ServerPaths::default() { String::new() } else { p.backup_folder() })
 					mode=PickMode::File
 					on_cancel=Callback::new(move |()| picking.set(false))
 					on_pick=Callback::new(move |file: String| {

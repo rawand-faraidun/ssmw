@@ -166,23 +166,25 @@ pub(crate) fn TableDesigner(
 	let form = RwSignal::new(TableForm::default());
 	let problem = RwSignal::new(None::<String>);
 	let loading = RwSignal::new(true);
-	// Apply sent its script to a query window, which hasn't ended yet.
+	// Apply sent its script to a query window, and what it left isn't on the page yet.
 	let sent = RwSignal::new(false);
 	let failed = RwSignal::new(false);
 	let tab = RwSignal::new(Tab::Columns);
+	let may_change = Signal::derive(move || {
+		operator
+			&& form.with(|f| f.can_change)
+			&& design.with(|d| {
+				d.was
+					.as_ref()
+					.is_none_or(|t| t.unsupported.is_none() && t.memory.is_none())
+			})
+	});
 	let page = Page {
 		design,
 		named: Memo::new(move |_| design.with(TableDesign::named)),
 		form,
-		can_change: Signal::derive(move || {
-			operator
-				&& form.with(|f| f.can_change)
-				&& design.with(|d| {
-					d.was
-						.as_ref()
-						.is_none_or(|t| t.unsupported.is_none() && t.memory.is_none())
-				})
-		}),
+		// What is typed while a script runs would be gone with the table it makes.
+		can_change: Signal::derive(move || !sent.get() && may_change.get()),
 		wrong: RwSignal::new(BTreeMap::new()),
 		others: RwSignal::new(Vec::new()),
 	};
@@ -239,14 +241,15 @@ pub(crate) fn TableDesigner(
 	// The script ended: the page follows what the server has now. When that is the old table, the script failed, and
 	// what was typed stays.
 	let reload = use_context::<ExplorerReload>();
+	let reading = StoredValue::new(false);
 	Effect::new(move |_| {
 		let Some((c, folder, _)) = reload.and_then(|r| r.0.get()) else {
 			return;
 		};
-		if c != connection || folder != ObjectKind::TablesFolder || !sent.get_untracked() {
+		if c != connection || folder != ObjectKind::TablesFolder || !sent.get_untracked() || reading.get_value() {
 			return;
 		}
-		sent.set(false);
+		reading.set_value(true);
 		let (schema, name) = design.with_untracked(|d| (d.now.schema.clone(), d.now.name.trim().to_owned()));
 		let was = design.with_untracked(|d| d.was.clone());
 		spawn_local(async move {
@@ -264,6 +267,8 @@ pub(crate) fn TableDesigner(
 					let _ = problem.try_set(Some(e));
 				}
 			}
+			reading.try_set_value(false);
+			let _ = sent.try_set(false);
 		});
 	});
 
@@ -467,7 +472,7 @@ pub(crate) fn TableDesigner(
 					})?;
 				Some(view! { <p class="callout design-note">{why}</p> })
 			}}
-			<Show when=move || (changes.get() != 0 || !page.wrong.with(BTreeMap::is_empty)) && page.can_change.get()>
+			<Show when=move || (changes.get() != 0 || !page.wrong.with(BTreeMap::is_empty)) && may_change.get()>
 				<footer class="unsaved-bar">
 					{icon("pencil-line")} <div class="grow" role="status">
 						{move || {

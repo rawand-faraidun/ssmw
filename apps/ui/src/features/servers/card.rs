@@ -224,7 +224,15 @@ pub(super) fn ServerCard(
 			</div>
 			<button
 				class="server-connect"
-				aria-label=move || format!("{} {name}", if is_open() { t!("Go to") } else { t!("Connect to") })
+				aria-label=move || {
+					if is_open() {
+						t!("Open {0}", 0 = name)
+					} else if is_down() {
+						t!("Retry {0}", 0 = name)
+					} else {
+						format!("{} {name}", t!("Connect to"))
+					}
+				}
 				on:click=move |ev| {
 					ev.stop_propagation();
 					actions.connect.run(ConnectRequest::quick(it.get_value()));

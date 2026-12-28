@@ -104,7 +104,26 @@ pub(crate) fn FilePickerDialog(
 	on_cancel: Callback<()>,
 ) -> impl IntoView {
 	let api = use_link();
-	let path = RwSignal::new(start);
+	let path = RwSignal::new(start.clone());
+	// A page that doesn't know yet where files are leaves it empty: then the server is asked.
+	let asked = RwSignal::new(start.is_empty());
+	if start.is_empty() {
+		spawn_local(async move {
+			if let Ok(Reply::ServerPaths(paths)) = api.call(ServerCall::Paths { connection }).await {
+				let place = match mode {
+					PickMode::DatabaseFile => paths.data.unwrap_or_default(),
+					PickMode::File | PickMode::Folder => paths.backup_folder(),
+				};
+				// Unless somebody went somewhere meanwhile.
+				if path.try_with_untracked(String::is_empty) == Some(true) {
+					let _ = path.try_set(place);
+				}
+			}
+			if path.try_with_untracked(String::is_empty) == Some(true) {
+				let _ = asked.try_set(false);
+			}
+		});
+	}
 	let folder = RwSignal::new(None::<Result<ServerFolder, String>>);
 	let drives = RwSignal::new(Vec::<ServerDrive>::new());
 	// The name of a folder to create in the current one (`Some` while its field shows).
@@ -131,15 +150,25 @@ pub(crate) fn FilePickerDialog(
 
 	Effect::new(move |_| {
 		let p = path.get();
+		if asked.get() && p.is_empty() {
+			return;
+		}
 		folder.set(None);
 		selected.set(None);
 		spawn_local(async move {
-			let result = match api.call(ServerCall::ListFolder { connection, path: p }).await {
+			let call = ServerCall::ListFolder {
+				connection,
+				path: p.clone(),
+			};
+			let result = match api.call(call).await {
 				Ok(Reply::ServerFolder(f)) => Ok(f),
 				Ok(_) => Err(t!("unexpected reply").to_owned()),
 				Err(e) => Err(e.message),
 			};
-			let _ = folder.try_set(Some(result));
+			// The answer for a folder that was left again says nothing about this one.
+			if path.try_with_untracked(|now| *now == p) == Some(true) {
+				let _ = folder.try_set(Some(result));
+			}
 		});
 	});
 	spawn_local(async move {

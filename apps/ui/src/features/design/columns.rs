@@ -258,7 +258,7 @@ pub(crate) fn Columns(page: Page) -> impl IntoView {
 			>
 				<thead>
 					<tr>
-						<th />
+						<td />
 						<th scope="col">{t!("Column name")}</th>
 						<th scope="col">{t!("Data type")}</th>
 						<th scope="col">{t!("Allow nulls")}</th>

@@ -7,7 +7,7 @@ use std::time::Duration;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use ssmw_domain::UserId;
-use ssmw_domain::settings::{Accent, CodeColors, Look, Theme, UserSettings};
+use ssmw_domain::settings::{Accent, CodeColors, Commands, Look, Theme, UserSettings};
 use ssmw_protocol::{CatalogCall, Reply};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -38,6 +38,8 @@ pub(crate) struct Settings {
 	/// The chosen language (a tag; empty when never chosen: the browser's). Set with [`Settings::speak`].
 	pub(crate) language: RwSignal<String>,
 	pub(crate) layout: Layout,
+	/// Keys, queries and toolbar buttons of the user's own.
+	pub(crate) commands: RwSignal<Commands>,
 	/// Whether the page is dark now: the chosen theme, or the system's.
 	pub(crate) dark: Memo<bool>,
 }
@@ -244,6 +246,7 @@ impl Settings {
 			hold_writes,
 			language,
 			layout,
+			commands: RwSignal::new(Commands::default()),
 			dark,
 		};
 
@@ -336,6 +339,7 @@ impl Settings {
 			look: self.look.get(),
 			hold_writes_on_production: self.hold_writes.get(),
 			language: self.language.get(),
+			commands: self.commands.get(),
 		}
 	}
 
@@ -348,6 +352,7 @@ impl Settings {
 		self.layout.set(stored.layout);
 		self.look.set(stored.look.clamped());
 		self.hold_writes.set(stored.hold_writes_on_production);
+		self.commands.set(stored.commands);
 		// Never chosen: what this browser speaks stays.
 		if !stored.language.is_empty() {
 			self.language.set(stored.language.clone());

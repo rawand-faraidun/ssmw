@@ -9,8 +9,9 @@ use wasm_bindgen::{JsCast, JsValue};
 use crate::documents::use_documents;
 use crate::features::explorer::properties::Selection;
 use crate::features::shell::command_palette::ShellActions;
-use crate::features::shell::menubar::{NAMES, Top, items};
+use crate::features::shell::menubar::{NAMES, Top, items, with_own_keys};
 use crate::platform;
+use crate::settings::use_settings;
 use crate::window_handle::{Action, WindowHandle};
 use crate::workspace::use_open_servers;
 
@@ -39,6 +40,10 @@ pub(crate) fn SystemMenu(actions: ShellActions) -> impl IntoView {
 		files.recent.track();
 		actions.theme.track();
 		actions.look.track();
+		actions.layout.results_beside.track();
+		use_settings().commands.track();
+		docs.aside.track();
+		docs.below.track();
 		if let Some(selection) = selection {
 			selection.track();
 		}
@@ -77,6 +82,7 @@ fn lists(list: u32, runs: &mut Vec<Callback<()>>, actions: ShellActions) -> JsVa
 	let menus = Array::new();
 	for (top, name) in NAMES {
 		let mut entries = items(top, actions);
+		entries = with_own_keys(entries, &use_settings().commands.get_untracked());
 		if top == Top::Edit {
 			// The editor's three; here they are for text boxes too.
 			let window = use_documents().window();
@@ -84,7 +90,7 @@ fn lists(list: u32, runs: &mut Vec<Callback<()>>, actions: ShellActions) -> JsVa
 				if let MenuItem::Action {
 					keys, run, disabled, ..
 				} = entry
-					&& let Some(what) = in_text(keys)
+					&& let Some(what) = in_text(keys.as_ref())
 				{
 					*run = Callback::new(move |()| edit(what, window));
 					*disabled = false;
@@ -177,7 +183,7 @@ fn lines(items: Vec<MenuItem>, list: u32, runs: &mut Vec<Callback<()>>) -> Array
 			} => object(&[
 				("name", label.into()),
 				("number", number(list, runs, run)),
-				("keys", crate::features::shell::shortcuts::accelerator(keys).into()),
+				("keys", crate::features::shell::shortcuts::accelerator(&keys).into()),
 				("enabled", (!disabled).into()),
 				("checked", checked.into()),
 			]),

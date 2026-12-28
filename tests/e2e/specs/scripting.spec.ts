@@ -135,7 +135,7 @@ serverTest('Select Top 1000 Rows and Edit Top 200 Rows', async ({ page, tree }) 
 	const top = queryWindow(page)
 	await expect(top.locator('.cm-content')).toContainText('SELECT TOP (1000) [CustomerId]')
 	await expect(top.getByRole('status')).toContainText('Query executed successfully', { timeout: 20_000 })
-	await expect(top.locator('.vgrid')).toHaveAttribute('aria-rowcount', '4')
+	await expect(top.getByRole('grid')).toHaveAttribute('aria-rowcount', '4')
 
 	// Edit Top 200 Rows (lazy chunk): edit a cell, see the pending change and its script — nothing is saved.
 	await tree.getByRole('button', { name: /sales\.Customer/ }).click({ button: 'right' })

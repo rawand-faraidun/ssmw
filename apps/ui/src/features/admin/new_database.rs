@@ -397,9 +397,11 @@ pub(crate) fn NewDatabaseView(connection: ConnectionId) -> impl IntoView {
 							.err()
 							.map(|problems| {
 								view! {
-									<ul class="problems" role="alert">
-										{problems.into_iter().map(|p| view! { <li>{known(&p)}</li> }).collect_view()}
-									</ul>
+									<div role="alert">
+										<ul class="problems">
+											{problems.into_iter().map(|p| view! { <li>{known(&p)}</li> }).collect_view()}
+										</ul>
+									</div>
 								}
 							})
 					}}

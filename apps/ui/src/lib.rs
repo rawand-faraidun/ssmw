@@ -19,6 +19,7 @@ mod notices;
 mod notify;
 mod open_files;
 mod ordering;
+mod own_keys;
 mod platform;
 mod settings;
 mod updates;

@@ -216,7 +216,7 @@ pub(crate) fn ActivityMonitor(doc: u32, connection: ConnectionId) -> impl IntoVi
 	if let Ok(handle) = set_interval_with_handle(
 		move || {
 			let every = interval.get_untracked();
-			if every == 0 || docs.active.get_untracked() != doc {
+			if every == 0 || !docs.seen_now(doc) {
 				return;
 			}
 			let n = ticks.get_value() + 1;
@@ -321,7 +321,7 @@ pub(crate) fn ActivityMonitor(doc: u32, connection: ConnectionId) -> impl IntoVi
 	let live_ticks = StoredValue::new(0_u32);
 	if let Ok(handle) = set_interval_with_handle(
 		move || {
-			if !following.get_untracked() || docs.active.get_untracked() != doc {
+			if !following.get_untracked() || !docs.seen_now(doc) {
 				return;
 			}
 			let n = live_ticks.get_value() + 1;
@@ -602,7 +602,7 @@ pub(crate) fn ActivityMonitor(doc: u32, connection: ConnectionId) -> impl IntoVi
 					<Show when=move || !live.with(Vec::is_empty)>
 						<section class="activity-plan" aria-label=t!("Live plan")>
 							<header>
-								<h3 class="grow">
+								<h2 class="grow">
 									{move || {
 										let id = live_session.get();
 										if following.get() {
@@ -611,7 +611,7 @@ pub(crate) fn ActivityMonitor(doc: u32, connection: ConnectionId) -> impl IntoVi
 											t!("Live plan of session {id}, its last counters", id = id)
 										}
 									}}
-								</h3>
+								</h2>
 								<button
 									class="icon-only"
 									title=t!("Close the live plan")
@@ -860,7 +860,7 @@ fn session_view(p: Process, can_kill: bool, on: SessionActions) -> impl IntoView
 			aria-label=t!("Session {id} — {0} on {1}", id = id, 0 = p.login, 1 = p.host)
 		>
 			<header>
-				<h3 class="grow">{t!("Session {id}", id = id)}</h3>
+				<h2 class="grow">{t!("Session {id}", id = id)}</h2>
 				<button
 					class="icon-only"
 					title=t!("Close")

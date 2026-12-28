@@ -321,7 +321,7 @@ pub(crate) fn summary(counters: ServerCounters, on_all: Callback<()>) -> impl In
 			.collect_view()
 	};
 	view! {
-		<h3>{t!("Resource waits, ms per second")}</h3>
+		<h2>{t!("Resource waits, ms per second")}</h2>
 		{move || {
 			waits()
 				.map_or_else(
@@ -329,7 +329,7 @@ pub(crate) fn summary(counters: ServerCounters, on_all: Callback<()>) -> impl In
 					IntoAny::into_any,
 				)
 		}}
-		<h3>{t!("Most expensive queries")}</h3>
+		<h2>{t!("Most expensive queries")}</h2>
 		<ul class="costly">{queries}</ul>
 		<button class="link-button" on:click=move |_| on_all.run(())>
 			{t!("Show them all")}

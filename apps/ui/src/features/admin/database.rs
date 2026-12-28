@@ -1039,9 +1039,11 @@ pub(crate) fn DatabaseView(connection: ConnectionId, database: String) -> impl I
 						if !problems.is_empty() {
 							return Some(
 								view! {
-									<ul class="problems" role="alert">
-										{problems.into_iter().map(|p| view! { <li>{known(&p)}</li> }).collect_view()}
-									</ul>
+									<div role="alert">
+										<ul class="problems">
+											{problems.into_iter().map(|p| view! { <li>{known(&p)}</li> }).collect_view()}
+										</ul>
+									</div>
 								}
 									.into_any(),
 							);

@@ -376,6 +376,16 @@ pub(crate) fn DiagramPage(connection: ConnectionId, database: String) -> impl In
 		let label = data_now()
 			.and_then(|d| d.tables.get(i).map(ssmw_domain::diagram::DiagramTable::label))
 			.unwrap_or_default();
+		// For screen readers, which don't look inside a button: its columns.
+		let columns: Vec<String> = t
+			.lines
+			.iter()
+			.map(|line| {
+				format!("{} {} {}", line.name, line.kind, line.mark)
+					.trim_end()
+					.to_owned()
+			})
+			.collect();
 		let lines = t
 			.lines
 			.into_iter()
@@ -402,6 +412,7 @@ pub(crate) fn DiagramPage(connection: ConnectionId, database: String) -> impl In
 				role="button"
 				tabindex="0"
 				aria-label=label
+				aria-description=columns.join(", ")
 				transform=move || {
 					let (x, y) = place.get();
 					format!("translate({x:.1} {y:.1})")

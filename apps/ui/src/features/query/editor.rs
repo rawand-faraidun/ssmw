@@ -72,7 +72,7 @@ pub(crate) fn user_snippets(list: &[ssmw_domain::scripts::Template]) {
 }
 
 /// The texts of the editor itself: its search and go-to-line panels, and what it says to screen readers.
-const PHRASES: [&str; 19] = [
+const PHRASES: [&str; 20] = [
 	n!("Bookmark"),
 	n!("Completions"),
 	n!("Diagnostics"),
@@ -92,6 +92,7 @@ const PHRASES: [&str; 19] = [
 	n!("replace all"),
 	n!("replace"),
 	n!("unfold"),
+	n!("SQL editor"),
 ];
 
 /// Byte offset of a UTF-16 position in `text` (`CodeMirror` counts UTF-16 code units).

@@ -78,7 +78,7 @@ const RECORD_COLUMNS: [HeadColumn; 9] = [
 	HeadColumn::text(n!("By")),
 	HeadColumn::plain(n!("Flags")),
 	HeadColumn::plain(n!("Files")),
-	HeadColumn::plain(""),
+	HeadColumn::hidden(n!("Restore")),
 ];
 
 fn record_sort_key(r: &ssmw_domain::backup::BackupRecord, column: usize) -> SortKey {
@@ -101,7 +101,7 @@ fn RunningOperations(doc: u32, connection: ConnectionId) -> impl IntoView {
 	let activity = RwSignal::new(None::<BackupActivity>);
 	let error = RwSignal::new(None::<String>);
 	let poll = move || {
-		if docs.active.get_untracked() != doc {
+		if !docs.seen_now(doc) {
 			return;
 		}
 		spawn_local(async move {

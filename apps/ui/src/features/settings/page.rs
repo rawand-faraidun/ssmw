@@ -4,9 +4,9 @@
 use leptos::prelude::*;
 use ssmw_domain::identity::{Permission, Role};
 use ssmw_domain::settings::{Accent, CodeColors, Look, MAX_ROWS_LIMIT, Theme};
-use ssmw_ui_kit::{Mark, icon, key_label, rtl, tr};
+use ssmw_ui_kit::{Mark, icon, rtl, tr};
 
-use crate::platform::{every_key, has_options, menu_of_the_system};
+use crate::platform::has_options;
 use crate::settings::{ACCENTS, THEMES, use_settings};
 use crate::updates::{State, Updates};
 
@@ -33,65 +33,6 @@ const PAGES: [(Page, &str, &str); 8] = [
 	(Page::About, n!("About"), "info"),
 ];
 
-/// The keys a browser keeps for itself.
-const APP_KEYS: [(&str, &str); 5] = [
-	(n!("Find object, without a query window in front"), "Ctrl T"),
-	(n!("Next or previous window"), "Ctrl Tab, Ctrl Shift Tab"),
-	(n!("Close the window in front"), "Ctrl F4"),
-	(n!("Run sp_who"), "Ctrl 1"),
-	(n!("Run sp_lock"), "Ctrl 2"),
-];
-
-/// The keys, by place. The browser keeps a few of SSMS's for itself; those have a stand-in.
-const KEYS: [(&str, &[(&str, &str)]); 3] = [
-	(
-		n!("Everywhere"),
-		&[
-			(n!("Search everything"), n!("F1 or Ctrl Shift P")),
-			(n!("New query"), "Ctrl Alt N"),
-			(n!("Find object"), "Ctrl Alt F"),
-			(n!("Object Explorer"), "F8"),
-			(n!("Properties"), "F4"),
-			(n!("Object Explorer Details"), "F7"),
-			(n!("Refresh"), "F5"),
-			(n!("Menus"), n!("F10, or Alt and F, E, V, Q, T, W or H")),
-			(n!("Zoom in, out, normal size"), "Ctrl Alt +, Ctrl Alt -, Ctrl Alt 0"),
-			(n!("Servers, then each open server"), "Alt 1 … Alt 9"),
-			(n!("Next or previous server"), "Ctrl Alt Page Down / Up"),
-		],
-	),
-	(
-		n!("Query window"),
-		&[
-			(n!("Execute"), n!("F5, Ctrl E or Ctrl Enter")),
-			(n!("Stop"), "Alt Break"),
-			(n!("Parse"), "Ctrl F5"),
-			(n!("Estimated plan"), "Ctrl L"),
-			(n!("Include actual plan"), "Ctrl M"),
-			(n!("Include client statistics"), "Shift Alt S"),
-			(n!("Results to grid, text, file"), "Ctrl D, Ctrl Alt T, Ctrl Shift F"),
-			(n!("Show or hide results"), "Ctrl R"),
-			(n!("Save as a file, open a file"), "Ctrl S, Ctrl O"),
-			(n!("Refresh completion"), "Ctrl Shift R"),
-			(n!("Change connection"), "Ctrl Alt C"),
-			(n!("Fill in template values"), "Ctrl Shift M"),
-			(n!("sp_help on the selected name"), "Alt F1"),
-		],
-	),
-	(
-		n!("Editor"),
-		&[
-			(n!("List members"), n!("Ctrl J or Ctrl Space")),
-			(n!("Comment, uncomment"), "Ctrl K Ctrl C, Ctrl K Ctrl U"),
-			(n!("Upper case, lower case"), "Ctrl Shift U, Ctrl Shift L"),
-			(n!("Toggle bookmark, next bookmark"), "Ctrl K Ctrl K, F2"),
-			(n!("Go to line"), "Ctrl G"),
-			(n!("Next mistake"), "Ctrl Shift F12"),
-			(n!("Find and replace"), "Ctrl F"),
-		],
-	),
-];
-
 #[component]
 pub(crate) fn SettingsPage() -> impl IntoView {
 	let page = RwSignal::new(Page::Appearance);
@@ -102,6 +43,14 @@ pub(crate) fn SettingsPage() -> impl IntoView {
 		.is_some_and(|m| m.has_accounts() && m.user.role == Role::Admin);
 	// The audit trail: administrators, whatever the sign-in.
 	let auditor = me.as_ref().is_some_and(|m| m.user.role.allows(Permission::Administer));
+	if let Some(keys) = use_context::<crate::own_keys::Catching>() {
+		Effect::new(move |_| {
+			if keys.asked.get() {
+				keys.asked.set(false);
+				page.set(Page::Keyboard);
+			}
+		});
+	}
 	if let Some(updates) = use_context::<Updates>() {
 		Effect::new(move |_| {
 			if updates.asked.get() {
@@ -141,7 +90,7 @@ pub(crate) fn SettingsPage() -> impl IntoView {
 				{move || match page.get() {
 					Page::Appearance => view! { <Appearance /> }.into_any(),
 					Page::Queries => view! { <Queries /> }.into_any(),
-					Page::Keyboard => keyboard().into_any(),
+					Page::Keyboard => crate::lazy::keys_page().into_any(),
 					Page::Limits => view! { <crate::features::settings::limits::LimitsPage /> }.into_any(),
 					Page::Account => view! { <crate::features::settings::accounts::AccountPage /> }.into_any(),
 					Page::Users => view! { <crate::features::settings::accounts::UsersPage /> }.into_any(),
@@ -156,7 +105,10 @@ pub(crate) fn SettingsPage() -> impl IntoView {
 
 /// Pages that have nothing to show in the preview.
 fn wide(page: Page) -> bool {
-	matches!(page, Page::Limits | Page::Account | Page::Users | Page::Audit)
+	matches!(
+		page,
+		Page::Keyboard | Page::Limits | Page::Account | Page::Users | Page::Audit
+	)
 }
 
 /// One setting: its name (and what it is about) beside its control.
@@ -449,36 +401,6 @@ fn Queries() -> impl IntoView {
 			},
 		)}
 	}
-}
-
-fn keyboard() -> impl IntoView {
-	KEYS
-		.into_iter()
-		.map(|(place, keys)| {
-			view! {
-				<h2>{tr(place)}</h2>
-				<table class="details-table keys">
-					<tbody>
-						{keys
-							.iter()
-							.chain(if place == "Everywhere" && every_key() { &APP_KEYS[..] } else { &[] })
-							.filter(|(what, _)| *what != "Menus" || !menu_of_the_system())
-							.map(|(what, key)| {
-								view! {
-									<tr>
-										<td>{tr(what)}</td>
-										<td>
-											<kbd>{key_label(tr(key))}</kbd>
-										</td>
-									</tr>
-								}
-							})
-							.collect_view()}
-					</tbody>
-				</table>
-			}
-		})
-		.collect_view()
 }
 
 fn about() -> impl IntoView {
