@@ -484,11 +484,11 @@ and open transactions belong to the window. New windows get SSMS's default `SET`
   rows; a blank line between result sets) and downloaded as a `.csv` file named after the window when the query
   completes. The rows aren't kept in the window, so a file can hold far more than the grid's limit — up to this
   SSMW's `SSMW_MAX_ROWS` per result set.
-- **Client stats** (**Shift+Alt+S**, SSMS's *Include Client Statistics*) adds a *Client statistics* tab: for each of
+- **Client statistics** (**Shift+Alt+S**, SSMS's *Include Client Statistics*) adds a *Client statistics* tab: for each of
   the last ten runs, the batches sent, result sets, rows returned and affected, statements with errors, time to the
   first row, execution time on the server and total time in the browser, newest first with ▲ / ▼ against the run
   before and the average. SSMW doesn't see TDS packets, so SSMS's network rows aren't there. **Reset** clears them.
-- **Right-click a selection** in a grid to copy it tab-separated (with or without column names), **as an IN list**
+- **Right-click a selection** in a grid to copy it tab-separated (with or without column names), **as an `IN` list**
   (`IN (1, N'a', NULL)`, each value once) or **as INSERT statements** for the selected rows and columns.
 - The status line shows the outcome, elapsed time, server, database, session id (SPID) and open transactions, in
   the server's environment color (red for Production) so you always see where a script runs.
@@ -595,7 +595,7 @@ sysadmin creates it. Scheduled log backups can't be copy-only or `NO_TRUNCATE` (
 names can't contain `$(` (Agent reads it as a token). SQL Server Express has no Agent; the card says so, and it
 warns when Agent isn't running (so is the Job Activity Monitor).
 
-**Delete old backup files … days** makes each step, after a backup (and verify) that succeeded, delete the job's own
+**Delete old backup files**, with a number of days, makes each step, after a backup (and verify) that succeeded, delete the job's own
 older files of that database, so that any moment of those days can still be restored. What stays: the newest full
 backup of the database that finished before then and whose files are all still on disk, any full backup a
 differential or log backup of those days is based on (after a restore), and everything after. Only files in this

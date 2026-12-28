@@ -69,7 +69,7 @@ test('pictures', async ({ page }) => {
 	const tree = page.getByRole('tree', { name: 'Object Explorer' })
 	const add = async (name: string, environment: string) => {
 		const form = await newServer(page, name)
-		await form.getByLabel('Environment').selectOption({ label: environment })
+		await form.locator('.segments').getByText(environment, { exact: true }).click()
 		await form.getByRole('button', { name: 'Add and connect' }).click()
 		await expectServer(page, name)
 		await goToServers(page)
@@ -84,7 +84,7 @@ test('pictures', async ({ page }) => {
 	await page
 		.locator('.server-card', { hasText: 'Shop' })
 		.filter({ hasNotText: 'test' })
-		.getByRole('button', { name: 'Shop', exact: true })
+		.locator('.server-name')
 		.dblclick()
 	await expectServer(page, 'Shop')
 	await tree
