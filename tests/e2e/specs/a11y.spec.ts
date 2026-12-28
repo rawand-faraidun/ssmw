@@ -18,7 +18,9 @@ const named = (rule: string, html: string) => rule === 'label-content-name-misma
 
 /** What is wrong on the page as it is, a line for each kind and place. */
 async function look(page: Page, where: string): Promise<string[]> {
-	await expect(page.getByText('Loading…', { exact: true })).toHaveCount(0, { timeout: 30_000 })
+	await expect(page.getByText('Loading…', { exact: true }).filter({ visible: true })).toHaveCount(0, {
+		timeout: 30_000
+	})
 	const root = page.locator('html')
 	const theme = (await root.getAttribute('data-theme')) ?? 'light'
 	const found: string[] = []
@@ -118,7 +120,10 @@ serverTest(
 		await page.keyboard.press('Escape')
 		await menu(page, 'File', 'Settings')
 		const settings = page.getByRole('region', { name: 'Settings' })
-		for (const item of await settings.getByRole('navigation').getByRole('button').all()) {
+		const pages = settings.getByRole('navigation').getByRole('button')
+		await expect(pages.last()).toBeVisible()
+		expect(await pages.count()).toBeGreaterThan(4)
+		for (const item of await pages.all()) {
 			const name = (await item.textContent())?.trim() ?? ''
 			await item.click()
 			found.push(...(await look(page, `Settings › ${name}`)))

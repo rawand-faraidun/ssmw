@@ -198,7 +198,7 @@ fn KeysOf(
 			<button
 				class="flat"
 				class:catching=move || waiting.get()
-				aria-label=move || t!("Keys for {0}", 0 = label.get_value())
+				aria-label=move || (!waiting.get()).then(|| t!("Change the keys for {0}", 0 = label.get_value()))
 				on:click=move |ev| {
 					if waiting.get_untracked() {
 						stop();

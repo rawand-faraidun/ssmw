@@ -160,7 +160,7 @@ serverTest('own queries, own keys and own buttons', async ({ page, tree }) => {
 	await own.getByLabel('Name').fill('Count')
 	await own.getByLabel('Statement').fill('SELECT COUNT(*) AS n, 21 * 2 AS answer FROM {selection};')
 	await own.getByLabel('In the toolbar').check()
-	const keys = own.getByRole('button', { name: /^Keys for/ })
+	const keys = own.getByRole('button', { name: /^Change the keys for/ })
 	// A letter alone writes, and can't be had.
 	await keys.click()
 	await page.keyboard.press('g')
@@ -172,7 +172,7 @@ serverTest('own queries, own keys and own buttons', async ({ page, tree }) => {
 	await settings.getByLabel('Find a command').fill('query estimated')
 	const plan = settings.locator('.commands tr:not([hidden])')
 	await expect(plan).toHaveCount(1)
-	await plan.getByRole('button', { name: /^Keys for/ }).click()
+	await plan.getByRole('button', { name: /^Change the keys for/ }).click()
 	await page.keyboard.press('F8')
 	await expect(page.getByRole('alertdialog')).toContainText('Object Explorer')
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Use it' }).click()
