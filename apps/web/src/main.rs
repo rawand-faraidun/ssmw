@@ -491,7 +491,10 @@ fn init_tracing(filter: &str, format: LogFormat) {
 			.json()
 			.flatten_event(true)
 			.boxed(),
-		LogFormat::Pretty => tracing_subscriber::fmt::layer().with_target(false).boxed(),
+		LogFormat::Pretty => tracing_subscriber::fmt::layer()
+			.with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
+			.with_target(false)
+			.boxed(),
 	};
 	tracing_subscriber::registry()
 		.with(lines.with_filter(filter))
