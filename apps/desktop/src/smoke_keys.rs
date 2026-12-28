@@ -108,15 +108,18 @@ mod macos {
 
 #[cfg(target_os = "linux")]
 pub(crate) async fn press(window: &WebviewWindow, keys: &str) -> Result<(), String> {
-	// The window hears later than the display that it has the keyboard, and drops what comes before.
-	let find = ["search", "--onlyvisible", "--name", "^SSMW$", "windowfocus", "--sync"];
-	xdotool(find.map(str::to_owned).to_vec()).await?;
-	let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
-	while !window.is_focused().map_err(|e| e.to_string())? {
-		if std::time::Instant::now() > end {
-			return Err("the window doesn't get the keyboard".to_owned());
+	let has_it = || window.is_focused().map_err(|e| e.to_string());
+	if !has_it()? {
+		let find = ["search", "--onlyvisible", "--name", "^SSMW$", "windowfocus", "--sync"];
+		xdotool(find.map(str::to_owned).to_vec()).await?;
+		// The window hears later than the display that it has the keyboard, and drops what comes before.
+		let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+		while !has_it()? {
+			if std::time::Instant::now() > end {
+				return Err("the window doesn't get the keyboard".to_owned());
+			}
+			tokio::time::sleep(std::time::Duration::from_millis(5)).await;
 		}
-		tokio::time::sleep(std::time::Duration::from_millis(5)).await;
 	}
 	let keys = keys
 		.replace("Cmd", "ctrl")

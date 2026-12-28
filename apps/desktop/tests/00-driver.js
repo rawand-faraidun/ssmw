@@ -87,7 +87,22 @@
 	}
 	const mac = () => window.ssmwApp.system === 'macos'
 	/** Presses real keys (`Ctrl+N`); on a Mac Cmd takes the place of Ctrl. */
-	const press = (keys, onMac) => ask({ do: 'press', keys: mac() ? (onMac ?? keys.replace('Ctrl', 'Cmd')) : keys })
+	const press = async (keys, onMac) => {
+		if (mac()) return await ask({ do: 'press', keys: onMac ?? keys.replace('Ctrl', 'Cmd') })
+		// A window that just got the keyboard can lose a key on its way to the page. One that did nothing is pressed again.
+		for (let time = 0; time < 3; time++) {
+			let heard = false
+			const hear = () => {
+				heard = true
+			}
+			addEventListener('keydown', hear, true)
+			await ask({ do: 'press', keys })
+			for (const end = Date.now() + 3000; !heard && Date.now() < end; ) await sleep(20)
+			removeEventListener('keydown', hear, true)
+			if (heard) return
+		}
+		throw new Error(`the page never heard ${keys}`)
+	}
 	const equal = (is, should, what) => {
 		if (is !== should) throw new Error(`${what}: ${JSON.stringify(is)} instead of ${JSON.stringify(should)}`)
 	}

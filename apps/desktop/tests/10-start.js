@@ -137,6 +137,8 @@
 
 	step('THIRD', 'SSMW runs with the limits', async () => {
 		await until('Read-only', async () => (await status()).innerText.includes('Read-only'))
+		// The file it was started with comes to the servers page, and brings that to the front.
+		await text('one.sql opens in the server you open next.')
 		await limits()
 		equal(document.body.innerText.includes(AGAIN), false, 'something to start again for')
 		equal(await value('Time limit'), '90', 'the time limit')

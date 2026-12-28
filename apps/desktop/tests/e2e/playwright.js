@@ -383,20 +383,25 @@ const keyboard = {
 		})
 		// The key comes from the system: wait until the page had it. The menu bar of macOS keeps some for itself.
 		// Each key of it goes up again, the last one after what the others did; on a Mac only the last one says so.
-		let up = mac() ? 1 : names.length
-		const had = new Promise(done => {
-			const heard = () => {
-				up -= 1
-				if (up > 0) return
-				removeEventListener('keyup', heard, true)
-				done()
-			}
-			addEventListener('keyup', heard, true)
-			setTimeout(() => removeEventListener('keyup', heard, true), 5000)
-		})
+		// One that did nothing at all is pressed again: a window that just got the keyboard can lose it.
 		did(names.join('+'))
-		await ask({ do: 'press', keys: names.join('+') })
-		await Promise.race([had, sleep(mac() ? 400 : 5000)])
+		for (let time = 0; time < 3; time++) {
+			let up = mac() ? 1 : names.length
+			let down = false
+			let done = false
+			const hear = event => {
+				if (event.type === 'keydown') down = true
+				else if (--up <= 0) done = true
+			}
+			addEventListener('keydown', hear, true)
+			addEventListener('keyup', hear, true)
+			await ask({ do: 'press', keys: names.join('+') })
+			const begun = Date.now()
+			while (!done && Date.now() - begun < (mac() ? 400 : down ? 5000 : 3000)) await sleep(10)
+			removeEventListener('keydown', hear, true)
+			removeEventListener('keyup', hear, true)
+			if (down || done || mac()) break
+		}
 		await sleep(20)
 	},
 	async type(text) {
