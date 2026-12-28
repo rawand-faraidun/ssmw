@@ -169,6 +169,55 @@ panic = "unwind"
 [profile.release.build-override]
 opt-level = 3
 
+# Small instead of fast, where nobody waits for it: start, settings, sign-in, writing scripts.
+[profile.release.package.clap_builder]
+opt-level = "s"
+
+[profile.release.package.regex-automata]
+opt-level = "s"
+
+[profile.release.package.regex-syntax]
+opt-level = "s"
+
+[profile.release.package.ssmw]
+opt-level = "s"
+
+[profile.release.package.ssmw-adapter-entra]
+opt-level = "s"
+
+[profile.release.package.ssmw-adapter-oidc]
+opt-level = "s"
+
+[profile.release.package.ssmw-application]
+opt-level = "s"
+
+[profile.release.package.ssmw-host]
+opt-level = "s"
+
+[profile.release.package.ssmw-scripting]
+opt-level = "s"
+
+[profile.release.package.ssmw-adapter-sqlite]
+opt-level = "s"
+
+[profile.release.package.ssmw-showplan]
+opt-level = "s"
+
+[profile.release.package.ssmw-tsql]
+opt-level = "s"
+
+[profile.release.package.reqwest]
+opt-level = "s"
+
+[profile.release.package.tracing-subscriber]
+opt-level = "s"
+
+[profile.release.package.url]
+opt-level = "s"
+
+[profile.release.package.idna]
+opt-level = "s"
+
 # Browser bundle: smallest possible wasm.
 [profile.wasm-release]
 inherits = "release"
@@ -177,3 +226,10 @@ panic = "abort"
 # Keep the `target_features` section for wasm-bindgen/wasm-opt; wasm-opt strips the rest.
 strip = "none"
 debug = false
+
+# These two are in the browser bundle as well.
+[profile.wasm-release.package.ssmw-scripting]
+opt-level = "z"
+
+[profile.wasm-release.package.ssmw-tsql]
+opt-level = "z"
