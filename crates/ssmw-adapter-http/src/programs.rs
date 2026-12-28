@@ -502,16 +502,16 @@ impl Job {
 			};
 			let queries = &self.state.queries;
 			let window = queries.open(&self.workspace, conn.id, self.database.clone()).await?;
-			queries
-				.execute(
-					&self.workspace,
-					window.id,
-					&self.batches,
-					self.max_rows,
-					&self.cancel,
-					&mut answer,
-				)
-				.await
+			let script = (self.batches.as_slice(), self.max_rows);
+			crate::metrics::execute(
+				&self.state,
+				&self.workspace,
+				window.id,
+				script,
+				&self.cancel,
+				&mut answer,
+			)
+			.await
 		};
 		let stopping = async {
 			self.state.config.stop.begun().await;

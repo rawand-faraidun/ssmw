@@ -285,10 +285,7 @@ async fn query_call(
 				outlives_socket: !state.config.session_grace.is_zero(),
 			};
 			Reply::Executed(
-				state
-					.queries
-					.execute(workspace, query, &batches, max_rows, ctx.cancel, &mut sink)
-					.await?,
+				crate::metrics::execute(state, workspace, query, (&batches, max_rows), ctx.cancel, &mut sink).await?,
 			)
 		}
 		QueryCall::UseDatabase { query, database } => Reply::DatabaseChanged {

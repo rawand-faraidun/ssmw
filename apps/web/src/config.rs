@@ -1,5 +1,5 @@
 //! Command line and environment configuration. Every setting is a `SSMW_*` environment variable;
-//! `docs/configuration.md` documents them and must stay in sync with this file.
+//! The README's *Settings* documents them and must stay in sync with this file.
 
 use std::net::SocketAddr;
 
@@ -25,6 +25,10 @@ pub(crate) enum Command {
 	Healthcheck {
 		#[arg(long, env = "SSMW_HEALTHCHECK_URL", default_value = "http://127.0.0.1:8080/healthz")]
 		url: String,
+		/// The server speaks HTTPS then, whatever the address says. Its own certificate isn't checked: this only asks
+		/// whether it answers.
+		#[arg(long, env = "SSMW_TLS_CERT")]
+		tls_cert: Option<std::path::PathBuf>,
 	},
 	/// Manage SSMW accounts from the host, e.g. when nobody can sign in (`docker exec -it ssmw /ssmw admin …`).
 	Admin(AdminArgs),
@@ -259,7 +263,21 @@ pub(crate) struct ServeArgs {
 	#[arg(long, env = "SSMW_READ_ONLY", default_value = "false", action = clap::ArgAction::Set, value_parser = clap::builder::BoolishValueParser::new())]
 	pub(crate) read_only: bool,
 
-	/// Mark the session cookie `Secure`. Default: on when `SSMW_PUBLIC_URL` starts with `https://`.
+	/// Certificate for HTTPS (PEM, followed by those between it and the root). With `SSMW_TLS_KEY` SSMW answers with
+	/// HTTPS only. Both files are read again when they change.
+	#[arg(long, env = "SSMW_TLS_CERT")]
+	pub(crate) tls_cert: Option<std::path::PathBuf>,
+
+	/// The certificate's key: PEM, PKCS#8, without a passphrase.
+	#[arg(long, env = "SSMW_TLS_KEY")]
+	pub(crate) tls_key: Option<std::path::PathBuf>,
+
+	/// Turns on `/metrics` (Prometheus) for whoever sends this token: at least 16 characters.
+	#[arg(long, env = "SSMW_METRICS_TOKEN", hide_env_values = true)]
+	pub(crate) metrics_token: Option<String>,
+
+	/// Mark the session cookie `Secure`. Default: on with HTTPS (`SSMW_TLS_CERT`, or `SSMW_PUBLIC_URL` starts with
+	/// `https://`).
 	#[arg(long, env = "SSMW_SECURE_COOKIES")]
 	pub(crate) secure_cookies: Option<bool>,
 }

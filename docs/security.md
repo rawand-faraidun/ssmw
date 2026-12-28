@@ -1,10 +1,13 @@
 # Security design
 
-SSMW holds keys to databases and can reach the network, so it is designed like a bastion host.
+SSMW holds keys to databases and can reach the network, so it is designed like a bastion host. Who could attack it, what
+stops them and what stays with you: the [threat model](threat-model.md).
 
 | Area | Design |
 |---|---|
 | Transport | Same-origin UI; strict CSP (`script-src 'self' 'wasm-unsafe-eval'` + the hash of the single inline boot script, no inline styles, `frame-ancestors 'none'`), `nosniff`, `no-referrer`, COOP/CORP. No CORS. |
+| HTTPS | By a reverse proxy, or by SSMW itself (`SSMW_TLS_CERT`, `SSMW_TLS_KEY`): TLS 1.2 and 1.3 through OpenSSL, no plain HTTP beside it, cookies `Secure`. Handshakes have ten seconds and are limited in number, each in a task of its own. The key file is read, never written or logged. |
+| Monitoring | `/metrics` exists only with `SSMW_METRICS_TOKEN` (16 characters or more), takes nothing but that token, compared in constant time, and names no user, server, database or script. |
 | WebSocket | `Origin` must match `SSMW_PUBLIC_URL`/`Host`; handshake with protocol version and build (a page from another build is refused and reloads); frame size limit; malformed frames close the socket; the session is re-checked every 30 s, so sign-out, expiry or a disabled user closes the socket and the SQL Server connections behind it; a socket silent for 60 s is dropped. |
 | Reconnect grace | A lost socket leaves its tab's SQL Server connections parked for `SSMW_SESSION_GRACE` (300 s; `0` = off). They are claimed with a single-use 256-bit random token from the last handshake (never logged, kept only in the page's memory), only over a socket that passed the same origin and session checks, and only by the same user **in the same sign-in session** — another session of that user doesn't qualify; a user has at most 4 parked tabs. Nothing is parked for a session that has ended or a user who changed (disabled, another role); parked tabs are re-checked every 30 s and closed when their session ends or their user changes, and signing out closes what that session left parked at once. Closing or reloading the page keeps nothing. A reclaimed tab is checked against the user as they are now. Parked connections keep their locks and open transactions until claimed or expired — lower the grace period where that matters. |
 | Authorization | Every call on a server names one permission (`Browse`, `Read`, `Query`, `Operate`, `Administer`); one table in `ssmw-domain` maps roles to permissions (readers browse and run statements that read; operators and admins also run anything and operate; admins administer SSMW). The same SQL Server permissions still apply underneath: SSMW never widens what a login may do. |

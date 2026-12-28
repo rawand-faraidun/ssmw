@@ -529,6 +529,50 @@ async fn own_password_change_keeps_this_session_and_ends_the_others() {
 	assert_eq!(res.status(), StatusCode::OK);
 }
 
+#[tokio::test]
+async fn monitoring_gets_numbers_with_its_own_token_only() {
+	// Without sign-in too, and by whatever name monitoring calls SSMW.
+	for mode in [AuthMode::Local, AuthMode::None] {
+		let app = support::app(mode, &ASSETS, "").await;
+		let ask = |token: Option<&str>| {
+			let mut req = Request::get("/metrics").header(header::HOST, "ssmw:8080");
+			if let Some(token) = token {
+				req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+			}
+			app.clone().oneshot(req.body(Body::empty()).expect("req"))
+		};
+		for wrong in [None, Some("numbers for testz"), Some("")] {
+			let res = ask(wrong).await.expect("res");
+			assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{wrong:?}");
+		}
+		let origin = "http://localhost:8080";
+		for password in [support::ADMIN.1, "wrong"] {
+			let _ = app
+				.clone()
+				.oneshot(login_request(origin, support::ADMIN.0, password))
+				.await;
+		}
+		let res = ask(Some(support::METRICS_TOKEN)).await.expect("res");
+		assert_eq!(res.status(), StatusCode::OK);
+		let text = to_bytes(res.into_body(), 65_536).await.expect("body");
+		let text = String::from_utf8(text.to_vec()).expect("text");
+		for line in [
+			"ssmw_info{version=\"9.9.9\",build=\"test\"} 1",
+			"ssmw_tabs 0",
+			"ssmw_scripts_running 0",
+			"ssmw_scripts_total{result=\"completed\"} 0",
+			"ssmw_script_seconds_total 0.000",
+			"# TYPE ssmw_rows_total counter",
+		] {
+			assert!(text.lines().any(|l| l == line), "{line} in\n{text}");
+		}
+		if mode == AuthMode::Local {
+			assert!(text.contains("ssmw_sign_ins_total{result=\"ok\"} 1\n"), "{text}");
+			assert!(text.contains("ssmw_sign_ins_total{result=\"refused\"} 1\n"), "{text}");
+		}
+	}
+}
+
 /// `GET /api/auth/status` behind the sign-in proxy: from `peer`, naming `users`.
 async fn proxy_status(app: &axum::Router, peer: Option<&str>, users: &[&str]) -> AuthStatus {
 	let mut req = Request::get("/api/auth/status");

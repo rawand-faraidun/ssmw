@@ -122,7 +122,12 @@ pub(crate) async fn guard(
 	{
 		request.headers_mut().remove(name);
 	}
-	if state.auth.mode() == AuthMode::None && !host_allowed(request.headers(), state.config.public_origin.as_deref()) {
+	// Monitoring calls SSMW by its name in the network, with a token that no web page knows.
+	let monitoring = request.uri().path() == crate::metrics::PATH;
+	if state.auth.mode() == AuthMode::None
+		&& !monitoring
+		&& !host_allowed(request.headers(), state.config.public_origin.as_deref())
+	{
 		return (
 			StatusCode::MISDIRECTED_REQUEST,
 			"Sign-in is off, so SSMW answers only to localhost and IP addresses. Set SSMW_PUBLIC_URL to use this name.",
@@ -226,8 +231,9 @@ pub(crate) async fn login(
 	let issued = state
 		.auth
 		.login(&req.username, &req.password, &client_address(&extensions))
-		.await?;
-	Ok(signed_in(&state, issued))
+		.await;
+	state.metrics.signed_in(&issued);
+	Ok(signed_in(&state, issued?))
 }
 
 /// To another address; nobody keeps the answer.
@@ -307,11 +313,12 @@ pub(crate) async fn service_back(
 	};
 	let kept = cookie_value(&headers, AWAY_COOKIE).unwrap_or_default();
 	let begun = back.state.unwrap_or_default();
-	match state
+	let issued = state
 		.auth
 		.finish_service(&kept, &begun, &code, &client_address(&extensions))
-		.await
-	{
+		.await;
+	state.metrics.signed_in(&issued);
+	match issued {
 		Ok(issued) => {
 			let session = cookie(&state, &issued.token, max_age(&issued));
 			Ok(go_to("/", &[session, away_cookie(&state, "", 0)]))

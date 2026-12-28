@@ -13,7 +13,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use crate::key::KEY_FILE;
+use axum::extract::connect_info::Connected;
+use axum::extract::{ConnectInfo, Request};
 pub use axum::http::HeaderName;
+use axum::serve::{IncomingStream, Listener};
 use ssmw_adapter_crypto::{Argon2Hasher, KeySource, OsIds, PassphraseBundle, SystemClock, Vault};
 use ssmw_adapter_entra::EntraClient;
 pub use ssmw_adapter_entra::EntraOptions;
@@ -45,7 +48,6 @@ use ssmw_domain::audit::AuditLevel;
 use ssmw_domain::connection::{Offers, OwnUser};
 use ssmw_domain::identity::Role;
 use ssmw_protocol::ServerInfo;
-use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use zeroize::Zeroizing;
 
@@ -181,6 +183,8 @@ pub struct HostConfig {
 	pub managed_identity: bool,
 	/// Whether every login may sign in as SSMW's own Windows account (Kerberos, from a keytab).
 	pub kerberos: bool,
+	/// Turns `/metrics` on, for whoever shows it.
+	pub metrics_token: Option<Secret>,
 }
 
 impl HostConfig {
@@ -206,6 +210,7 @@ impl HostConfig {
 			entra: EntraOptions::default(),
 			managed_identity: false,
 			kerberos: false,
+			metrics_token: None,
 		}
 	}
 }
@@ -272,8 +277,12 @@ impl Running {
 /// How long stopping waits for the pages' connections to close.
 const LAST_CALLS: Duration = Duration::from_secs(5);
 
-/// Opens the data folder and serves SSMW on `listener`.
-pub async fn start(listener: TcpListener, config: HostConfig) -> Result<Running, String> {
+/// Opens the data folder and serves SSMW on `listener`: a [`tokio::net::TcpListener`], or one that speaks TLS.
+pub async fn start<L>(listener: L, config: HostConfig) -> Result<Running, String>
+where
+	L: Listener<Addr = SocketAddr>,
+	L::Io: Send,
+{
 	if config.kerberos && cfg!(target_env = "musl") {
 		return Err("SSMW_KERBEROS needs the image with Kerberos in it (its tags end in `-kerberos`)".into());
 	}
@@ -316,13 +325,15 @@ pub async fn start(listener: TcpListener, config: HostConfig) -> Result<Running,
 			keepalive: ssmw_adapter_http::Keepalive::default(),
 			session_grace: config.session_grace,
 			stop: stop.clone(),
+			metrics_token: config.metrics_token,
 			door: door.clone(),
 		},
 		services,
 	);
 	let stopping = stop.clone();
 	let served = tokio::spawn(async move {
-		axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+		let app = app.layer(axum::middleware::map_request(from_peer));
+		axum::serve(Any(listener), app.into_make_service_with_connect_info::<Peer>())
 			.with_graceful_shutdown(async move { stopping.begun().await })
 			.await
 			.map_err(|e| e.to_string())
@@ -335,6 +346,37 @@ pub async fn start(listener: TcpListener, config: HostConfig) -> Result<Running,
 		served,
 		_hold: hold,
 	})
+}
+
+/// Who calls, whatever kind of listener took the connection.
+#[derive(Debug, Clone, Copy)]
+struct Peer(SocketAddr);
+
+/// Any of them, as a type of this crate: what a caller's address is can only be said for one's own types.
+struct Any<L>(L);
+
+impl<L: Listener<Addr = SocketAddr>> Listener for Any<L> {
+	type Io = L::Io;
+	type Addr = SocketAddr;
+
+	async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+		self.0.accept().await
+	}
+
+	fn local_addr(&self) -> std::io::Result<Self::Addr> {
+		self.0.local_addr()
+	}
+}
+
+impl<L: Listener<Addr = SocketAddr>> Connected<IncomingStream<'_, Any<L>>> for Peer {
+	fn connect_info(stream: IncomingStream<'_, Any<L>>) -> Self {
+		Self(*stream.remote_addr())
+	}
+}
+
+async fn from_peer(ConnectInfo(Peer(from)): ConnectInfo<Peer>, mut request: Request) -> Request {
+	request.extensions_mut().insert(ConnectInfo(from));
+	request
 }
 
 /// 256 random bits as text.

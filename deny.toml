@@ -61,10 +61,11 @@ deny = [
 	# image stays a static binary; nothing else may pull these in.
 	{ crate = "native-tls", wrappers = [
 		"mssql-tds",
+		"ssmw",
 		"tokio-native-tls",
 		"hyper-tls",
 		"reqwest",
-	], reason = "only mssql-tds and the Entra client may use native-tls" },
+	], reason = "only mssql-tds, the Entra client and the web product's HTTPS may use native-tls" },
 	{ crate = "openssl-sys", wrappers = [
 		"openssl",
 		"native-tls",

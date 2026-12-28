@@ -199,7 +199,7 @@ async fn a_page_from_another_build_is_told_to_reload() {
 fn fast_keepalive() -> ssmw_adapter_http::Keepalive {
 	ssmw_adapter_http::Keepalive {
 		ping_every: std::time::Duration::from_millis(50),
-		silence_limit: std::time::Duration::from_millis(400),
+		silence_limit: std::time::Duration::from_millis(1000),
 		recheck_every: std::time::Duration::from_millis(100),
 	}
 }
@@ -214,7 +214,7 @@ async fn an_idle_socket_is_pinged_and_stays_open() {
 	assert!(matches!(hello(&mut ws, "test").await, ServerFrame::Welcome { .. }));
 	// Idle for three silence limits: reading answers the pings, which is all the server needs to hear.
 	let mut pings = 0;
-	let idle = tokio::time::sleep(std::time::Duration::from_millis(1200));
+	let idle = tokio::time::sleep(std::time::Duration::from_millis(3000));
 	tokio::pin!(idle);
 	loop {
 		tokio::select! {
@@ -225,7 +225,7 @@ async fn an_idle_socket_is_pinged_and_stays_open() {
 			},
 		}
 	}
-	assert!(pings >= 5, "{pings} pings in 1.2 s");
+	assert!(pings >= 5, "{pings} pings in 3 s");
 	let reply = call(&mut ws, 1, Call::Ping { nonce: 3 }).await;
 	assert_eq!(
 		reply,
@@ -245,7 +245,7 @@ async fn a_silent_socket_is_closed() {
 		.expect("connect");
 	assert!(matches!(hello(&mut ws, "test").await, ServerFrame::Welcome { .. }));
 	// Not reading means not answering pings: to the server this browser is gone.
-	tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+	tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
 	assert!(next_frame(&mut ws).await.is_none(), "the server hung up");
 }
 

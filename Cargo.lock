@@ -1576,9 +1576,9 @@ dependencies = [
 
 [[package]]
 name = "field-offset"
-version = "0.3.7"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b0a5cff589680ff103df1735af675a35ebc6c8cf4e380414febcd1d08c7e26a"
+checksum = "ad8997c5852f91b33ca373ba3682ce7bb3f17e42f92b801a138cd9ecec0b596c"
 dependencies = [
  "memoffset",
 ]
@@ -5173,14 +5173,20 @@ dependencies = [
 name = "ssmw"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "clap",
+ "futures-util",
  "mimalloc",
+ "native-tls",
  "ssmw-adapter-crypto",
  "ssmw-adapter-sqlite",
  "ssmw-application",
  "ssmw-domain",
  "ssmw-host",
+ "ssmw-protocol",
  "tokio",
+ "tokio-native-tls",
+ "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
  "zeroize",

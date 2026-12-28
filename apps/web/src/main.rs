@@ -2,6 +2,7 @@
 //! `ssmw-host`.
 
 mod config;
+mod tls;
 
 use std::io::{IsTerminal as _, Read as _};
 use std::process::ExitCode;
@@ -33,7 +34,7 @@ fn main() -> ExitCode {
 	let cli = Cli::parse();
 	match cli.command.unwrap_or_default() {
 		Command::Serve(args) => serve(*args),
-		Command::Healthcheck { url } => healthcheck(&url),
+		Command::Healthcheck { url, tls_cert } => healthcheck(&url, tls_cert.is_some()),
 		Command::Admin(args) => admin(args),
 	}
 }
@@ -227,9 +228,14 @@ async fn run(args: ServeArgs) -> Result<(), String> {
 	let listener = TcpListener::bind(args.bind)
 		.await
 		.map_err(|e| format!("cannot listen on {}: {e}", args.bind))?;
-	let running = ssmw_host::start(listener, config).await?;
+	let files = tls_files(&args)?;
+	let scheme = if files.is_some() { "https" } else { "http" };
+	let running = match files {
+		Some(files) => ssmw_host::start(tls::TlsListener::new(listener, files)?, config).await?,
+		None => ssmw_host::start(listener, config).await?,
+	};
 	let addr = running.addr();
-	let base = args.public_url.clone().unwrap_or_else(|| format!("http://{addr}"));
+	let base = args.public_url.clone().unwrap_or_else(|| format!("{scheme}://{addr}"));
 	match running.bootstrap() {
 		Bootstrap::Ready => {}
 		Bootstrap::AdminCreated(user) => tracing::info!(user = user.as_str(), "created administrator from SSMW_ADMIN_USER"),
@@ -252,8 +258,20 @@ async fn run(args: ServeArgs) -> Result<(), String> {
 	running.wait().await
 }
 
+/// The certificate and its key: both, or neither.
+fn tls_files(args: &ServeArgs) -> Result<Option<tls::Files>, String> {
+	match (args.tls_cert.clone(), args.tls_key.clone()) {
+		(None, None) => Ok(None),
+		(Some(cert), Some(key)) => Ok(Some(tls::Files { cert, key })),
+		_ => Err("HTTPS needs both SSMW_TLS_CERT and SSMW_TLS_KEY".to_owned()),
+	}
+}
+
 /// What the options and the environment say, checked, as the host takes it.
 fn host_config(args: &ServeArgs) -> Result<HostConfig, String> {
+	if args.metrics_token.as_ref().is_some_and(|token| token.len() < 16) {
+		return Err("SSMW_METRICS_TOKEN: at least 16 characters (openssl rand -hex 32 makes one)".to_owned());
+	}
 	let targets = TargetPolicy::parse(&args.allowed_targets).map_err(|e| format!("SSMW_ALLOWED_TARGETS: {e}"))?;
 	let shares = parse_shares(&args.backup_shares)
 		.and_then(Shares::checked)
@@ -267,9 +285,9 @@ fn host_config(args: &ServeArgs) -> Result<HostConfig, String> {
 		sign_in: sign_in(args)?,
 		read_only: args.read_only,
 		public_origin: args.public_url.clone(),
-		secure_cookies: args
-			.secure_cookies
-			.unwrap_or_else(|| args.public_url.as_deref().is_some_and(|u| u.starts_with("https://"))),
+		secure_cookies: args.secure_cookies.unwrap_or_else(|| {
+			args.tls_cert.is_some() || args.public_url.as_deref().is_some_and(|u| u.starts_with("https://"))
+		}),
 		targets,
 		loopback_alias: loopback_alias(args),
 		audit: args.audit,
@@ -286,6 +304,7 @@ fn host_config(args: &ServeArgs) -> Result<HostConfig, String> {
 		},
 		managed_identity: args.managed_identity,
 		kerberos: args.kerberos,
+		metrics_token: args.metrics_token.clone().map(ssmw_domain::Secret),
 	})
 }
 
@@ -477,12 +496,21 @@ fn init_tracing(filter: &str, format: LogFormat) {
 		.init();
 }
 
+/// A connection, encrypted or not.
+trait ReadWrite: std::io::Read + std::io::Write {}
+
+impl<T: std::io::Read + std::io::Write> ReadWrite for T {}
+
 /// Minimal HTTP/1.1 GET used by the container `HEALTHCHECK` (the image has no curl).
-fn healthcheck(url: &str) -> ExitCode {
+fn healthcheck(url: &str, https: bool) -> ExitCode {
 	use std::io::{Read, Write};
-	let Some(rest) = url.strip_prefix("http://") else {
-		eprintln!("healthcheck only supports http:// URLs");
-		return ExitCode::FAILURE;
+	let (rest, https) = match (url.strip_prefix("http://"), url.strip_prefix("https://")) {
+		(Some(rest), _) => (rest, https),
+		(_, Some(rest)) => (rest, true),
+		_ => {
+			eprintln!("healthcheck only supports http:// and https:// addresses");
+			return ExitCode::FAILURE;
+		}
 	};
 	let (authority, path) = match rest.find('/') {
 		Some(i) => (&rest[..i], &rest[i..]),
@@ -492,8 +520,13 @@ fn healthcheck(url: &str) -> ExitCode {
 		let addr = std::net::ToSocketAddrs::to_socket_addrs(authority)?
 			.next()
 			.ok_or_else(|| std::io::Error::other("cannot resolve"))?;
-		let mut stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
-		stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+		let plain = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
+		plain.set_read_timeout(Some(Duration::from_secs(3)))?;
+		let mut stream: Box<dyn ReadWrite> = if https {
+			tls::to_own_server(plain)?
+		} else {
+			Box::new(plain)
+		};
 		write!(
 			stream,
 			"GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"

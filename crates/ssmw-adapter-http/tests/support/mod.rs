@@ -21,6 +21,8 @@ use ssmw_domain::Secret;
 use ssmw_protocol::ServerInfo;
 
 pub(crate) const ADMIN: (&str, &str) = ("admin", "correct horse battery");
+#[allow(dead_code, reason = "not every file of tests asks for the numbers")]
+pub(crate) const METRICS_TOKEN: &str = "numbers for tests";
 
 struct NoSqlServer;
 
@@ -203,6 +205,7 @@ async fn app_with(
 			keepalive,
 			session_grace: std::time::Duration::from_secs(300),
 			stop: ssmw_adapter_http::Stop::default(),
+			metrics_token: Some(ssmw_domain::Secret(METRICS_TOKEN.to_owned())),
 			door: None,
 		},
 		Services {

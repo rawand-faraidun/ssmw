@@ -69,6 +69,12 @@ impl std::fmt::Debug for Parking {
 }
 
 impl Parking {
+	/// Tabs connected now, and lost ones that are waited for.
+	pub(crate) fn counts(&self) -> (usize, usize) {
+		let state = self.state();
+		(state.attached.len(), state.parked.len())
+	}
+
 	/// `grace` zero: nothing is ever parked.
 	pub(crate) fn new(grace: Duration) -> Arc<Self> {
 		Arc::new(Self {

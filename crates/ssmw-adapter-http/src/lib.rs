@@ -10,6 +10,7 @@ mod auth;
 mod dispatch;
 mod door;
 mod headers;
+mod metrics;
 mod parking;
 mod programs;
 mod share_fs;
@@ -71,6 +72,8 @@ pub struct HttpConfig {
 	pub session_grace: std::time::Duration,
 	/// Ends the sockets, and says when they are gone.
 	pub stop: Stop,
+	/// What monitoring shows for `/metrics` (`SSMW_METRICS_TOKEN`); without one there is no such page.
+	pub metrics_token: Option<ssmw_domain::Secret>,
 	/// Only windows let in by this door get an answer (the desktop app).
 	pub door: Option<Arc<Door>>,
 }
@@ -122,6 +125,7 @@ pub struct AppState {
 	pub(crate) programs: programs::Running,
 	/// Workspaces of lost sockets, kept for a reconnect.
 	pub(crate) parking: Arc<parking::Parking>,
+	pub(crate) metrics: metrics::Metrics,
 }
 
 /// Builds the complete router.
@@ -168,10 +172,12 @@ pub fn router(config: HttpConfig, services: Services) -> Router {
 		uploads: Arc::default(),
 		programs: programs::Running::default(),
 		parking,
+		metrics: metrics::Metrics::default(),
 	});
 	let router = Router::new()
 		.route("/healthz", get(|| async { "ok" }))
 		.route("/readyz", get(ready))
+		.route(metrics::PATH, get(metrics::metrics))
 		.route("/api/auth/status", get(auth::status))
 		.route("/api/auth/login", post(auth::login))
 		.route("/api/auth/setup", post(auth::setup))
