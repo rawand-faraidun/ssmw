@@ -1,19 +1,34 @@
 # Releases are git tags + GitHub Releases only; nothing is published to crates.io.
-# One product version: every crate shares `workspace.package.version`; only the `ssmw` package is tagged.
+# One product version: every crate shares `workspace.package.version`; only the `ssmw` package is tagged. All of them take
+# part, so that a change in any of them makes the next version, and `v0.1.0` is where each of them was last released.
 
 [workspace]
 git_only = true
 publish = false
-release = false
+release = true
 # Only merging the release PR releases (the default would release any untagged version pushed to main).
 release_always = false
 semver_check = false
 dependencies_update = false
 changelog_update = false
 git_tag_enable = false
+git_tag_name = "v{{ version }}"
 git_release_enable = false
 pr_branch_prefix = "release-plz-"
 pr_labels = ["release"]
+
+# The text of 0.1.0 is written by hand, under "Unreleased" in CHANGELOG.md: the release pull request puts its heading above
+# it. The versions after it list their commits.
+[changelog]
+body = """
+## [{{ version }}]{%- if release_link -%}({{ release_link }}){% endif %} - {{ timestamp | date(format="%Y-%m-%d") }}
+{% if version != "0.1.0" %}{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | upper_first }}
+{% for commit in commits %}
+- {% if commit.scope %}*({{ commit.scope }})* {% endif %}{% if commit.breaking %}[**breaking**] {% endif %}{{ commit.message }}
+{%- endfor %}
+{% endfor %}{% endif %}
+"""
 
 [[package]]
 name = "ssmw"

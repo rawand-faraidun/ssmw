@@ -5,7 +5,9 @@
 - **release-plz** (`.github/workflows/release.yml`, config `release-plz.toml`) keeps a release PR open with the
   version bump and `CHANGELOG.md` generated from Conventional Commits. Merging it tags the release and creates the
   GitHub Release; nothing else does (`release_always = false`). Without any tag yet, the first release takes the
-  version written in `Cargo.toml`. The PR's changelog can be edited before merging.
+  version written in `Cargo.toml`. The text
+  of 0.1.0 is written by hand in `CHANGELOG.md`; the PR puts its heading above it. The PR's changelog can be edited
+  before merging. A change in any crate counts, because all of them share the version and the tag.
 - The same workflow run then publishes:
   - Docker images `rawandfaraidun/ssmw` and `ghcr.io/rawand-faraidun/ssmw` (`X.Y.Z`, `X.Y`, `X` from 1.0, `latest`),
     multi-arch (amd64, arm64), cosign-signed, with SBOM and provenance attestations;

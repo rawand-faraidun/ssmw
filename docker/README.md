@@ -1,7 +1,7 @@
 # SSMW — SQL Server Management Workbench
 
-Manage **Microsoft SQL Server and Azure SQL from your browser** — SSMS-style workflows (connect, browse, query,
-script, back up & restore, monitor, administer) in one tiny self-hosted image.
+Manage **Microsoft SQL Server and Azure SQL from your browser**: connect, browse, query, read plans, design tables, back up
+and restore, monitor and administer, in one small image that you run yourself.
 
 ```sh
 docker run -d --name ssmw -p 127.0.0.1:8080:8080 -v ssmw-data:/data --add-host=host.docker.internal:host-gateway \
@@ -17,6 +17,8 @@ Open <http://localhost:8080>. Sign-in is off by default (keep the port on `127.0
 - Signed with cosign (keyless) and shipped with SBOM and provenance attestations.
 - Data (SQLite store, vault key) lives in `/data` — back it up.
 
-Configuration, security notes and source: <https://github.com/rawand-faraidun/ssmw>
+Everything else is in the [README](https://github.com/rawand-faraidun/ssmw#contents): first steps, each feature,
+[settings](https://github.com/rawand-faraidun/ssmw#settings), HTTPS, accounts, security. The same SSMW is also a
+[desktop app](https://github.com/rawand-faraidun/ssmw#the-desktop-app) for macOS, Windows and Linux.
 
 SSMW is not affiliated with Microsoft. "SQL Server" and "Azure" are trademarks of Microsoft Corporation.
