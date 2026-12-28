@@ -1068,6 +1068,13 @@ async fn programs_run_scripts_with_a_token() {
 	let (status, text) = csv("SELECT * FROM dbo.not_there;").await;
 	assert!(status == 400 && text.expect("whole").contains("not_there"));
 	assert_eq!(csv("SELECT 1 AS a; SELECT 1/0;").await, (200, None), "broken off");
+	let (status, text) = csv("SELECT 1/0 AS a;").await;
+	assert!(
+		status == 400 && text.expect("whole").contains("Msg 8134"),
+		"columns, but no row"
+	);
+	let nobody = "SELECT 1 AS a, 2 AS b WHERE 1 = 0;";
+	assert_eq!(csv(nobody).await, (200, Some("a,b\r\n".into())), "no rows, no error");
 	let limited = r#"{ "sql": "SELECT TOP (10) 1 AS value FROM sys.all_objects;", "max_rows": 2 }"#;
 	let (_, text) = program(&tab, &token, "text/csv", limited).await;
 	assert_eq!(text.as_deref(), Some("value\r\n1\r\n1\r\n"));

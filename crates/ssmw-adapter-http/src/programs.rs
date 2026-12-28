@@ -235,6 +235,8 @@ struct Answer {
 	batch: usize,
 	/// The first error of the script.
 	error: Option<String>,
+	/// The names of the CSV columns, until there is a row: an error before it is an answer of its own.
+	header: String,
 	/// Rows were left out that nobody asked to leave out.
 	incomplete: bool,
 	limited: bool,
@@ -296,8 +298,13 @@ impl Answer {
 
 	fn csv(&mut self, part: CsvPart, event: &QueryEvent) -> (CsvPart, String) {
 		match (part, event) {
-			(CsvPart::Before, QueryEvent::ResultSet { columns }) => (CsvPart::Inside, csv_header(columns)),
-			(CsvPart::Inside, QueryEvent::Rows(rows)) => (CsvPart::Inside, csv_rows(rows)),
+			(CsvPart::Before, QueryEvent::ResultSet { columns }) => {
+				self.header = csv_header(columns);
+				(CsvPart::Inside, String::new())
+			}
+			(CsvPart::Inside, QueryEvent::Rows(rows)) if !rows.is_empty() => {
+				(CsvPart::Inside, std::mem::take(&mut self.header) + &csv_rows(rows))
+			}
 			(CsvPart::Inside, QueryEvent::ResultEnd { truncated, .. }) => {
 				self.incomplete = *truncated && !self.limited;
 				(CsvPart::After, String::new())
@@ -347,7 +354,13 @@ impl Answer {
 						self.begin(Beginning::Refused(Refused(StatusCode::BAD_REQUEST, why.clone())));
 						self.fail(why).await;
 					}
-					None => self.begin(Beginning::Nothing),
+					None if matches!(self.shape, Shape::Csv(CsvPart::Before)) => self.begin(Beginning::Nothing),
+					// A result without rows.
+					None => {
+						self.begin(Beginning::Rows(CSV));
+						let header = std::mem::take(&mut self.header);
+						self.write(header).await;
+					}
 				}
 			}
 		}
@@ -378,7 +391,7 @@ impl QuerySink for Answer {
 			Shape::Csv(part) => {
 				let (part, text) = self.csv(part, &event);
 				self.shape = Shape::Csv(part);
-				if part != CsvPart::Before {
+				if !text.is_empty() {
 					self.begin(Beginning::Rows(CSV));
 				}
 				text
@@ -595,6 +608,7 @@ pub(crate) async fn query(
 		first_lines: batches.iter().map(|b| b.start_line).collect(),
 		batch: 0,
 		error: None,
+		header: String::new(),
 		incomplete: false,
 		limited: script.max_rows.is_some(),
 	};
