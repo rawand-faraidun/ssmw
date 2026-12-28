@@ -195,8 +195,14 @@ test.describe('with a sign-in service', () => {
 			})
 		}
 	})
-	test.beforeAll(async () => {
-		if (oidc) await new Promise<void>(done => service.listen(9098, done))
+	test.beforeAll(async ({ request }) => {
+		if (!oidc) return
+		await new Promise<void>(done => service.listen(9098, done))
+		// SSMW was there first, and asks again a few seconds after it found nobody.
+		await expect(async () => {
+			const start = await request.get(`${oidc}/api/auth/oidc/start`, { maxRedirects: 0 })
+			expect(start.headers().location).toContain(issuer)
+		}).toPass({ timeout: 45_000 })
 	})
 	test.afterAll(() => {
 		service.closeAllConnections()

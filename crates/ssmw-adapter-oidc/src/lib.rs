@@ -19,6 +19,9 @@ use tokio::sync::Mutex;
 /// How long one answer may take.
 const PATIENCE: Duration = Duration::from_secs(30);
 
+/// How long its description of itself may take: everybody who wants to sign in meanwhile waits for it.
+const PATIENCE_AT_FIRST: Duration = Duration::from_secs(10);
+
 /// Largest answer that is read. A token with hundreds of groups is some tens of KB.
 const MAX_ANSWER: usize = 1024 * 1024;
 
@@ -247,6 +250,7 @@ impl OidcClient {
 		let sent = self
 			.http
 			.get(format!("{issuer}/.well-known/openid-configuration"))
+			.timeout(PATIENCE_AT_FIRST)
 			.send();
 		let found: Discovery = answer(sent.await, "description of itself").await?;
 		if !same_issuer(&found.issuer, issuer) {
