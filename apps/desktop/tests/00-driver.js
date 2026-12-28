@@ -21,6 +21,21 @@
 		tell(...text)
 	}
 
+	/** What the keyboard did in the page, for the report of a step that failed. */
+	const keys = []
+	for (const type of ['keydown', 'keyup', 'focus', 'blur'])
+		addEventListener(
+			type,
+			e => {
+				if (type.startsWith('key')) {
+					const held = ['ctrl', 'shift', 'alt', 'meta'].filter(name => e[`${name}Key`]).join('+')
+					keys.push(`${type} ${held ? `${held}+` : ''}${e.key} (${e.code})${e.repeat ? ' again' : ''}`)
+				} else if (e.target === window) keys.push(type)
+				keys.splice(0, keys.length - 12)
+			},
+			true
+		)
+
 	/** Waits until `get` answers with something. */
 	const until = async (what, get, ms = 20_000) => {
 		const end = Date.now() + ms
@@ -28,7 +43,9 @@
 			const found = await get()
 			if (found) return found
 			if (Date.now() > end)
-				throw new Error(`waited for ${what}; the page says: ${document.body.innerText.slice(0, 1500)}`)
+				throw new Error(
+					`waited for ${what}; keys: ${keys.join(', ')}; the page says: ${document.body.innerText.slice(0, 1500)}`
+				)
 			await sleep(50)
 		}
 	}
