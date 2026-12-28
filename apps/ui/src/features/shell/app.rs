@@ -124,8 +124,8 @@ pub(crate) fn Shell(
 			ev.prevent_default();
 			// In a query window F5 is Execute, wherever the focus is; the tree has its own.
 			match untrack(|| docs.window()) {
-				Some(window) if window.ready.get_untracked() => window.act.run(Action::Execute),
-				Some(_) => {}
+				// One that still connects runs it as soon as it can.
+				Some(window) => window.act.run(Action::Execute),
 				None => docs.request_refresh(),
 			}
 		}

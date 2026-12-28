@@ -646,16 +646,24 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 		})
 	});
 
+	// Asked for while the window still connects: the script, and whether it is only parsed or estimated.
+	let early = StoredValue::new(None::<((String, u32), bool, bool)>);
 	let run_now = move |(sql, offset): (String, u32)| {
 		let changes_schema = ["CREATE ", "ALTER ", "DROP ", "SP_RENAME"]
 			.iter()
 			.any(|k| sql.to_ascii_uppercase().contains(k));
-		let Session::Open { query, .. } = session.get_untracked() else {
-			return;
+		let query = match session.get_untracked() {
+			Session::Open { query, .. } if !busy.get_untracked() => query,
+			state => {
+				let (parse, estimate) = (parse_next.get_value(), estimate_next.get_value());
+				parse_next.set_value(false);
+				estimate_next.set_value(false);
+				if matches!(state, Session::Opening) {
+					early.set_value(Some(((sql, offset), parse, estimate)));
+				}
+				return;
+			}
 		};
-		if busy.get_untracked() {
-			return;
-		}
 		grids.set(Vec::new());
 		result_editing.changes.set(std::collections::BTreeMap::new());
 		result_editing.handed.set(false);
@@ -1015,7 +1023,9 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 	// Running again replaces the results: changed values not applied yet are asked about first.
 	let confirm = ssmw_ui_kit::use_confirm();
 	let run = move |(sql, offset): (String, u32)| {
-		let pending = result_editing.changes.with_untracked(|m| !m.is_empty()) && !result_editing.handed.get_untracked();
+		let pending = !busy.get_untracked()
+			&& result_editing.changes.with_untracked(|m| !m.is_empty())
+			&& !result_editing.handed.get_untracked();
 		if pending {
 			let question = ssmw_ui_kit::Question::new(
 				t!("Discard the changed values that were not applied?"),
@@ -1027,6 +1037,15 @@ pub(crate) fn QueryWindow(doc: u32, connection: ConnectionId, start: Start) -> i
 			run_now((sql, offset));
 		}
 	};
+	Effect::new(move |_| {
+		if matches!(session.get(), Session::Open { .. })
+			&& let Some((script, parse, estimate)) = early.try_update_value(Option::take).flatten()
+		{
+			parse_next.set_value(parse);
+			estimate_next.set_value(estimate);
+			run(script);
+		}
+	});
 	let run_step = move || {
 		if matches!(session.get_untracked(), Session::Open { .. })
 			&& !busy.get_untracked()

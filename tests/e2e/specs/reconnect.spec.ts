@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { connectServer, deleteServer, disconnect, expectServer, inApp, signIn } from './helpers'
+import { connectServer, deleteServer, disconnect, expectServer, inApp, queryWindow, signIn, write } from './helpers'
 
 test('a lost connection to SSMW keeps the server tab, its window and the open transaction', async ({ page }) => {
 	test.skip(inApp, 'loads the page again, or changes what a browser does')
@@ -56,4 +56,35 @@ test('a lost connection to SSMW keeps the server tab, its window and the open tr
 	await disconnect(page)
 	await deleteServer(page, name)
 	expect(errors).toEqual([])
+})
+
+test('a script runs as soon as its window is connected', async ({ page }) => {
+	test.skip(inApp, 'loads the page again, or changes what a browser does')
+	// What SSMW answers waits while `slow`: a server that takes its time.
+	let slow = false
+	const waiting: (() => void)[] = []
+	await page.routeWebSocket(/\/ws$/, ws => {
+		const server = ws.connectToServer()
+		server.onMessage(message => {
+			if (slow) waiting.push(() => ws.send(message))
+			else ws.send(message)
+		})
+	})
+	const name = `Hopper ${Date.now()}`
+	await signIn(page)
+	await connectServer(page, name)
+	const window = queryWindow(page)
+	await expect(window.getByRole('status')).toContainText('Ready', { timeout: 20_000 })
+
+	slow = true
+	await page.getByRole('button', { name: 'New Query' }).first().click()
+	await write(page, window, 'SELECT 7 AS early;')
+	await page.keyboard.press('F5')
+	await expect(window.getByRole('status')).toContainText('Connecting')
+	slow = false
+	for (const send of waiting.splice(0)) send()
+	await expect(window.locator('.vgrid-row').first().locator('.vgrid-cell')).toHaveText('7')
+
+	await disconnect(page)
+	await deleteServer(page, name)
 })
