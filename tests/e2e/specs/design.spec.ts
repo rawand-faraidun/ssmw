@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { closeTab, contextMenu, openTables, queryWindow, serverTest } from './helpers'
+import { closeTab, contextMenu, openTables, queryWindow, serverTest, write } from './helpers'
 
 /** Apply runs its script in a query window: waits for its end and closes it. */
 async function applied(page: Page) {
@@ -99,4 +99,12 @@ serverTest('a table is designed, made, changed and renamed', async ({ page, tree
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Apply' }).click()
 	await applied(page)
 	await expect(node(`${name}_2`)).toBeVisible({ timeout: 20_000 })
+
+	await page.getByRole('button', { name: 'New Query' }).click()
+	const window = queryWindow(page)
+	await expect(window.getByRole('status')).toContainText('Ready', { timeout: 20_000 })
+	await write(page, window, `DROP TABLE SsmwFixtures.dbo.${name}_2;`)
+	await page.keyboard.press('Escape')
+	await window.getByRole('button', { name: /Execute/ }).click()
+	await expect(window.getByRole('status')).toContainText('Query executed successfully')
 })
