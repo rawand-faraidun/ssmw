@@ -140,6 +140,8 @@ the first.
   image, in Chromium and in WebKit (a fresh SSMW for each: settings are kept on the server). `tests/e2e/run.sh` runs them against any SSMW; its first lines say what to set.
   `tests/e2e/modes.sh` tests what needs an SSMW started in another way, with an image that is there: the first
   administrator, a sign-in proxy, read-only.
+- `tests/e2e/pictures/run.sh [image]` makes the README's pictures again, in light and dark, with a SQL Server of its own
+  and the example databases in `shop.sql`.
 - Sign-in with a Kerberos ticket: `tests/kerberos/run.sh` makes a small domain with a SQL Server in it, in Docker, and
   runs `crates/ssmw-adapter-mssql/tests/own_user.rs` there. With `SSMW_TEST_KERBEROS_SERVER` set (the script does), the
   browser tests in the app also sign in with it.

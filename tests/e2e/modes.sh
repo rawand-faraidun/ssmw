@@ -27,7 +27,7 @@ for browser in ${BROWSERS:-chromium webkit}; do
 	docker network create "$net" >/dev/null
 	subnet=$(docker network inspect -f '{{(index .IPAM.Config 0).Subnet}}' "$net")
 	start ssmw-e2e-setup -e SSMW_AUTH_MODE=local -e SSMW_PUBLIC_URL=http://ssmw-e2e-setup:8080
-	# Trusting a whole network is for this test only: see "Behind a sign-in proxy" in docs/configuration.md.
+	# Trusting a whole network is for this test only: see "Behind a sign-in proxy" in the README.
 	start ssmw-e2e-proxied -e SSMW_AUTH_MODE=proxy -e SSMW_PUBLIC_URL=http://localhost:8090 -e "SSMW_TRUSTED_PROXIES=$subnet" \
 		-e SSMW_ADMIN_USER=ana@example.com
 	start ssmw-e2e-oidc -e SSMW_AUTH_MODE=oidc -e SSMW_PUBLIC_URL=http://ssmw-e2e-oidc:8080 \

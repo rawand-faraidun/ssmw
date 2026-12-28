@@ -21,6 +21,7 @@ coverage/
 playwright-report/
 test-results/
 blob-report/
+tests/e2e/pictures/out/
 **/snapshots/*.snap.new
 **/*.pending-snap
 

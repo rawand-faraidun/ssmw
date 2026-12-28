@@ -11,59 +11,22 @@ Rail · menu bar · document tabs · pane · document · status bar.
 - Every open server has its own workspace, as in MySQL Workbench: its Object Explorer and its document tabs (query
   windows, monitors, backups). Choosing a server that is open brings it to the front instead of connecting again;
   leaving it disconnects, after asking about open transactions.
+- A workspace's windows are in one group of tabs, or in two beside or below each other. The window that is used is the
+  one the menus, keys and status bar are about.
 - What belongs to the chosen thing (Properties, what will run) is in a panel at the end side. Full pages (Settings,
   Server Configuration) have their topics at the start side.
 
 Everything that can take long or fail says so where it happens, and in the notifications (the bell).
 
-## Keyboard (SSMS-compatible defaults)
+## Keyboard
 
-| Action | Keys |
-|---|---|
-| Execute selection / all | F5, Ctrl+E, Cmd/Ctrl+Enter |
-| Parse | Ctrl+F5 |
-| Estimated / actual plan | Ctrl+L / Ctrl+M |
-| Show / hide the results pane | Ctrl+R |
-| Include Client Statistics | Shift+Alt+S |
-| Open file / save / save as (desktop app) | Ctrl+O / Ctrl+S / Ctrl+Shift+S |
-| Results to grid / text / file (SSMS: Ctrl+T for text, a browser shortcut) | Ctrl+D / Ctrl+Alt+T / Ctrl+Shift+F |
-| New query (SSMS: Ctrl+N, a browser shortcut) | Ctrl+Alt+N |
-| Comment / uncomment | Ctrl+K Ctrl+C / Ctrl+K Ctrl+U |
-| Upper / lower case | Ctrl+Shift+U / Ctrl+Shift+L |
-| Go to line | Ctrl+G |
-| Bookmarks: toggle / next / previous / clear (SSMS's Ctrl+K Ctrl+N belongs to the browser) | Ctrl+K Ctrl+K / F2, Ctrl+K Ctrl+N / Shift+F2, Ctrl+K Ctrl+P / Ctrl+K Ctrl+L |
-| List members (IntelliSense) | Ctrl+J, Ctrl+Space |
-| Find / replace (one panel) | Ctrl+F |
-| Refresh IntelliSense cache | Ctrl+Shift+R |
-| `sp_help` on the selected name (every object when nothing is selected) | Alt+F1 |
-| Cancel the running query | Alt+Pause |
-| Object Explorer / Details / Properties | F8 / F7 / F4 |
-| Change Connection: move the window's script to another open server | Ctrl+Alt+C |
-| Find object by name in every database (SSMS: Ctrl+T, a browser shortcut) | Ctrl+Alt+F |
-| Refresh the monitor / tree in front (never reloads the page) | F5 |
-| Workspace 1…9 (Connections, then the servers) | Alt+1 … Alt+9 |
-| Previous / next workspace | Ctrl+Alt+PageUp / Ctrl+Alt+PageDown |
-| Move along tabs / close the focused tab | ←/→, Home/End / Delete |
-| Results grid: change the cell in place / keep / cancel / next cell / NULL | F2 or double-click / Enter / Esc / Tab, Shift+Tab / Ctrl+0 |
-| Command palette (servers, windows and the shell's actions by name) | F1, Ctrl/Cmd+Shift+P (Firefox keeps Ctrl+Shift+P: use F1) |
+The keys are SSMS's; the [README](../README.md#shortcuts) lists them all and *Settings › Keyboard* shows them. A new command
+gets SSMS's key, and in a browser a stand-in when the browser keeps that key for itself. On a Mac Cmd takes the place of
+Ctrl. The menus there are in the menu bar of macOS; they show only keys with Cmd, because a key in that menu bar never
+reaches the page.
 
-In the desktop app SSMS's own keys work, and the stand-ins above too:
-
-| Action | Keys |
-|---|---|
-| New query | Ctrl+N |
-| Results to text; without a query window in front: find object | Ctrl+T |
-| Next / previous window | Ctrl+Tab / Ctrl+Shift+Tab |
-| Close the window in front | Ctrl+F4 |
-| `sp_who` / `sp_lock` | Ctrl+1 / Ctrl+2 |
-
-On a Mac Cmd takes the place of Ctrl. Different there: Cmd+W closes the window in front, Cmd+. stops a query, Ctrl+M (not
-Cmd) includes the actual plan, Cmd+, opens Settings. The menus are in the menu bar of macOS; they show only keys with Cmd,
-because a key in that menu bar never reaches the page.
-
-Browser-reserved shortcuts get documented alternatives. Browsers don't let a page take Ctrl+N, Ctrl+T, Ctrl+W,
-Ctrl+Tab or Ctrl+1…9, so SSMS's Ctrl+1 (`sp_who`) / Ctrl+2 (`sp_lock`) query shortcuts and Ctrl+F4 / Ctrl+Tab window
-keys aren't available: close a tab with its ✕ or Delete, switch windows with the tab strip or the command palette.
+Users can give every command of the menus keys of their own (Settings › Keyboard). Those go before the usual ones: a
+command that lists keys in a menu needs an `id` there, and nothing else has to know about them.
 
 ## Tokens & theming
 
@@ -93,4 +56,7 @@ Every text goes through `t!`, and the page must also work from right to left: [l
 
 - Every dialog that changes a server offers **Script** (new tab / clipboard) and **Run**.
 - Destructive actions on connections tagged *production* ask for confirmation.
-- Keyboard-only operation, ARIA tree/grid/tab patterns, visible focus.
+- Keyboard-only operation, ARIA tree/grid/tab patterns, visible focus. axe looks at every page in the browser tests
+  (`tests/e2e/specs/a11y.spec.ts`), with the contrast of each theme. A button's name for screen readers contains the
+  words it shows. Two rules are left out: `region` (the bars that resize panes stand between the landmarks) and
+  `target-size` (a check box is chosen with its whole line; with a finger, boxes are 24 px).

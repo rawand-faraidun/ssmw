@@ -7,7 +7,7 @@
 - [ ] `cargo xtask check` passes
 - [ ] Tests added or updated (unit / integration / e2e as relevant)
 - [ ] Every dialog that changes a server has **Script** and **Run**
-- [ ] Docs updated (user docs, `docs/configuration.md`, ADR) if behaviour or config changed
+- [ ] Docs updated (README, ADR) if behaviour or settings changed
 
 ## Screenshots
 
