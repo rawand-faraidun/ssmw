@@ -31,7 +31,8 @@ services:
       # Set it when you start this one; without it the SQL Server stops and says why.
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-}
     ports:
-      - "1433:1433"
+      # Only this machine; SSMW reaches it as `mssql`.
+      - "127.0.0.1:1433:1433"
     volumes:
       - mssql-data:/var/opt/mssql
 
