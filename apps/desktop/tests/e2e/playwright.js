@@ -690,7 +690,10 @@ const run = async () => {
 		if (error instanceof Skipped) await ask({ do: 'say', text: `-  ${title} (${error.message})` })
 		else {
 			state.failed += 1
-			await ask({ do: 'say', text: `✗  ${title}: ${error.message ?? error}\n${error.stack ?? ''}` })
+			const front = [...document.querySelectorAll('[role=dialog], [role=alertdialog], .tab-panel:not([hidden])')]
+			const text = front.map(e => squash(e.innerText).slice(0, 1000)).join('\n--\n')
+			const why = `${error.message ?? error}\n${error.stack ?? ''}\nbefore: ${trail.join('; ')}\nthe page says: ${text}`
+			await ask({ do: 'say', text: `✗  ${title}: ${why}` })
 		}
 	}
 	state.at += 1
