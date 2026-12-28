@@ -228,6 +228,13 @@ class Locator {
 	async fill(value) {
 		const input = await this.ready({ enabled: true })
 		input.focus()
+		// As if typed: the field says that it changed when it is left.
+		if (input.select && !/^(date|time|datetime-local|month|week|range|color)$/.test(input.type)) {
+			input.select()
+			if (value === '') document.execCommand('delete')
+			else document.execCommand('insertText', false, value)
+			if (input.value === value) return await turn()
+		}
 		const proto = Object.getPrototypeOf(input)
 		Object.getOwnPropertyDescriptor(proto, 'value').set.call(input, value)
 		input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -375,10 +382,21 @@ const keyboard = {
 			return letter.length === 1 ? letter.toUpperCase() : letter
 		})
 		// The key comes from the system: wait until the page had it. The menu bar of macOS keeps some for itself.
-		const had = new Promise(done => addEventListener('keyup', done, { once: true, capture: true }))
+		// Each key of it goes up again, the last one after what the others did; on a Mac only the last one says so.
+		let up = mac() ? 1 : names.length
+		const had = new Promise(done => {
+			const heard = () => {
+				up -= 1
+				if (up > 0) return
+				removeEventListener('keyup', heard, true)
+				done()
+			}
+			addEventListener('keyup', heard, true)
+			setTimeout(() => removeEventListener('keyup', heard, true), 5000)
+		})
 		did(names.join('+'))
 		await ask({ do: 'press', keys: names.join('+') })
-		await Promise.race([had, sleep(400)])
+		await Promise.race([had, sleep(mac() ? 400 : 5000)])
 		await sleep(20)
 	},
 	async type(text) {
@@ -667,7 +685,7 @@ const run = async () => {
 		if (error instanceof Skipped) await ask({ do: 'say', text: `-  ${title} (${error.message})` })
 		else {
 			state.failed += 1
-			await ask({ do: 'say', text: `✗  ${title}: ${error.message}\n${error.stack ?? ''}` })
+			await ask({ do: 'say', text: `✗  ${title}: ${error.message ?? error}\n${error.stack ?? ''}` })
 		}
 	}
 	state.at += 1

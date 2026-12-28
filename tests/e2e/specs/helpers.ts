@@ -183,8 +183,12 @@ export async function contextMenu(page: Page, on: Locator, ...path: string[]) {
 }
 
 export async function deleteServer(page: Page, name: string) {
-	await contextMenu(page, serverCard(page, name).first().getByRole('button', { name }).first(), 'Delete…')
+	const cards = serverCard(page, name)
+	const before = await cards.count()
+	await contextMenu(page, cards.first().getByRole('button', { name }).first(), 'Delete…')
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete server' }).click()
+	// The cards after it move: whoever deletes the next one has to find that where it stays.
+	if (before > 0) await expect(cards).toHaveCount(before - 1)
 }
 
 export async function disconnect(page: Page) {

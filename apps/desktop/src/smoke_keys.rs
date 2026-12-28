@@ -28,6 +28,7 @@ mod macos {
 			"D" => (2, "d"),
 			"E" => (14, "e"),
 			"F" => (3, "f"),
+			"G" => (5, "g"),
 			"K" => (40, "k"),
 			"L" => (37, "l"),
 			"M" => (46, "m"),
@@ -106,7 +107,17 @@ mod macos {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) async fn press(_window: &WebviewWindow, keys: &str) -> Result<(), String> {
+pub(crate) async fn press(window: &WebviewWindow, keys: &str) -> Result<(), String> {
+	// The window hears later than the display that it has the keyboard, and drops what comes before.
+	let find = ["search", "--onlyvisible", "--name", "^SSMW$", "windowfocus", "--sync"];
+	xdotool(find.map(str::to_owned).to_vec()).await?;
+	let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+	while !window.is_focused().map_err(|e| e.to_string())? {
+		if std::time::Instant::now() > end {
+			return Err("the window doesn't get the keyboard".to_owned());
+		}
+		tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+	}
 	let keys = keys
 		.replace("Cmd", "ctrl")
 		.replace("Ctrl", "ctrl")
@@ -126,20 +137,13 @@ pub(crate) async fn press(_window: &WebviewWindow, keys: &str) -> Result<(), Str
 	} else {
 		format!("{before}+{key}")
 	};
-	let run = move || {
-		std::process::Command::new("xdotool")
-			.args([
-				"search",
-				"--onlyvisible",
-				"--name",
-				"^SSMW$",
-				"windowfocus",
-				"--sync",
-				"key",
-				&keys,
-			])
-			.output()
-	};
+	// Without a window of its own the command presses the keys on the display, as a keyboard does.
+	xdotool(vec!["key".to_owned(), keys]).await
+}
+
+#[cfg(target_os = "linux")]
+async fn xdotool(command: Vec<String>) -> Result<(), String> {
+	let run = move || std::process::Command::new("xdotool").args(command).output();
 	let done = tauri::async_runtime::spawn_blocking(run)
 		.await
 		.map_err(|e| e.to_string())?
