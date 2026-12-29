@@ -562,12 +562,9 @@ pub(crate) async fn query(
 	body: Bytes,
 ) -> Result<Response, Refused> {
 	let (user, token) = caller(&state, &headers).await?;
-	let script: Script = serde_json::from_slice(&body).map_err(|e| {
-		Refused(
-			StatusCode::BAD_REQUEST,
-			format!("the body isn't the JSON this takes: {e}"),
-		)
-	})?;
+	// Read only now: for someone who isn't signed in nothing is parsed. The answer names the field that is wrong.
+	let axum::Json(script) =
+		axum::Json::<Script>::from_bytes(&body).map_err(|wrong| Refused(StatusCode::BAD_REQUEST, wrong.body_text()))?;
 	let batches = batches(&script)?;
 	let missing = |what: &str| Refused(StatusCode::NOT_FOUND, what.to_owned());
 	let home = state.catalog.home(&user).await?;
