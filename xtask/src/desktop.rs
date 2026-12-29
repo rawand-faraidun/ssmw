@@ -78,8 +78,22 @@ fn smoke(root: &Path) -> Result<()> {
 		};
 		app.run_within(SMOKE_TIME)
 	});
-	std::fs::remove_dir_all(&folder).with_context(|| format!("removing {}", folder.display()))?;
+	remove(&folder)?;
 	result
+}
+
+/// Deletes what a test wrote. On Windows the web view's own processes end a moment after the app and hold its files.
+fn remove(folder: &Path) -> Result<()> {
+	let mut tries = 20;
+	loop {
+		match std::fs::remove_dir_all(folder) {
+			Err(_) if tries > 0 => {
+				tries -= 1;
+				std::thread::sleep(Duration::from_millis(500));
+			}
+			done => return done.with_context(|| format!("removing {}", folder.display())),
+		}
+	}
 }
 
 /// The app with the feature that lets a script drive it.
@@ -165,7 +179,7 @@ fn e2e(root: &Path, rest: &[String]) -> Result<()> {
 			println!("{error}");
 			failed.push(name);
 		}
-		std::fs::remove_dir_all(&base).with_context(|| format!("removing {}", base.display()))?;
+		remove(&base)?;
 	}
 	anyhow::ensure!(failed.is_empty(), "failed: {}", failed.join(", "));
 	Ok(())
