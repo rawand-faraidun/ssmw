@@ -108,7 +108,8 @@ to another one, use *Export…* with a passphrase.
 ## Commands
 
 - `ssmw` / `ssmw serve` — run the server
-- `ssmw healthcheck` — exit 0 when the server answers `GET /healthz`
+- `ssmw healthcheck` — exit 0 when the server answers `GET /healthz`. On this computer any certificate will do; an
+  `https://` address elsewhere needs a valid one
 - `ssmw admin reset-password <user> [--enable] [--password-stdin]` — a new password for someone who can't sign in
   (for example the only administrator); `--enable` also re-enables a disabled account. Their sessions end.
 - `ssmw admin create-user <user> [--role reader|operator|admin] [--display-name <name>] [--password-stdin]`

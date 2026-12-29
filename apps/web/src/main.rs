@@ -170,10 +170,10 @@ async fn run_admin(args: AdminArgs) -> Result<String, String> {
 		}
 		AdminAction::RotateKey { .. } => unreachable!("handled above"),
 	};
-	let name = user.username.as_str();
 	if user.disabled {
-		eprintln!("{name} is disabled and can't sign in: add --enable to let them in again");
+		eprintln!("This user is disabled and can't sign in: add --enable to let them in again");
 	}
+	let name = user.username.as_str();
 	Ok(if made_up {
 		format!(
 			"{name}: password set to {} (shown once; change it in Settings → Account right after signing in)",
@@ -529,7 +529,8 @@ fn healthcheck(url: &str, https: bool) -> ExitCode {
 		let plain = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
 		plain.set_read_timeout(Some(Duration::from_secs(3)))?;
 		let mut stream: Box<dyn ReadWrite> = if https {
-			tls::to_own_server(plain)?
+			let host = authority.rsplit_once(':').map_or(authority, |(host, _)| host);
+			tls::to_server(host.trim_matches(['[', ']']), plain)?
 		} else {
 			Box::new(plain)
 		};

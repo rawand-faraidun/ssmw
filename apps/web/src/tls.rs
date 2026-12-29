@@ -2,7 +2,7 @@
 //! renewed certificate needs no restart.
 
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
@@ -136,14 +136,25 @@ async fn accept(
 	}
 }
 
-/// Asks this computer's own SSMW whether it answers: whose certificate it has makes no difference to that.
-pub(crate) fn to_own_server(stream: std::net::TcpStream) -> io::Result<Box<dyn crate::ReadWrite>> {
+/// HTTPS for the health check. It asks this computer's own SSMW, whose certificate names the address that people open
+/// and may be one that signed itself: no certificate is asked for there. A server anywhere else needs a valid one.
+pub(crate) fn to_server(host: &str, stream: std::net::TcpStream) -> io::Result<Box<dyn crate::ReadWrite>> {
+	let here = stays_here(stream.local_addr()?.ip(), stream.peer_addr()?.ip());
+	connect(host, stream, here)
+}
+
+/// Whether a connection between these two never leaves this computer.
+fn stays_here(from: IpAddr, to: IpAddr) -> bool {
+	to.to_canonical().is_loopback() || from == to
+}
+
+fn connect(host: &str, stream: std::net::TcpStream, here: bool) -> io::Result<Box<dyn crate::ReadWrite>> {
 	let connector = native_tls::TlsConnector::builder()
-		.danger_accept_invalid_certs(true)
-		.danger_accept_invalid_hostnames(true)
+		.danger_accept_invalid_certs(here)
+		.danger_accept_invalid_hostnames(here)
 		.build()
 		.map_err(io::Error::other)?;
-	let stream = connector.connect("localhost", stream).map_err(io::Error::other)?;
+	let stream = connector.connect(host, stream).map_err(io::Error::other)?;
 	Ok(Box::new(stream))
 }
 
@@ -261,6 +272,41 @@ mod tests {
 		}
 		assert_ne!(now, first, "the renewed one is shown");
 		let _ = std::fs::remove_dir_all(files.key.parent().expect("folder"));
+	}
+
+	#[tokio::test]
+	async fn the_health_check_takes_any_certificate_on_this_computer_only() {
+		let files = files("health");
+		if !make(&files, &["-newkey", "rsa:2048"]) {
+			return;
+		}
+		let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+		let addr = listener.local_addr().expect("address");
+		let mut tls = TlsListener::new(listener, files.clone()).expect("fits");
+		tokio::spawn(async move {
+			loop {
+				tls.accept().await;
+			}
+		});
+		let plain = move || std::net::TcpStream::connect(addr).expect("connect");
+		let (own, elsewhere) = tokio::task::spawn_blocking(move || {
+			(
+				to_server("127.0.0.1", plain()).map(drop),
+				connect("localhost", plain(), false).map(drop),
+			)
+		})
+		.await
+		.expect("asked");
+		assert!(own.is_ok(), "{own:?}");
+		assert!(elsewhere.is_err(), "a certificate that signed itself is refused");
+		let _ = std::fs::remove_dir_all(files.key.parent().expect("folder"));
+
+		let ip = |text: &str| text.parse::<IpAddr>().expect("address");
+		assert!(stays_here(ip("127.0.0.1"), ip("127.0.0.2")));
+		assert!(stays_here(ip("::1"), ip("::1")));
+		assert!(stays_here(ip("::ffff:127.0.0.1"), ip("::ffff:127.0.0.1")));
+		assert!(stays_here(ip("192.168.1.5"), ip("192.168.1.5")));
+		assert!(!stays_here(ip("192.168.1.5"), ip("192.168.1.6")));
 	}
 
 	#[tokio::test]
