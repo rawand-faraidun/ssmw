@@ -26,6 +26,7 @@ Linux). Both have the same screens. The
 
 Good to know:
 
+- This is a beta: until version 1.0 settings and data may change. The Windows app has been tried the least so far
 - Tested with SQL Server 2017, 2019, 2022 and 2025. SQL Server 2016 and Azure SQL are written for, but not tested yet
 - The installers of the app aren't signed by Apple or Microsoft: the guide says what to do about the warning
 - What SSMW doesn't do is listed in the guide under *Limits*

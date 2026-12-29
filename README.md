@@ -107,6 +107,8 @@ Everything SSMW does, page by page. *Help › User guide* in SSMW opens it too.
 
 ## Good to know
 
+- **Beta**: until version 1.0 settings and data may change; a new version takes older data along. The Windows app has been tried
+  the least so far. What doesn't work is good to know: [tell us](https://github.com/rawand-faraidun/ssmw/issues).
 - **Tested** with SQL Server 2017, 2019, 2022 and 2025. SQL Server 2016 and Azure SQL are written for, but not tested yet.
 - **Not in SSMW**: Maintenance Plans, Policy-Based Management, setting up replication and availability groups, BACPAC files, and
   [a few more](docs/guide/limits.md).
