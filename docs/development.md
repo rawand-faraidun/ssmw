@@ -128,6 +128,16 @@ The app's icon is `assets/app-icon.svg`, and `assets/app-icon-macos.svg` with th
 `cargo tauri icon <file> -o <folder>` turns them into `apps/desktop/icons`: `icon.icns` from the second, the rest from
 the first.
 
+## Documents
+
+`README.md` is the front page, `docs/guide/` the user guide: a page for each area, listed in `docs/guide/README.md`. A change
+that people see is written there too. `cargo xtask docs-check` (part of `check`) finds links that lead nowhere and pages
+that the list doesn't name.
+
+The wiki on GitHub is a copy of the guide. When the guide changes on `main`, `.github/workflows/wiki.yml` writes it again with
+`cargo xtask wiki <dir>`; what somebody changes in the wiki itself is lost. A new repository needs a first page saved by
+hand in its *Wiki* tab: before that there is nothing to write to, and the workflow says so.
+
 ## Tests
 
 - Unit tests live next to the code; `cargo nextest run --workspace`. `cargo xtask wasm-tests` runs those of the crates
@@ -140,7 +150,7 @@ the first.
   image, in Chromium and in WebKit (a fresh SSMW for each: settings are kept on the server). `tests/e2e/run.sh` runs them against any SSMW; its first lines say what to set.
   `tests/e2e/modes.sh` tests what needs an SSMW started in another way, with an image that is there: the first
   administrator, a sign-in proxy, read-only.
-- `tests/e2e/pictures/run.sh [image]` makes the README's pictures again, in light and dark, with a SQL Server of its own
+- `tests/e2e/pictures/run.sh [image]` makes the pictures of the README and the user guide again, in light and dark, with a SQL Server of its own
   and the example databases in `shop.sql`.
 - Sign-in with a Kerberos ticket: `tests/kerberos/run.sh` makes a small domain with a SQL Server in it, in Docker, and
   runs `crates/ssmw-adapter-mssql/tests/own_user.rs` there. With `SSMW_TEST_KERBEROS_SERVER` set (the script does), the

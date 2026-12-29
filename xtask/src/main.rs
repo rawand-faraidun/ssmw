@@ -5,6 +5,7 @@
 mod arch;
 mod desktop;
 mod desktop_update;
+mod docs;
 mod icons;
 mod locales;
 mod npm;
@@ -31,6 +32,8 @@ cargo xtask <command>
   icons <dir>       write icons.css from an unpacked lucide-static package
   plan-icons        write plan-icons.css (SSMW's own plan operator icons)
   locales           add new texts to the language files, drop gone ones
+  docs-check        find links of the documents that lead nowhere
+  wiki <dir>        write the user guide (docs/guide) as the pages of the GitHub wiki
   size-check [--report]  compare built web assets with size-budget.toml
   ui                build the editor island and the wasm app (release) into apps/ui/dist
   wasm [--release]  build the wasm app into apps/ui/pkg (trunk's pre-build hook; default: $TRUNK_PROFILE)
@@ -76,6 +79,8 @@ fn main() -> Result<()> {
 		Some("icons") => icons::write(&root, args.get(1)),
 		Some("plan-icons") => plan_icons::write(&root),
 		Some("locales") => locales::run(&root, true),
+		Some("docs-check") => docs::check(&root),
+		Some("wiki") => docs::wiki(&root, args.get(1)),
 		Some("size-check") => size::check(&root, flag("--report")),
 		Some("ui") => ui(),
 		Some("stamp") => wasm::stamp(),
@@ -183,6 +188,7 @@ fn check(root: &Path, fast: bool) -> Result<()> {
 	gate("typos", Cmd::new("typos").run());
 	gate("arch-check", arch::check(root));
 	gate("locales", locales::run(root, false));
+	gate("docs", docs::check(root));
 	gate(
 		"clippy",
 		Cmd::new("cargo")

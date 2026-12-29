@@ -1,0 +1,54 @@
+name: Wiki
+
+# The wiki is a copy of the user guide (docs/guide), made again when the guide on main changes. Somebody has to save a
+# first page in the repository's Wiki tab once: until then GitHub has no wiki to write to.
+on:
+  push:
+    branches: [main]
+    paths: ["docs/guide/**", "xtask/src/docs.rs", .github/workflows/wiki.yml]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  wiki:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the wiki is a repository beside this one, with the same rights
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Make the pages
+        run: cargo xtask wiki "$RUNNER_TEMP/pages"
+      - name: Write them into the wiki
+        if: github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ github.token }}
+          WIKI: ${{ github.server_url }}/${{ github.repository }}.wiki.git
+        run: |
+          login=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$login"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Basic $login"
+          if ! git clone --quiet --depth 1 "$WIKI" "$RUNNER_TEMP/wiki"; then
+            echo "::warning::There is no wiki yet. Save a first page in the Wiki tab, then run this workflow again."
+            exit 0
+          fi
+          cd "$RUNNER_TEMP/wiki"
+          git rm --quiet -r --ignore-unmatch .
+          cp "$RUNNER_TEMP"/pages/*.md .
+          git add --all
+          if git diff --cached --quiet; then
+            echo "Nothing has changed."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "docs: the user guide of ${GITHUB_SHA:0:7}"
+          git push --quiet origin HEAD

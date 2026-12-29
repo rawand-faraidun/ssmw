@@ -34,7 +34,8 @@ Mac itself is for the macOS app: `cargo xtask desktop …`.
   `ssmw-progress`) and run `build/tools/status.sh`: it lists the next steps. Keep going until it prints READY.
 - Don't ask the owner questions and don't wait for them: decide, write it down, go on. What only they can do (accounts, keys,
   money, pushing, installing on their Mac) is marked ⏸ with a note, and the work goes on around it.
-- First release: v0.1.0, after all milestones. No website: the README documents everything.
+- First release: v0.1.0, after all milestones. No website: `docs/guide/` documents everything, page by page; the
+  README is its short front page, and the GitHub wiki is made from it (`cargo xtask wiki`, `wiki.yml`). Edit only the guide.
 - New feature → skill `ssmw-feature-slice`. SQL that SSMW sends → `ssmw-catalog-queries`. Axum / Leptos →
   `ssmw-web-stack`. Desktop → `ssmw-desktop`. Sizes → `ssmw-size-budget`.
 - Verify before claiming done. Reviews: `security-reviewer` (sign-in, credentials, files, network, local server, updates),
