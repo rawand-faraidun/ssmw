@@ -4216,6 +4216,7 @@ async fn database_tasks_rename_offline_shrink_detach_attach_and_delete() {
 			async_stats: false,
 			access: ssmw_domain::database::UserAccess::Multi,
 			snapshot: false,
+			enters: true,
 		};
 		database_task_script(name, &task, &ctx).expect("script")
 	};
@@ -4316,11 +4317,88 @@ async fn database_tasks_rename_offline_shrink_detach_attach_and_delete() {
 	s.close().await;
 }
 
+/// From `master`, a connection that waits while the database becomes single-user is in it before the next statement, and
+/// the rename fails with error 924.
 #[tokio::test]
+async fn a_database_in_use_is_renamed() {
+	use ssmw_domain::database::{DatabaseTask, UserAccess};
+	use ssmw_domain::server::Engine;
+	use ssmw_scripting::database::{TaskContext, database_task_script};
+	let _databases = support::turn(support::Turn::ClosesConnections).await;
+	let mut s = session!();
+	let stamp = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.expect("time")
+		.as_nanos();
+	let names = [format!("ssmw_busy_{stamp}"), format!("ssmw_busy_{stamp}_2")];
+	s.query(&format!("CREATE DATABASE [{}];", names[0]), &[], 0)
+		.await
+		.expect("database");
+	let others: Vec<_> = (0..4)
+		.map(|_| {
+			let names = names.clone();
+			tokio::spawn(async move {
+				loop {
+					let Some(mut other) = sa().await else { return };
+					// Until the connection is closed by a rename.
+					while other.query("SELECT 1;", &[], 0).await.is_ok() {
+						for name in &names {
+							let _ = other
+								.query(&format!("USE [{name}]; SELECT COUNT(*) FROM sys.objects;"), &[], 0)
+								.await;
+						}
+						tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+					}
+				}
+			})
+		})
+		.collect();
+	let ctx = TaskContext {
+		engine: Engine::SqlServer,
+		online: true,
+		async_stats: false,
+		access: UserAccess::Multi,
+		snapshot: false,
+		enters: true,
+	};
+	let mut results = Vec::new();
+	for turn in 0..4 {
+		let task = DatabaseTask::Rename {
+			to: names[(turn + 1) % 2].clone(),
+			close_connections: true,
+		};
+		let (sql, _) = database_task_script(&names[turn % 2], &task, &ctx).expect("script");
+		results.push(s.query(&sql, &[], 0).await.map(|_| ()));
+		if results.last().is_some_and(Result::is_err) {
+			break;
+		}
+	}
+	for other in &others {
+		other.abort();
+	}
+	for name in &names {
+		let _ = s
+			.query(
+				&format!(
+					"IF DB_ID(N'{name}') IS NOT NULL\nBEGIN\n\tALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK \
+					 IMMEDIATE;\n\tDROP DATABASE [{name}];\nEND;"
+				),
+				&[],
+				0,
+			)
+			.await;
+	}
+	assert!(results.iter().all(Result::is_ok), "{results:?}");
+	s.close().await;
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines, reason = "every kind of change on one database, in turn")]
 async fn database_files_and_filegroups_grow_add_rename_and_remove() {
 	use ssmw_application::ports::ServerManagement;
 	use ssmw_domain::database::{AddedFile, FileChange, FilegroupChange, FilesChange, Growth, MaxSize};
 	use ssmw_scripting::database::files_script;
+	let _databases = support::turn(support::Turn::ClosesConnections).await;
 	let mut s = session!();
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
@@ -4379,6 +4457,43 @@ async fn database_files_and_filegroups_grow_add_rename_and_remove() {
 	let primary = props.files.iter().find(|f| f.file_id == 1).expect("primary");
 	assert_eq!((primary.size_mb.as_str(), primary.growth), ("64.00", 32));
 	assert_eq!(primary.max_size_mb.as_deref(), Some("1024.00"));
+
+	let locked = |name: &str, read_only: bool| FilesChange {
+		database: db.clone(),
+		filegroups: vec![FilegroupChange {
+			name: name.into(),
+			read_only: Some(read_only),
+			..FilegroupChange::default()
+		}],
+		close_connections: true,
+		access: ssmw_domain::database::UserAccess::Restricted,
+		..FilesChange::default()
+	};
+	let mut other = sa().await.expect("another connection");
+	for read_only in [true, false] {
+		other
+			.query(&format!("USE [{db}];"), &[], 0)
+			.await
+			.expect("in the database");
+		s.query(&files_script(&locked("Archive", read_only)).expect("script"), &[], 0)
+			.await
+			.expect("a filegroup needs the database alone");
+		assert_eq!(s.database(), "master", "back where it was");
+		other = sa().await.expect("the other one was closed");
+		let props = MssqlBrowser.database_properties(&mut *s, &db).await.expect("again");
+		let group = props.filegroups.iter().find(|g| g.name == "Archive").expect("Archive");
+		assert_eq!(group.read_only, read_only);
+		assert_eq!(props.options.access, ssmw_domain::database::UserAccess::Restricted);
+	}
+	s.query(&files_script(&locked("nowhere", true)).expect("script"), &[], 0)
+		.await
+		.expect_err("no such filegroup");
+	let props = MssqlBrowser.database_properties(&mut *s, &db).await.expect("again");
+	assert_eq!(
+		props.options.access,
+		ssmw_domain::database::UserAccess::Restricted,
+		"not left to one connection"
+	);
 
 	let remove = FilesChange {
 		database: db.clone(),
@@ -5010,6 +5125,8 @@ async fn an_extended_events_session_round_trips_and_its_events_are_read() {
 	use ssmw_application::ports::ServerDiagnostics;
 	use ssmw_domain::xevents::{XeRead, XeTarget, XeTemplate};
 	use ssmw_scripting::xevents::{xe_alter_script, xe_create_script, xe_drop_script};
+	// Connections that are thrown out get errors, which would push this test's own out of the ring buffer.
+	let _databases = support::turn(support::Turn::ReadsDatabases).await;
 	let mut s = session!();
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
@@ -5105,14 +5222,20 @@ async fn an_extended_events_session_round_trips_and_its_events_are_read() {
 		buffer: Some(("/var/opt/mssql/log/ssmw_gone_0_1.xel".into(), 1024)),
 		skip: 0,
 	};
-	let restarted = MssqlBrowser
+	let mut batch = MssqlBrowser
 		.xe_read(&mut *s, name, &XeRead::EventFile { after: gone })
 		.await
 		.expect("restarted");
-	assert!(
-		restarted.restarted && found(&restarted.events),
-		"read again from the start"
-	);
+	assert!(batch.restarted, "it says that it starts again");
+	// Files of earlier runs are still there: this run's error can be some pages on.
+	while !found(&batch.events) && batch.more {
+		let after = batch.after;
+		batch = MssqlBrowser
+			.xe_read(&mut *s, name, &XeRead::EventFile { after })
+			.await
+			.expect("the next page");
+	}
+	assert!(found(&batch.events), "read again from the start");
 	// Changed while running: an action out, the ring buffer out, more memory (stops and starts it).
 	let mut changed = read.clone();
 	changed.events[0].actions.retain(|a| a != "sqlserver.username");

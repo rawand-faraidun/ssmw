@@ -196,6 +196,8 @@ pub(crate) fn DatabaseTaskView(connection: ConnectionId, database: String, kind:
 			async_stats: p.options.auto_update_stats_async,
 			access: p.options.access,
 			snapshot: p.snapshot_of.is_some(),
+			// Every database has a filegroup: none was read where this login can't go.
+			enters: !p.filegroups.is_empty(),
 		};
 		database_task_script(&p.name, &task, &ctx).ok()
 	};

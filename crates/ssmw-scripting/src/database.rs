@@ -405,18 +405,22 @@ fn max_clause(max: MaxSize) -> String {
 	}
 }
 
-/// `statements` with the database to itself when `change` closes connections: single-user, then back to its access.
+/// `statements` with the database to itself when `change` closes connections: single-user, then back to its access,
+/// also when one of them fails. Its filegroups were read in it, so this login may go into it.
 fn with_database_to_itself(out: &mut String, db: &str, change: &FilesChange, statements: &str) {
 	if statements.is_empty() {
 		return;
 	}
 	if change.close_connections && change.access != UserAccess::Single {
-		let _ = writeln!(out, "ALTER DATABASE {db} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;");
-		out.push_str(statements);
-		let _ = writeln!(
-			out,
-			"ALTER DATABASE {db} SET {} WITH ROLLBACK IMMEDIATE;",
+		let back = format!(
+			"ALTER DATABASE {db} SET {} WITH ROLLBACK IMMEDIATE;\n{LEAVE}",
 			change.access.keyword()
+		);
+		enter(out, db);
+		let _ = write!(
+			out,
+			"ALTER DATABASE {db} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;\nBEGIN TRY\n{statements}END TRY\nBEGIN \
+			 CATCH\n{back}THROW;\nEND CATCH;\n{back}"
 		);
 	} else {
 		out.push_str(statements);
@@ -549,6 +553,7 @@ pub fn files_script(change: &FilesChange) -> Result<String, QuoteError> {
 
 /// What a task's script needs to know about the database as it is now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools, reason = "independent facts about one database")]
 pub struct TaskContext {
 	pub engine: Engine,
 	pub online: bool,
@@ -559,6 +564,8 @@ pub struct TaskContext {
 	pub access: UserAccess,
 	/// A database snapshot (it can't go single-user).
 	pub snapshot: bool,
+	/// This login may go into it: a script with `USE` of a database it can't enter doesn't even start.
+	pub enters: bool,
 }
 
 impl TaskContext {
@@ -585,12 +592,40 @@ fn restore(out: &mut String, name: &str, ctx: &TaskContext) {
 	}
 }
 
+/// [`restore`] after a rename. SQL Server lets go of the database for a moment while it changes the name, and another
+/// connection can take the one place: this tries for ten seconds, so the database isn't left single-user.
+fn restore_renamed(out: &mut String, name: &str, ctx: &TaskContext) {
+	let mut back = String::new();
+	restore(&mut back, name, ctx);
+	if back.is_empty() {
+		return;
+	}
+	let _ = write!(
+		out,
+		"DECLARE @tries int = 0;\nWHILE @tries < 40\nBEGIN TRY\n{back}SET @tries = 40;\nEND TRY\nBEGIN CATCH\nSET @tries += \
+		 1;\nIF @tries = 40\n\tTHROW;\nWAITFOR DELAY '00:00:00.250';\nEND CATCH;\n"
+	);
+}
+
+/// Goes into the database before it becomes single-user: from `master`, a connection that was waiting to get in is
+/// faster than the next statement and takes the one place. Ends with [`LEAVE`].
+fn enter(out: &mut String, name: &str) {
+	let _ = writeln!(out, "SET DEADLOCK_PRIORITY HIGH;\nUSE {name};");
+}
+
+/// Back to where the script started.
+const LEAVE: &str = "USE [master];\nSET DEADLOCK_PRIORITY NORMAL;\n";
+
 /// `body` with the database to itself: asynchronous statistics off, `SET SINGLE_USER WITH ROLLBACK IMMEDIATE`, and
-/// `body` in a TRY that puts the database back if it fails; just `body` when connections aren't closed.
-fn exclusively(out: &mut String, name: &str, close: bool, ctx: &TaskContext, body: &str) {
+/// `body` in a TRY that puts the database back if it fails; just `body` when connections aren't closed. With `inside`,
+/// for a body that works in the database, the script goes into it first; the caller adds [`LEAVE`] at the end.
+fn exclusively(out: &mut String, name: &str, close: bool, inside: bool, ctx: &TaskContext, body: &str) {
 	if !close {
 		out.push_str(body);
 		return;
+	}
+	if inside {
+		enter(out, name);
 	}
 	if ctx.async_stats {
 		let _ = writeln!(out, "ALTER DATABASE {name} SET AUTO_UPDATE_STATISTICS_ASYNC OFF;");
@@ -600,6 +635,9 @@ fn exclusively(out: &mut String, name: &str, close: bool, ctx: &TaskContext, bod
 		"ALTER DATABASE {name} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;\nBEGIN TRY\n{body}END TRY\nBEGIN CATCH\n"
 	);
 	restore(out, name, ctx);
+	if inside {
+		out.push_str(LEAVE);
+	}
 	out.push_str("THROW;\nEND CATCH;\n");
 }
 
@@ -632,11 +670,15 @@ pub fn database_task_script(
 				&mut out,
 				&name,
 				close,
+				ctx.enters,
 				ctx,
 				&format!("ALTER DATABASE {name} MODIFY NAME = {to};\n"),
 			);
 			if close {
-				restore(&mut out, &to, ctx);
+				restore_renamed(&mut out, &to, ctx);
+				if ctx.enters {
+					out.push_str(LEAVE);
+				}
 			}
 		}
 		DatabaseTask::Delete {
@@ -649,7 +691,7 @@ pub fn database_task_script(
 				return Ok((out, None));
 			}
 			let close = *close_connections && ctx.can_close();
-			exclusively(&mut out, &name, close, ctx, &format!("DROP DATABASE {name};\n"));
+			exclusively(&mut out, &name, close, false, ctx, &format!("DROP DATABASE {name};\n"));
 			// After the drop, so a refused drop keeps the history; only where this login may (sysadmin by default).
 			if *delete_history && ctx.engine == Engine::SqlServer {
 				let _ = writeln!(
@@ -684,7 +726,7 @@ pub fn database_task_script(
 				quote_string(database),
 				if *update_statistics { "false" } else { "true" }
 			);
-			exclusively(&mut out, &name, close, ctx, &body);
+			exclusively(&mut out, &name, close, false, ctx, &body);
 		}
 	}
 	Ok((out, run_in))
@@ -838,6 +880,30 @@ mod tests {
 		);
 	}
 	#[test]
+	fn a_rename_goes_only_into_a_database_this_login_can_enter() {
+		let rename = DatabaseTask::Rename {
+			to: "b".into(),
+			close_connections: true,
+		};
+		let script = |enters: bool| {
+			let ctx = TaskContext {
+				engine: Engine::SqlServer,
+				online: true,
+				async_stats: false,
+				access: UserAccess::Multi,
+				snapshot: false,
+				enters,
+			};
+			database_task_script("a", &rename, &ctx).expect("script").0
+		};
+		assert!(script(true).contains("USE [a];"));
+		assert!(
+			!script(false).contains("USE "),
+			"with a USE of a database it can't enter, the script wouldn't even start"
+		);
+	}
+	#[test]
+	#[allow(clippy::too_many_lines, reason = "every task with its script")]
 	fn database_tasks_script_like_ssms_but_safer() {
 		use ssmw_domain::database::{AttachDatabase, DatabaseTask, ShrinkFile};
 		let ctx = TaskContext {
@@ -846,6 +912,7 @@ mod tests {
 			async_stats: true,
 			access: UserAccess::Restricted,
 			snapshot: false,
+			enters: true,
 		};
 		let script = |task: &DatabaseTask, ctx: &TaskContext| database_task_script("Sh]o'p", task, ctx).expect("script");
 		assert_eq!(
@@ -867,11 +934,14 @@ mod tests {
 				&ctx
 			)
 			.0,
-			"ALTER DATABASE [Sh]]o'p] SET AUTO_UPDATE_STATISTICS_ASYNC OFF;\nALTER DATABASE [Sh]]o'p] SET SINGLE_USER WITH \
-			 ROLLBACK IMMEDIATE;\nBEGIN TRY\nALTER DATABASE [Sh]]o'p] MODIFY NAME = [New]]];\nEND TRY\nBEGIN CATCH\nALTER \
-			 DATABASE [Sh]]o'p] SET RESTRICTED_USER WITH ROLLBACK IMMEDIATE;\nALTER DATABASE [Sh]]o'p] SET \
-			 AUTO_UPDATE_STATISTICS_ASYNC ON;\nTHROW;\nEND CATCH;\nALTER DATABASE [New]]] SET RESTRICTED_USER WITH ROLLBACK \
-			 IMMEDIATE;\nALTER DATABASE [New]]] SET AUTO_UPDATE_STATISTICS_ASYNC ON;\n",
+			"SET DEADLOCK_PRIORITY HIGH;\nUSE [Sh]]o'p];\nALTER DATABASE [Sh]]o'p] SET AUTO_UPDATE_STATISTICS_ASYNC \
+			 OFF;\nALTER DATABASE [Sh]]o'p] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;\nBEGIN TRY\nALTER DATABASE \
+			 [Sh]]o'p] MODIFY NAME = [New]]];\nEND TRY\nBEGIN CATCH\nALTER DATABASE [Sh]]o'p] SET RESTRICTED_USER WITH \
+			 ROLLBACK IMMEDIATE;\nALTER DATABASE [Sh]]o'p] SET AUTO_UPDATE_STATISTICS_ASYNC ON;\nUSE [master];\nSET \
+			 DEADLOCK_PRIORITY NORMAL;\nTHROW;\nEND CATCH;\nDECLARE @tries int = 0;\nWHILE @tries < 40\nBEGIN TRY\nALTER \
+			 DATABASE [New]]] SET RESTRICTED_USER WITH ROLLBACK IMMEDIATE;\nALTER DATABASE [New]]] SET \
+			 AUTO_UPDATE_STATISTICS_ASYNC ON;\nSET @tries = 40;\nEND TRY\nBEGIN CATCH\nSET @tries += 1;\nIF @tries = \
+			 40\n\tTHROW;\nWAITFOR DELAY '00:00:00.250';\nEND CATCH;\nUSE [master];\nSET DEADLOCK_PRIORITY NORMAL;\n",
 			"back as it was, not opened to everyone"
 		);
 		let delete = DatabaseTask::Delete {
@@ -1054,5 +1124,23 @@ mod tests {
 			 DATABASE [Sh]]op] REMOVE FILEGROUP [Gone];\n"
 		);
 		assert_eq!(files_script(&FilesChange::default()).expect("nothing"), "");
+		let locked = FilesChange {
+			database: "d".into(),
+			filegroups: vec![FilegroupChange {
+				name: "Archive".into(),
+				read_only: Some(true),
+				..FilegroupChange::default()
+			}],
+			close_connections: true,
+			..FilesChange::default()
+		};
+		assert_eq!(
+			files_script(&locked).expect("script"),
+			"SET XACT_ABORT ON;\nSET DEADLOCK_PRIORITY HIGH;\nUSE [d];\nALTER DATABASE [d] SET SINGLE_USER WITH ROLLBACK \
+			 IMMEDIATE;\nBEGIN TRY\nALTER DATABASE [d] MODIFY FILEGROUP [Archive] READ_ONLY;\nEND TRY\nBEGIN CATCH\n\
+			 ALTER DATABASE [d] SET MULTI_USER WITH ROLLBACK IMMEDIATE;\nUSE [master];\nSET DEADLOCK_PRIORITY NORMAL;\n\
+			 THROW;\nEND CATCH;\nALTER DATABASE [d] SET MULTI_USER WITH ROLLBACK IMMEDIATE;\nUSE [master];\nSET \
+			 DEADLOCK_PRIORITY NORMAL;\n"
+		);
 	}
 }

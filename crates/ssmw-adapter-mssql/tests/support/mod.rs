@@ -15,7 +15,7 @@ pub(crate) enum Turn {
 	Configuration,
 	/// Ends every connection to a database: also those of a test that reads all databases just then.
 	ClosesConnections,
-	/// Reads all databases.
+	/// Reads all databases, or the errors of the whole server.
 	ReadsDatabases,
 	/// Makes and drops tables or views in `SsmwFixtures`.
 	ChangesFixtures,
