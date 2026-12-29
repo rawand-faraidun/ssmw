@@ -67,4 +67,5 @@ jobs:
           SSMW_TEST_SQL_SERVER: localhost,1433
           SSMW_TEST_MEMORY_OPTIMIZED: "1"
         # Tests that need SQL Server read SSMW_TEST_SQL_SERVER and skip themselves when it is unset.
-        run: cargo nextest run --workspace --locked --no-tests=pass
+        # The desktop app has none of them, and needs the libraries of the web view to be compiled.
+        run: cargo nextest run --workspace --exclude ssmw-desktop --locked --no-tests=pass
