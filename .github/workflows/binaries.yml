@@ -67,7 +67,8 @@ jobs:
         include:
           - { os: ubuntu-latest, name: linux-x86_64, target: x86_64-unknown-linux-musl, zig: true }
           - { os: ubuntu-latest, name: linux-aarch64, target: aarch64-unknown-linux-musl, zig: true }
-          - { os: macos-latest, name: macos-universal, target: universal2-apple-darwin, zig: true }
+          # An Intel Mac: GitHub often has no ARM one free, and a release waits for this job.
+          - { os: macos-15-intel, name: macos-universal, target: universal2-apple-darwin, zig: true }
           - { os: windows-latest, name: windows-x86_64, target: x86_64-pc-windows-msvc, zig: false }
     env:
       # The server and the web UI it embeds must carry the same build id (the handshake compares them).
