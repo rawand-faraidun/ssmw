@@ -1,5 +1,5 @@
 //! Command line and environment configuration. Every setting is a `SSMW_*` environment variable;
-//! The README's *Settings* documents them and must stay in sync with this file.
+//! docs/guide/settings.md documents them and must stay in sync with this file.
 
 use std::net::SocketAddr;
 

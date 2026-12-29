@@ -24,4 +24,4 @@ Until 1.0, only the latest release receives security fixes.
 - Restrict which SQL Servers it may reach with `SSMW_ALLOWED_TARGETS`.
 - Back up `/data` including the vault key; without it saved passwords can't be decrypted.
 
-See the [README](README.md#security), the [design](docs/security.md) and the [threat model](docs/threat-model.md).
+See the [user guide](docs/guide/security.md), the [design](docs/security.md) and the [threat model](docs/threat-model.md).

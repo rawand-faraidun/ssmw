@@ -8,8 +8,8 @@ After 0.1.0 the entries are made from the commit messages by release-plz.
 
 The first release: SQL Server Management Workbench, to manage Microsoft SQL Server and Azure SQL on any system. It comes
 as a **web version** (a container image of about 20 MB, or one program file) and as a **desktop app** (macOS, Windows,
-Linux). Both have the same screens. The [README](https://github.com/rawand-faraidun/ssmw/blob/v0.1.0/README.md) documents
-all of it.
+Linux). Both have the same screens. The
+[user guide](https://github.com/rawand-faraidun/ssmw/blob/v0.1.0/docs/guide/README.md) documents all of it.
 
 - **Servers**: saved servers with several logins each, folders, export and import; SQL Server logins, Microsoft Entra, and
   in the app your Windows account
@@ -27,5 +27,5 @@ all of it.
 Good to know:
 
 - Tested with SQL Server 2017, 2019, 2022 and 2025. SQL Server 2016 and Azure SQL are written for, but not tested yet
-- The installers of the app aren't signed by Apple or Microsoft: the README says what to do about the warning
-- What SSMW doesn't do is listed in the README under *Limits*
+- The installers of the app aren't signed by Apple or Microsoft: the guide says what to do about the warning
+- What SSMW doesn't do is listed in the guide under *Limits*

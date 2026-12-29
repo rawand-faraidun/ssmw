@@ -1,5 +1,5 @@
 # Example deployment: SSMW plus (optionally) a SQL Server to try it with. To download and upload its backup files from
-# the browser, share a folder between the two: "Backup shares" in the README.
+# the browser, share a folder between the two: docs/guide/hosting.md, "Backup shares".
 # docker compose -f docker/compose.yml up -d
 name: ssmw
 

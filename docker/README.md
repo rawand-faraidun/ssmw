@@ -17,8 +17,11 @@ Open <http://localhost:8080>. Sign-in is off by default (keep the port on `127.0
 - Signed with cosign (keyless) and shipped with SBOM and provenance attestations.
 - Data (SQLite store, vault key) lives in `/data` — back it up.
 
-Everything else is in the [README](https://github.com/rawand-faraidun/ssmw#contents): first steps, each feature,
-[settings](https://github.com/rawand-faraidun/ssmw#settings), HTTPS, accounts, security. The same SSMW is also a
-[desktop app](https://github.com/rawand-faraidun/ssmw#the-desktop-app) for macOS, Windows and Linux.
+Everything else is in the [user guide](https://github.com/rawand-faraidun/ssmw/blob/main/docs/guide/README.md): first steps,
+each feature, [settings](https://github.com/rawand-faraidun/ssmw/blob/main/docs/guide/settings.md),
+[HTTPS and sign-in](https://github.com/rawand-faraidun/ssmw/blob/main/docs/guide/hosting.md),
+[security](https://github.com/rawand-faraidun/ssmw/blob/main/docs/guide/security.md). The same SSMW is also a
+[desktop app](https://github.com/rawand-faraidun/ssmw/blob/main/docs/guide/install.md#the-desktop-app) for macOS, Windows
+and Linux.
 
 SSMW is not affiliated with Microsoft. "SQL Server" and "Azure" are trademarks of Microsoft Corporation.

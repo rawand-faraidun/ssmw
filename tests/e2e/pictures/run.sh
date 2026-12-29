@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the README's pictures (docs/images) again: tests/e2e/pictures/run.sh [image of SSMW]
+# Makes the pictures of the README and the user guide (docs/images) again: tests/e2e/pictures/run.sh [image of SSMW]
 # It needs Docker, and starts a SQL Server and an SSMW of its own for it.
 set -eu
 cd "$(dirname "$0")"

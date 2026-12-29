@@ -726,7 +726,7 @@ pub(crate) fn items(top: Top, actions: ShellActions) -> Vec<MenuItem> {
 						env!("CARGO_PKG_REPOSITORY"),
 						"/blob/v",
 						env!("CARGO_PKG_VERSION"),
-						"/README.md#contents"
+						"/docs/guide/README.md"
 					);
 					crate::platform::open_link(page);
 				}),

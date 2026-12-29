@@ -20,7 +20,7 @@ Everything that can take long or fail says so where it happens, and in the notif
 
 ## Keyboard
 
-The keys are SSMS's; the [README](../README.md#shortcuts) lists them all and *Settings › Keyboard* shows them. A new command
+The keys are SSMS's; the [user guide](guide/shortcuts.md) lists them all and *Settings › Keyboard* shows them. A new command
 gets SSMS's key, and in a browser a stand-in when the browser keeps that key for itself. On a Mac Cmd takes the place of
 Ctrl. The menus there are in the menu bar of macOS; they show only keys with Cmd, because a key in that menu bar never
 reaches the page.

@@ -378,7 +378,7 @@ fn follow(url: &str, name: &str) {
 	}
 }
 
-/// Whether SSMW's own limits are set here. In a browser they are the server's (the README's Settings).
+/// Whether SSMW's own limits are set here. In a browser they are the server's (docs/guide/settings.md).
 pub(crate) fn has_options() -> bool {
 	app().is_some()
 }
