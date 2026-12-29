@@ -163,7 +163,15 @@ jobs:
           else
             echo "::notice::not signed: no certificate for $RUNNER_OS"
           fi
-          cargo xtask desktop build --target "$TARGET" "${settings[@]}"
+          installers() { cargo xtask desktop build --target "$TARGET" "${settings[@]}"; }
+          # macOS sometimes keeps the new disk image busy ("couldn't eject"): that passes, and a release waits for it.
+          if ! installers; then
+            [[ "$RUNNER_OS" == macOS ]] || exit 1
+            echo "::warning::the installer was not made: once more"
+            sleep 30
+            rm -f "target/$TARGET/release/bundle"/*/rw.*.dmg
+            installers
+          fi
       - name: Names for the release
         shell: bash
         env:
