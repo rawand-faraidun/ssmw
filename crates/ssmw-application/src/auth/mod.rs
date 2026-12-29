@@ -333,11 +333,9 @@ impl Auth {
 			_ => {
 				// Same cost as a real check so timing doesn't reveal which user names exist.
 				let dummy = self.dummy_hash().await?;
-				let probe = if password.len() <= MAX_PASSWORD_CHARS * 4 {
-					password
-				} else {
-					""
-				};
+				let probe = password
+					.get(..password.len().min(MAX_PASSWORD_CHARS * 4))
+					.unwrap_or_default();
 				let _ = self.hasher.verify(probe, &dummy).await;
 				false
 			}
@@ -565,7 +563,7 @@ impl Auth {
 		if let Some(h) = lock(&self.dummy_hash)?.clone() {
 			return Ok(h);
 		}
-		let h = self.hasher.hash("ssmw-timing-equaliser").await?;
+		let h = self.hasher.hash(&self.random_token()).await?;
 		*lock(&self.dummy_hash)? = Some(h.clone());
 		Ok(h)
 	}
