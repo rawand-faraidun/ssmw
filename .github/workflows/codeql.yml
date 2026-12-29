@@ -16,6 +16,9 @@ jobs:
     permissions:
       contents: read
       security-events: write
+    env:
+      # Without the unit tests, which stand in the files of what they test.
+      CODEQL_EXTRACTOR_RUST_OPTION_CARGO_CFG_OVERRIDES: "-test"
     strategy:
       fail-fast: false
       matrix:
@@ -28,6 +31,9 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
+          # What ships is looked at. The tests are full of made-up passwords, keys and servers without a certificate.
+          config: |
+            paths-ignore: ["crates/*/tests/**", "**/tests.rs", "tests/**"]
       - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
         with:
           category: /language:${{ matrix.language }}
