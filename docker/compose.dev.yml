@@ -1,0 +1,167 @@
+# Local development stack used by the devcontainer (or directly: docker compose -f docker/compose.dev.yml up -d mssql).
+# SQL Server images are amd64-only; on Apple Silicon they run under Rosetta/emulation.
+name: ssmw-dev
+
+x-mssql: &mssql
+  platform: linux/amd64
+  environment:
+    ACCEPT_EULA: "Y"
+    MSSQL_PID: Developer
+    MSSQL_AGENT_ENABLED: "true"
+    MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Ssmw-Dev-Passw0rd!}
+  healthcheck:
+    test: [
+        "CMD-SHELL",
+        # 2017 ships /opt/mssql-tools (no tools18).
+        'if [ -x /opt/mssql-tools18/bin/sqlcmd ]; then t=/opt/mssql-tools18/bin/sqlcmd; else t=/opt/mssql-tools/bin/sqlcmd; fi; $$t -C -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -Q ''SELECT 1'' -b -o /dev/null',
+      ]
+    interval: 10s
+    timeout: 5s
+    retries: 30
+    start_period: 30s
+  depends_on:
+    backups-init:
+      condition: service_completed_successfully
+
+services:
+  workspace:
+    image: ssmw-dev:local
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    build:
+      context: ../.devcontainer
+    command: sleep infinity
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Ssmw-Dev-Passw0rd!}
+      SSMW_DEV_SQL_SERVER: mssql,1433
+      SSMW_BACKUP_SHARES: /var/opt/mssql/backup=/backups
+      # `cargo xtask dev` is reached through the published port, which only this machine can use: sign-in is off.
+      TRUNK_SERVE_ADDRESS: 0.0.0.0
+    volumes:
+      - ..:/workspace:cached
+      - cargo-registry:/usr/local/cargo/registry
+      - target:/workspace/target
+      - backups:/backups
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  # Runs SSMW itself (no Rust needed on the host): `make start`. Starts SSMW only; `make start-sql` also starts the
+  # dev SQL Server (`mssql,1433` from SSMW, `localhost,14333` from your Mac).
+  # First start compiles everything (several minutes); later starts reuse the cached build.
+  app:
+    image: ssmw-dev:local
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    build:
+      context: ../.devcontainer
+    profiles: [app]
+    user: root
+    working_dir: /workspace
+    command:
+      - bash
+      - -c
+      # Images built before the wasm split lack wasm-opt: install the pinned one on the fly.
+      - >-
+        (command -v wasm-opt >/dev/null || .devcontainer/install-wasm-opt.sh)
+        && cargo xtask ui && cargo run -p ssmw -- serve --bind 0.0.0.0:8080
+    environment:
+      SSMW_DATA_DIR: /workspace/.data
+      # Sign-in is off; to try it: SSMW_AUTH_MODE=local SSMW_ADMIN_USER=admin SSMW_ADMIN_PASSWORD=ssmw-dev-password
+      SSMW_AUTH_MODE: ${SSMW_AUTH_MODE:-none}
+      SSMW_ADMIN_USER: admin
+      SSMW_ADMIN_PASSWORD: ssmw-dev-password
+      SSMW_PUBLIC_URL: http://localhost:8080
+      # The dev SQL Server's backup folder is the shared `backups` volume: backup files can be downloaded and uploaded.
+      SSMW_BACKUP_SHARES: /var/opt/mssql/backup=/backups
+    volumes:
+      - ..:/workspace:cached
+      - cargo-registry:/usr/local/cargo/registry
+      - target:/workspace/target
+      - trunk-cache:/root/.cache/trunk
+      - backups:/backups
+    ports:
+      - "127.0.0.1:8080:8080"
+    # Healthy once SSMW answers; the long start period covers the first compile.
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 20m
+      start_interval: 3s
+
+  # The SSMW `make e2e` tests: sign-in on, its own empty data, not published. Reached as http://e2e:8080.
+  e2e:
+    extends: app
+    profiles: !override [e2e]
+    command: !override
+      - bash
+      - -c
+      - >-
+        cargo xtask ui && cargo xtask seed-db && cargo build -p ssmw && rm -rf /tmp/e2e
+        && exec target/debug/ssmw serve --bind 0.0.0.0:8080
+    environment:
+      SSMW_DATA_DIR: /tmp/e2e
+      SSMW_AUTH_MODE: local
+      SSMW_PUBLIC_URL: http://e2e:8080
+      SSMW_DEV_SQL_SERVER: mssql,1433
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Ssmw-Dev-Passw0rd!}
+    ports: !reset []
+    depends_on:
+      mssql:
+        condition: service_healthy
+
+  # Makes the shared backups volume writable for SQL Server (uid 10001) and the workspace user.
+  backups-init:
+    image: busybox:1.37
+    command: ["sh", "-c", "chmod 0777 /backups"]
+    volumes:
+      - backups:/backups
+
+  mssql:
+    <<: *mssql
+    image: mcr.microsoft.com/mssql/server:2025-latest
+    # Published on 14333 so it never collides with a SQL Server you already run on 1433.
+    # Inside the compose network SSMW reaches it as `mssql,1433`.
+    ports:
+      - "${SSMW_DEV_SQL_PORT:-14333}:1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+      - backups:/var/opt/mssql/backup
+
+  mssql2022:
+    <<: *mssql
+    profiles: [compat]
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    ports:
+      - "14332:1433"
+    volumes:
+      - backups:/var/opt/mssql/backup
+
+  mssql2019:
+    <<: *mssql
+    profiles: [compat]
+    image: mcr.microsoft.com/mssql/server:2019-latest
+    ports:
+      - "14331:1433"
+    volumes:
+      - backups:/var/opt/mssql/backup
+
+  # Oldest SQL Server with a Linux image (2016 is Windows-only); catalog queries declare min_version 13/14.
+  mssql2017:
+    <<: *mssql
+    profiles: [compat]
+    image: mcr.microsoft.com/mssql/server:2017-latest
+    ports:
+      - "14330:1433"
+    volumes:
+      - backups:/var/opt/mssql/backup
+
+volumes:
+  trunk-cache:
+  cargo-registry:
+  # Named: `build/tools` and other clones that mount at /workspace must not share it by accident.
+  target:
+    name: ssmw-target-2
+  mssql-data:
+  backups:

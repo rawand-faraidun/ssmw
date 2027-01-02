@@ -1,0 +1,33 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SSMW version
+      description: Shown in the status bar or `ssmw --version` (and the image tag).
+    validations:
+      required: true
+  - type: input
+    id: sqlserver
+    attributes:
+      label: SQL Server version / edition
+      placeholder: e.g. SQL Server 2022 CU15 Developer on Linux, Azure SQL Database
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and OS
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Server logs around the problem (remove anything secret).
+      render: text

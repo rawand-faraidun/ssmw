@@ -1,0 +1,22 @@
+[files]
+extend-exclude = [
+	".claude/skills/**",
+	"build/**",
+	"target/**",
+	"node_modules",
+	"LICENSE",
+	"*.lock",
+	"package-lock.json",
+	"skills-lock.json",
+	"tests/fixtures/plans/**",
+	# unicode-range lists
+	"apps/ui/styles/fonts.css",
+]
+
+[default.extend-words]
+# project vocabulary that typos flags wrongly (add as needed)
+# T-SQL inline IF function
+iif = "iif"
+IIF = "IIF"
+# open(2) flag (rustix OFlags::WRONLY)
+WRONLY = "WRONLY"

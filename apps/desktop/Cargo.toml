@@ -1,0 +1,58 @@
+[package]
+name = "ssmw-desktop"
+description = "SSMW as a desktop app: the SSMW server and its screens in a window of their own."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[features]
+# A script drives the window and reports what it saw (`cargo xtask desktop smoke`). Never in a release.
+smoke = ["dep:objc2-app-kit", "dep:objc2-foundation"]
+
+[dependencies]
+dirs = { workspace = true }
+keyring-core = { workspace = true }
+mimalloc = { workspace = true }
+notify-rust = { workspace = true }
+open = { workspace = true }
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true }
+ssmw-application = { workspace = true }
+ssmw-domain = { workspace = true }
+ssmw-host = { workspace = true }
+tauri = { workspace = true }
+tauri-plugin-dialog = { workspace = true }
+tauri-plugin-single-instance = { workspace = true }
+tauri-plugin-updater = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { workspace = true }
+objc2-app-kit = { workspace = true, features = [
+	"NSApplication",
+	"NSEvent",
+	"NSGraphicsContext",
+	"NSMenu",
+	"NSResponder",
+	"NSWindow",
+], optional = true }
+objc2-foundation = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { workspace = true, features = ["crypto-rust"] }
+
+[build-dependencies]
+tauri-build = { workspace = true }
+
+[lints]
+workspace = true

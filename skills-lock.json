@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "skills": {
+    "cargo-workflows": {
+      "source": "po4yka/rust-skills",
+      "sourceType": "github",
+      "skillPath": "skills/cargo-workflows/SKILL.md",
+      "computedHash": "0c395b075aa214aa9242db786cb3174e409d17d076ffccc29cf7d0bd994322f0",
+      "installMode": "copy"
+    },
+    "caveman": {
+      "source": "JuliusBrussee/caveman",
+      "sourceType": "github",
+      "skillPath": "skills/caveman/SKILL.md",
+      "computedHash": "71b600c88c8d1d36f18c4875db23b53c5d6cb9ba3195e19451d6b1bb67db07c4",
+      "installMode": "copy"
+    },
+    "caveman-commit": {
+      "source": "JuliusBrussee/caveman",
+      "sourceType": "github",
+      "skillPath": "skills/caveman-commit/SKILL.md",
+      "computedHash": "b416cf134b0f33ddadeca7977aebdbb2d3db79a166d0fce2e1aabeec98132766",
+      "installMode": "copy"
+    },
+    "codebase-design": {
+      "source": "mattpocock/skills",
+      "sourceType": "github",
+      "skillPath": "skills/engineering/codebase-design/SKILL.md",
+      "computedHash": "aa11a96c08451f4ff86052d5da94004a8c97bb4ea41b2ac8a4300c189f66c89c",
+      "installMode": "copy"
+    },
+    "mssql-server": {
+      "source": "damusix/skills",
+      "sourceType": "github",
+      "skillPath": "mssql-server/SKILL.md",
+      "computedHash": "aed86855df818db64ca343aa95f92acbdfb3c045e23a196b627f60c8a4a73cb5",
+      "installMode": "copy"
+    },
+    "rust-async-internals": {
+      "source": "po4yka/rust-skills",
+      "sourceType": "github",
+      "skillPath": "skills/rust-async-internals/SKILL.md",
+      "computedHash": "a5f3d3e69219bf57984cd69c87ecad99c8991800f47d11f8b89575f10602290b",
+      "installMode": "copy"
+    },
+    "rust-performance": {
+      "source": "po4yka/rust-skills",
+      "sourceType": "github",
+      "skillPath": "skills/rust-performance/SKILL.md",
+      "computedHash": "2b612a48e6b0e6cdcbd82f9b1d292163528348ec9008b8c9678d7b66f494d1a0",
+      "installMode": "copy"
+    },
+    "rust-security": {
+      "source": "po4yka/rust-skills",
+      "sourceType": "github",
+      "skillPath": "skills/rust-security/SKILL.md",
+      "computedHash": "9216e944f99fc9d6e2db8c4cbeb8fa274a39b7b988ec50f1a04215a29d94069e",
+      "installMode": "copy"
+    },
+    "rust-wasm": {
+      "source": "po4yka/rust-skills",
+      "sourceType": "github",
+      "skillPath": "skills/rust-wasm/SKILL.md",
+      "computedHash": "437a302bc68ba57344268ecd05e942168f682d535d63a7627bd94d74645cd972",
+      "installMode": "copy"
+    },
+    "rust-web-security": {
+      "source": "full-stack-skills/rust-skills",
+      "sourceType": "github",
+      "skillPath": "skills/rust-web-security/SKILL.md",
+      "computedHash": "e464a8197d72035569f88b9d3dc07bd4cdff2c7c6cfcf4e6d417a8b3cc5913ef",
+      "installMode": "copy"
+    },
+    "sql-server-performance": {
+      "source": "damusix/skills",
+      "sourceType": "github",
+      "skillPath": "sql-server-performance/SKILL.md",
+      "computedHash": "7dedae3fafd92dbcdcb1dd7c01043810abe1cc5d08404566b9abb3246bdd334e",
+      "installMode": "copy"
+    },
+    "systematic-debugging": {
+      "source": "obra/superpowers",
+      "sourceType": "github",
+      "skillPath": "skills/systematic-debugging/SKILL.md",
+      "computedHash": "b7b6e98c3bffe371893bdb69845ec61124a65b6a96313dc8d6a2bce4437b13eb",
+      "installMode": "copy"
+    },
+    "verification-before-completion": {
+      "source": "obra/superpowers",
+      "sourceType": "github",
+      "skillPath": "skills/verification-before-completion/SKILL.md",
+      "computedHash": "b529822bdac4b197b180fe12225cff86b930b65910435103c10622df7f041651",
+      "installMode": "copy"
+    }
+  }
+}

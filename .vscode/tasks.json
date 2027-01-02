@@ -1,0 +1,56 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "dev",
+			"type": "shell",
+			"command": "cargo xtask dev",
+			"isBackground": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "check",
+			"type": "shell",
+			"command": "cargo xtask check",
+			"group": "test",
+			"problemMatcher": ["$rustc"]
+		},
+		{
+			"label": "test",
+			"type": "shell",
+			"command": "cargo nextest run --workspace",
+			"group": { "kind": "test", "isDefault": true },
+			"problemMatcher": ["$rustc"]
+		},
+		{
+			"label": "fmt",
+			"type": "shell",
+			"command": "cargo xtask fmt",
+			"problemMatcher": []
+		},
+		{
+			"label": "start sql server",
+			"type": "shell",
+			"command": "docker compose -f docker/compose.dev.yml up -d mssql",
+			"problemMatcher": []
+		},
+		{
+			"label": "seed db",
+			"type": "shell",
+			"command": "cargo xtask seed-db",
+			"problemMatcher": []
+		},
+		{
+			"label": "docker build",
+			"type": "shell",
+			"command": "cargo xtask docker",
+			"problemMatcher": []
+		},
+		{
+			"label": "build server (debug)",
+			"type": "shell",
+			"command": "cargo build -p ssmw",
+			"problemMatcher": ["$rustc"]
+		}
+	]
+}

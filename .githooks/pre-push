@@ -1,0 +1,4 @@
+#!/bin/sh
+# Clippy before a push, where Rust is installed.
+command -v cargo >/dev/null 2>&1 || exit 0
+exec cargo clippy --workspace --all-targets --locked -- -D warnings

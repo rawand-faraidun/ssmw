@@ -1,0 +1,36 @@
+{
+	"name": "SSMW",
+	"dockerComposeFile": ["../docker/compose.dev.yml"],
+	"service": "workspace",
+	"runServices": ["workspace", "mssql", "backups-init"],
+	"workspaceFolder": "/workspace",
+	"shutdownAction": "stopCompose",
+	"remoteUser": "vscode",
+	"features": {
+		"ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
+	},
+	"forwardPorts": [8080, 8081],
+	"portsAttributes": {
+		"8080": { "label": "SSMW (trunk serve)" },
+		"8081": { "label": "SSMW server" }
+	},
+	"postCreateCommand": "bash .devcontainer/post-create.sh",
+	"customizations": {
+		"vscode": {
+			"extensions": [
+				"rust-lang.rust-analyzer",
+				"vadimcn.vscode-lldb",
+				"fill-labs.dependi",
+				"tamasfe.even-better-toml",
+				"biomejs.biome",
+				"editorconfig.editorconfig",
+				"tekumara.typos-vscode",
+				"usernamehw.errorlens",
+				"github.vscode-github-actions",
+				"redhat.vscode-yaml",
+				"ms-mssql.mssql",
+				"anthropic.claude-code"
+			]
+		}
+	}
+}

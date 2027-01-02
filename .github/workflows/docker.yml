@@ -1,0 +1,181 @@
+name: Docker
+
+# Builds the multi-arch image and publishes it to Docker Hub and GHCR.
+# - push to main      → `edge` + `sha-<short>`
+# - called by release → `X.Y.Z`, `X.Y`, (`X` from 1.0), `latest`, Docker Hub description sync
+# The image with Kerberos in it has the same tags with `-kerberos` at the end.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", ".claude/**"]
+  # Build-only check (amd64, nothing pushed) when the image's build path changes.
+  pull_request:
+    paths:
+      - docker/**
+      - .dockerignore
+      - .devcontainer/install-wasm-opt.sh
+      - .devcontainer/install-tool.sh
+      - .cargo/**
+      - Cargo.lock
+      - xtask/**
+      - apps/ui/js/**
+      - apps/ui/Trunk.toml
+      - apps/ui/www/**
+      - crates/ssmw-host/build.rs
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version to publish (e.g. 0.1.0). Empty = edge.
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: docker-${{ inputs.version || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-check:
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ssmw, kerberos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=${{ matrix.target }}
+
+  image:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ssmw
+            suffix: ""
+          - target: kerberos
+            suffix: -kerberos
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      # Accept either repository variables or secrets for the Docker Hub settings.
+      DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_REPOSITORY: ${{ vars.DOCKERHUB_REPOSITORY || secrets.DOCKERHUB_REPOSITORY }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.version && format('v{0}', inputs.version) || github.sha }}
+
+      - name: Image names
+        id: names
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "ghcr=ghcr.io/${owner}/ssmw" >> "$GITHUB_OUTPUT"
+          echo "dockerhub=docker.io/${DOCKERHUB_REPOSITORY}" >> "$GITHUB_OUTPUT"
+          if [[ -n "$VERSION" && "$VERSION" != 0.* ]]; then echo "major=true" >> "$GITHUB_OUTPUT"; else echo "major=false" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: meta
+        with:
+          images: |
+            ${{ steps.names.outputs.dockerhub }}
+            ${{ steps.names.outputs.ghcr }}
+          flavor: |
+            latest=false
+            suffix=${{ matrix.suffix }}
+          tags: |
+            type=semver,pattern={{version}},value=v${{ env.VERSION }},enable=${{ env.VERSION != '' }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ env.VERSION }},enable=${{ env.VERSION != '' }}
+            type=semver,pattern={{major}},value=v${{ env.VERSION }},enable=${{ steps.names.outputs.major == 'true' }}
+            type=raw,value=latest,enable=${{ env.VERSION != '' }}
+            type=raw,value=edge,enable=${{ env.VERSION == '' }}
+            type=sha,prefix=sha-,format=short
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: docker.io
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: build
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            SSMW_VERSION=${{ env.VERSION || '0.0.0-edge' }}
+            SSMW_BUILD=${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+
+      - name: Sign images (keyless)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          DOCKERHUB: ${{ steps.names.outputs.dockerhub }}
+          GHCR: ${{ steps.names.outputs.ghcr }}
+        run: cosign sign --yes "${DOCKERHUB}@${DIGEST}" "${GHCR}@${DIGEST}"
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.ghcr }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.names.outputs.ghcr }}@${{ steps.build.outputs.digest }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Sync Docker Hub description
+        if: env.VERSION != '' && matrix.target == 'ssmw'
+        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ env.DOCKERHUB_REPOSITORY }}
+          readme-filepath: docker/README.md
+          short-description: Web-based management for Microsoft SQL Server and Azure SQL — one tiny image.

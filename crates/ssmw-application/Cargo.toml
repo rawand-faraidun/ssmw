@@ -1,0 +1,32 @@
+[package]
+name = "ssmw-application"
+description = "SSMW use cases and ports (traits implemented by adapters)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+quick-xml = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+ssmw-domain = { workspace = true }
+ssmw-scripting = { workspace = true }
+ssmw-tsql = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+# Paused clocks for the deadline and idle-session tests.
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

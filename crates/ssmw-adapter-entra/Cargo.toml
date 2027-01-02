@@ -1,0 +1,37 @@
+[package]
+name = "ssmw-adapter-entra"
+description = "Microsoft Entra ID adapter: tokens SQL Server takes (sign-in in the browser or with a code, service principal, managed identity)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+base64 = { workspace = true }
+getrandom = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+ssmw-application = { workspace = true }
+ssmw-domain = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util"] }
+tracing = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Statically linked, as for SQL Server.
+openssl = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true, features = ["form"] }
+
+[package.metadata.cargo-machete]
+# Only linked for its `vendored` feature.
+ignored = ["openssl"]
+
+[lints]
+workspace = true

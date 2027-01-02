@@ -1,0 +1,24 @@
+---
+source: crates/ssmw-scripting/src/edit.rs
+expression: script
+---
+USE [Shop];
+GO
+-- 3 changes to [sales].[Item]: all or nothing.
+SET IMPLICIT_TRANSACTIONS OFF;
+SET ANSI_WARNINGS ON;
+SET ARITHABORT ON;
+SET XACT_ABORT ON;
+IF @@TRANCOUNT > 0
+	THROW 50002, N'Commit or roll back the open transaction first.', 1;
+BEGIN TRANSACTION;
+UPDATE [sales].[Item] SET [Name] = N'b', [Price] = 3.5 WHERE [Id] = 7 AND [Name] = N'a' AND [Price] IS NULL;
+IF @@ROWCOUNT <> 1
+	THROW 50001, N'A row was changed or deleted by someone else since it was read: nothing was saved. Refresh and edit again.', 1;
+INSERT INTO [sales].[Item] ([Name], [Created], [Active]) VALUES (NULL, CAST(CAST(N'2024-02-01' AS datetime2(7)) AS datetime), 0);
+DELETE FROM [sales].[Item] WHERE [Id] = 7 AND [Name] = N'a' AND [Active] = 1 AND [Price] IS NULL;
+IF @@ROWCOUNT <> 1
+	THROW 50001, N'A row was changed or deleted by someone else since it was read: nothing was saved. Refresh and edit again.', 1;
+COMMIT TRANSACTION;
+SET XACT_ABORT OFF;
+GO

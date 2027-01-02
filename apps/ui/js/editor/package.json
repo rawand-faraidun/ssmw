@@ -1,0 +1,23 @@
+{
+	"name": "@ssmw/editor",
+	"description": "CodeMirror 6 island for the SSMW query editor (exposes EditorHandle to the Rust/WASM app).",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"@codemirror/autocomplete": "^6.20.4",
+		"@codemirror/commands": "^6.11.1",
+		"@codemirror/lang-sql": "^6.10.0",
+		"@codemirror/language": "^6.13.1",
+		"@codemirror/lint": "^6.9.7",
+		"@codemirror/search": "^6.7.2",
+		"@codemirror/state": "^6.7.6",
+		"@codemirror/view": "^6.43.15",
+		"@lezer/highlight": "^1.2.5"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.5",
+		"esbuild": "^0.28.2",
+		"typescript": "^7.0.2"
+	}
+}

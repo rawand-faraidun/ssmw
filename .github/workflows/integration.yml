@@ -1,0 +1,71 @@
+name: Integration
+
+on:
+  pull_request:
+    paths: ["crates/**", "apps/web/**", "tests/**", "Cargo.lock", ".github/workflows/integration.yml"]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  MSSQL_SA_PASSWORD: ${{ secrets.MSSQL_SA_PASSWORD || format('Ci-{0}-Aa1!', github.run_id) }}
+
+jobs:
+  sql-server:
+    name: SQL Server ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # PRs test the newest version; the nightly run covers every supported one.
+        version: ${{ github.event_name == 'pull_request' && fromJSON('["2025"]') || fromJSON('["2017", "2019", "2022", "2025"]') }}
+    env:
+      # go-sqlcmd refuses SQL Server 2017's self-signed certificate (negative serial number): no TLS for it there.
+      SSMW_DEV_SQLCMD_ENCRYPT: ${{ matrix.version == '2017' && 'disable' || '' }}
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:${{ matrix.version }}-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_PID: Developer
+          MSSQL_AGENT_ENABLED: "true"
+          MSSQL_SA_PASSWORD: ${{ env.MSSQL_SA_PASSWORD }}
+        ports:
+          - 1433:1433
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: integration
+      - name: Install go-sqlcmd (pinned + checksum-verified)
+        run: sudo .devcontainer/install-tool.sh sqlcmd /usr/local/bin
+      - name: Wait for SQL Server
+        run: |
+          for _ in $(seq 1 60); do
+            if sqlcmd -S localhost,1433 -U sa -P "$MSSQL_SA_PASSWORD" -C ${SSMW_DEV_SQLCMD_ENCRYPT:+-N "$SSMW_DEV_SQLCMD_ENCRYPT"} \
+              -Q "SELECT 1" >/dev/null 2>&1; then exit 0; fi
+            sleep 3
+          done
+          echo "SQL Server did not start" >&2; exit 1
+      - name: Seed fixtures
+        env:
+          SSMW_DEV_SQL_SERVER: localhost,1433
+        run: cargo xtask seed-db
+      - name: Integration tests
+        env:
+          SSMW_TEST_SQL_SERVER: localhost,1433
+          SSMW_TEST_MEMORY_OPTIMIZED: "1"
+        # Tests that need SQL Server read SSMW_TEST_SQL_SERVER and skip themselves when it is unset.
+        # The app and the screens have none of them, and need the web view's libraries and the editor to be compiled.
+        run: cargo nextest run --workspace --exclude ssmw-desktop --exclude ssmw-ui --locked --no-tests=pass

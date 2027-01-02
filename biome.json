@@ -1,0 +1,92 @@
+{
+	"$schema": "./apps/ui/js/editor/node_modules/@biomejs/biome/configuration_schema.json",
+	"root": true,
+	"vcs": {
+		"enabled": true,
+		"clientKind": "git",
+		"useIgnoreFile": true,
+		"defaultBranch": "main"
+	},
+	"files": {
+		"ignoreUnknown": true,
+		"includes": ["**", "!!**/.claude/skills", "!**/skills-lock.json", "!!**/dist", "!!**/target", "!!build"]
+	},
+	"formatter": {
+		"enabled": true,
+		"useEditorconfig": true,
+		"indentStyle": "tab",
+		"indentWidth": 2,
+		"lineEnding": "lf",
+		"lineWidth": 120,
+		"includes": ["**", "!**/*.md"]
+	},
+	"javascript": {
+		"formatter": {
+			"quoteStyle": "single",
+			"arrowParentheses": "asNeeded",
+			"trailingCommas": "none",
+			"semicolons": "asNeeded"
+		}
+	},
+	"json": {
+		"formatter": {
+			"trailingCommas": "none"
+		}
+	},
+	"css": {
+		"formatter": {
+			"enabled": true
+		},
+		"linter": {
+			"enabled": true
+		}
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended",
+			"suspicious": {
+				"noConsole": "warn",
+				"noExplicitAny": "error"
+			},
+			"style": {
+				"noNonNullAssertion": "error",
+				"useImportType": "error",
+				"noDescendingSpecificity": "off",
+				"useFilenamingConvention": {
+					"level": "error",
+					"options": {
+						"strictCase": true,
+						"requireAscii": true,
+						"filenameCases": ["kebab-case"]
+					}
+				}
+			},
+			"correctness": {
+				"noUnusedImports": "warn",
+				"noUnusedVariables": "warn"
+			}
+		},
+		"includes": ["**", "!**/*.md"]
+	},
+	"assist": {
+		"enabled": true,
+		"actions": {
+			"source": {
+				"organizeImports": {
+					"level": "on",
+					"options": {
+						"groups": [[":NODE:"], [":PACKAGE:", ":PACKAGE_WITH_PROTOCOL:"], ":ALIAS:", ":PATH:"],
+						"identifierOrder": "natural"
+					}
+				}
+			}
+		}
+	},
+	"overrides": [
+		{
+			"includes": ["apps/desktop/tests/**"],
+			"linter": { "rules": { "performance": { "useDomNodeTextContent": "off" }, "suspicious": { "noConsole": "off" } } }
+		}
+	]
+}

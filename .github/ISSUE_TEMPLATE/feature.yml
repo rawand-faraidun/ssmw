@@ -1,0 +1,15 @@
+name: Feature request
+description: Suggest something SSMW should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do?
+      description: The task you're trying to get done (and how you'd do it in SSMS, if relevant).
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How should it work?

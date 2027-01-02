@@ -1,0 +1,60 @@
+{
+	"editor.defaultFormatter": "biomejs.biome",
+	"editor.formatOnSave": true,
+	"editor.codeActionsOnSave": {
+		"source.fixAll.biome": "explicit",
+		"source.organizeImports.biome": "explicit"
+	},
+	"editor.rulers": [120],
+	"files.eol": "\n",
+	"files.insertFinalNewline": true,
+	"files.trimTrailingWhitespace": true,
+	"[rust]": {
+		"editor.defaultFormatter": "rust-lang.rust-analyzer"
+	},
+	"[toml]": {
+		"editor.defaultFormatter": "tamasfe.even-better-toml"
+	},
+	"[yaml]": {
+		"editor.defaultFormatter": null,
+		"editor.insertSpaces": true
+	},
+	"[markdown]": {
+		"editor.defaultFormatter": null,
+		"files.trimTrailingWhitespace": false
+	},
+	"[sql]": {
+		"editor.defaultFormatter": null,
+		"editor.formatOnSave": false
+	},
+	"rust-analyzer.check.command": "clippy",
+	"rust-analyzer.cargo.targetDir": true,
+	"rust-analyzer.cargo.features": "all",
+	"rust-analyzer.procMacro.enable": true,
+	"rust-analyzer.rustfmt.overrideCommand": ["leptosfmt", "--stdin", "--rustfmt"],
+	"rust-analyzer.files.exclude": [".claude", "build", "node_modules"],
+	"evenBetterToml.formatter.columnWidth": 120,
+	"files.watcherExclude": {
+		"**/target/**": true,
+		"**/dist/**": true,
+		"**/node_modules/**": true
+	},
+	"search.exclude": {
+		"**/target": true,
+		"**/dist": true,
+		"**/node_modules": true,
+		"**/*.lock": true,
+		"**/package-lock.json": true
+	},
+	"json.schemas": [
+		{
+			"fileMatch": ["biome.json"],
+			"url": "./apps/ui/js/editor/node_modules/@biomejs/biome/configuration_schema.json"
+		}
+	],
+	"json.schemaDownload.trustedDomains": {
+		"https://json.schemastore.org": true,
+		"https://raw.githubusercontent.com": true,
+		"https://biomejs.dev": true
+	}
+}

@@ -1,0 +1,47 @@
+---
+source: crates/ssmw-scripting/src/whole.rs
+expression: "format!(\"{}== rows\\n{}\", whole.head(), whole.tail())"
+---
+USE [Shop];
+GO
+CREATE SCHEMA [sales];
+GO
+CREATE PARTITION FUNCTION [pf] (date) AS RANGE RIGHT FOR VALUES (N'2026-01-01');
+GO
+SET ANSI_NULLS ON;
+GO
+SET QUOTED_IDENTIFIER ON;
+GO
+CREATE TABLE [sales].[Line] (
+	[Id] int NOT NULL,
+	CONSTRAINT [PK_Line] PRIMARY KEY CLUSTERED ([Id] ASC)
+) ON [PRIMARY];
+GO
+SET ANSI_NULLS ON;
+GO
+SET QUOTED_IDENTIFIER ON;
+GO
+CREATE TABLE [sales].[Order] (
+	[Id] int NOT NULL,
+	CONSTRAINT [PK_Order] PRIMARY KEY CLUSTERED ([Id] ASC)
+) ON [PRIMARY];
+GO
+SET ANSI_NULLS ON;
+GO
+SET QUOTED_IDENTIFIER ON;
+GO
+CREATE VIEW [sales].[v] AS SELECT Id FROM sales.[Order]
+GO
+== rows
+ALTER TABLE [sales].[Line] WITH CHECK ADD CONSTRAINT [FK_Line_Order] FOREIGN KEY ([Id]) REFERENCES [sales].[Order] ([Id]) ON DELETE CASCADE;
+GO
+SET ANSI_NULLS ON;
+GO
+SET QUOTED_IDENTIFIER ON;
+GO
+CREATE TRIGGER [sales].[TR] ON sales.Line AFTER INSERT AS RETURN
+GO
+DENY SELECT ON OBJECT::[sales].[Order] ([Id]) TO [readers];
+GRANT SELECT ON SCHEMA::[sales] TO [readers] WITH GRANT OPTION;
+GO
+-- Left out: readers: the definition is encrypted

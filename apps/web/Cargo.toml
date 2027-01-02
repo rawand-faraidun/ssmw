@@ -1,0 +1,38 @@
+[package]
+name = "ssmw"
+description = "SSMW server: web-based management for Microsoft SQL Server and Azure SQL."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ssmw"
+path = "src/main.rs"
+
+[dependencies]
+axum = { workspace = true }
+clap = { workspace = true }
+mimalloc = { workspace = true }
+native-tls = { workspace = true }
+ssmw-adapter-crypto = { workspace = true }
+ssmw-adapter-sqlite = { workspace = true }
+ssmw-application = { workspace = true }
+ssmw-domain = { workspace = true }
+ssmw-host = { workspace = true }
+tokio = { workspace = true }
+tokio-native-tls = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+futures-util = { workspace = true }
+ssmw-protocol = { workspace = true }
+tokio-tungstenite = { workspace = true }
+
+[lints]
+workspace = true

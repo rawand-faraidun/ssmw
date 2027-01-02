@@ -1,0 +1,186 @@
+name: Binaries
+
+# Standalone `ssmw` binaries for Linux (static musl, x86_64 + aarch64), macOS (universal) and Windows.
+# - called by the release workflow → attached to the GitHub Release with SHA256SUMS and build provenance
+# - a push to dev that changes the web product or this file, or run by hand (Run workflow) → a dry run: everything is
+#   built and kept as workflow artifacts, nothing is published.
+#   Use it after touching the build, so a release is never the first time the macOS and Windows builds run.
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - apps/web/**
+      - .github/workflows/binaries.yml
+  workflow_call:
+    inputs:
+      version:
+        description: Release version (the tag is v<version>).
+        required: true
+        type: string
+
+permissions: {}
+
+# A newer push makes an older dry run pointless; a release is never cut off.
+concurrency:
+  group: binaries-${{ inputs.version || github.ref }}
+  cancel-in-progress: ${{ inputs.version == '' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Empty for a dry run.
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.version && format('v{0}', inputs.version) || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: web
+          wasm-opt: "true"
+      - run: cargo xtask ui
+        env:
+          SSMW_BUILD: ${{ github.sha }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-dist
+          path: apps/ui/dist
+          retention-days: 1
+
+  build:
+    needs: web
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x86_64, target: x86_64-unknown-linux-musl, zig: true }
+          - { os: ubuntu-latest, name: linux-aarch64, target: aarch64-unknown-linux-musl, zig: true }
+          # An Intel Mac: GitHub often has no ARM one free, and a release waits for this job.
+          - { os: macos-15-intel, name: macos-universal, target: universal2-apple-darwin, zig: true }
+          - { os: windows-latest, name: windows-x86_64, target: x86_64-pc-windows-msvc, zig: false }
+    env:
+      # The server and the web UI it embeds must carry the same build id (the handshake compares them).
+      SSMW_BUILD: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.version && format('v{0}', inputs.version) || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist
+          path: apps/ui/dist
+      - name: Toolchain
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          if [[ "${{ matrix.target }}" == universal2-apple-darwin ]]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          else
+            rustup target add "${{ matrix.target }}"
+          fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+      - name: Install cargo-zigbuild
+        if: matrix.zig
+        shell: bash
+        run: |
+          # Python is Homebrew's on macOS, which wants packages in an environment of their own.
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install ziglang
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+          cargo install --locked cargo-zigbuild --version 0.24.1
+      - name: Build
+        shell: bash
+        env:
+          SSMW_UI_DIST: ${{ github.workspace }}/apps/ui/dist
+        run: |
+          if [[ "${{ matrix.zig }}" == true ]]; then
+            cargo zigbuild --release --locked -p ssmw --target "${{ matrix.target }}"
+          else
+            cargo build --release --locked -p ssmw --target "${{ matrix.target }}"
+          fi
+      - name: Package
+        shell: bash
+        run: |
+          name="ssmw-${VERSION:-dry-run}-${{ matrix.name }}"
+          mkdir -p "pkg/$name/docs"
+          cp LICENSE README.md "pkg/$name/"
+          cp -R docs/guide "pkg/$name/docs/"
+          if [[ "${{ matrix.os }}" == windows-latest ]]; then
+            cp "target/${{ matrix.target }}/release/ssmw.exe" "pkg/$name/"
+            (cd pkg && 7z a "$name.zip" "$name" >/dev/null)
+          else
+            cp "target/${{ matrix.target }}/release/ssmw" "pkg/$name/"
+            tar -C pkg -czf "pkg/$name.tar.gz" "$name"
+          fi
+      - name: Smoke test (the binary starts and answers its own health check)
+        if: matrix.name != 'linux-aarch64'
+        shell: bash
+        run: |
+          bin="pkg/ssmw-${VERSION:-dry-run}-${{ matrix.name }}/ssmw"
+          "$bin" --version
+          "$bin" serve --bind 127.0.0.1:18080 --data-dir "$RUNNER_TEMP/ssmw-data" &
+          for _ in $(seq 1 30); do
+            if "$bin" healthcheck --url http://127.0.0.1:18080/healthz; then exit 0; fi
+            sleep 1
+          done
+          echo "ssmw did not become healthy" >&2; exit 1
+      # Kept with the run either way: the dry run's result, and the release's input for SHA256SUMS.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ssmw-${{ matrix.name }}
+          path: |
+            pkg/*.tar.gz
+            pkg/*.zip
+          retention-days: 7
+      - name: Build provenance
+        if: inputs.version != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            pkg/*.tar.gz
+            pkg/*.zip
+      - name: Upload to the GitHub Release
+        if: inputs.version != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          gh release upload "v${VERSION}" pkg/*.tar.gz pkg/*.zip --clobber
+
+  checksums:
+    needs: build
+    if: inputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ssmw-*
+          merge-multiple: true
+          path: assets
+      - name: SHA256SUMS for the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd assets
+          sha256sum ssmw-* > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "v${VERSION}" SHA256SUMS --clobber

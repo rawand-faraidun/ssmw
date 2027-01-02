@@ -1,0 +1,20 @@
+# cargo-nextest settings (https://nexte.st/docs/configuration/).
+
+# Tests that create certificates and the master key in `master` deadlock on its catalog when run at the same time.
+[test-groups]
+master-certificates = { max-threads = 1 }
+tempdb-objects = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "package(ssmw-adapter-mssql) & (test(=encrypted_backup_with_a_listed_certificate) | test(=backup_credentials_and_certificate_backup))"
+test-group = "master-certificates"
+
+# Tests that create objects in `tempdb.dbo`: the IntelliSense version test sees the other's objects come and go.
+[[profile.default.overrides]]
+filter = "package(ssmw-adapter-mssql) & (test(=intellisense_version_changes_with_the_schema) | test(=intellisense_offers_graph_pseudo_columns_and_keeps_hidden_periods))"
+test-group = "tempdb-objects"
+
+# All of these share one SQL Server: now and then one is the victim of a deadlock with another's `CREATE` or `DROP`.
+[[profile.default.overrides]]
+filter = "package(ssmw-adapter-mssql) & kind(test)"
+retries = 1

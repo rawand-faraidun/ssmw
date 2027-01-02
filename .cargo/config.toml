@@ -1,0 +1,7 @@
+[alias]
+xtask = "run --locked --quiet --package xtask --"
+
+[target.wasm32-unknown-unknown]
+# getrandom on the web uses the browser's crypto API.
+# --emit-relocs: wasm-split (`cargo xtask wasm`) needs the relocations to cut out the `#[lazy]` chunks.
+rustflags = ["--cfg", "getrandom_backend=\"wasm_js\"", "-Clink-args=--emit-relocs"]

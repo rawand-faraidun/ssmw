@@ -1,0 +1,44 @@
+---
+source: crates/ssmw-scripting/src/job.rs
+expression: script
+---
+USE [msdb];
+GO
+SET XACT_ABORT ON;
+IF EXISTS (SELECT 1 FROM msdb.dbo.sysjobs WHERE name = N'Nightly O''Shop')
+	THROW 50000, N'A job with this name already exists.', 1;
+BEGIN TRY
+	BEGIN TRANSACTION;
+	IF NOT EXISTS (SELECT 1 FROM msdb.dbo.syscategories WHERE name = N'Database Maintenance' AND category_class = 1)
+		EXEC msdb.dbo.sp_add_category @class = N'JOB', @type = N'LOCAL', @name = N'Database Maintenance';
+	DECLARE @job_id uniqueidentifier, @schedule_id int, @command nvarchar(max);
+	DECLARE @owner sysname = IIF(IS_SRVROLEMEMBER(N'sysadmin') = 1, SUSER_SNAME(0x01), SUSER_SNAME());
+	EXEC msdb.dbo.sp_add_job @job_name = N'Nightly O''Shop', @enabled = 1, @description = N'Backups scheduled with SSMW.', @category_name = N'Database Maintenance', @owner_login_name = @owner, @notify_level_eventlog = 2, @job_id = @job_id OUTPUT;
+	SET @command = N'DECLARE @db sysname = N''Sh/op'';
+-- A missing database must fail the step (BACKUP raises it), not be skipped as "not the preferred replica".
+IF DB_ID(@db) IS NULL OR sys.fn_hadr_backup_is_preferred_replica(@db) = 1
+BEGIN
+	DECLARE @file nvarchar(4000) = N''/var/opt/mssql/backup/Sh_op_FULL_11d5cf40_'' + REPLACE(REPLACE(REPLACE(REPLACE(CONVERT(nvarchar(23), SYSUTCDATETIME(), 126), N''-'', N''''), N'':'', N''''), N''T'', N''_''), N''.'', N'''') + N''.bak'';
+	BACKUP DATABASE @db
+	TO DISK = @file
+	WITH NOFORMAT,
+		NOINIT,
+		NAME = N''Sh/op-Full Database Backup'',
+		CHECKSUM;
+	IF @@ERROR <> 0
+		RETURN;
+	RESTORE VERIFYONLY FROM DISK = @file WITH FILE = 1, CHECKSUM;
+END;
+';
+	EXEC msdb.dbo.sp_add_jobstep @job_id = @job_id, @step_name = N'1. Back up Sh/op', @subsystem = N'TSQL', @database_name = N'master', @command = @command, @on_success_action = 1, @on_fail_action = 2;
+	EXEC msdb.dbo.sp_add_schedule @schedule_name = N'Nightly O''Shop', @freq_type = 4, @freq_interval = 1, @freq_subday_type = 1, @freq_subday_interval = 0, @freq_recurrence_factor = 0, @active_start_time = 13000, @active_end_time = 235959, @owner_login_name = @owner, @schedule_id = @schedule_id OUTPUT;
+	EXEC msdb.dbo.sp_attach_schedule @job_id = @job_id, @schedule_id = @schedule_id;
+	EXEC msdb.dbo.sp_add_jobserver @job_id = @job_id, @server_name = N'(local)';
+	COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+	IF @@TRANCOUNT > 0
+		ROLLBACK TRANSACTION;
+	THROW;
+END CATCH;
+GO

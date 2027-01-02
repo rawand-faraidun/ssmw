@@ -1,0 +1,48 @@
+---
+source: crates/ssmw-scripting/src/import.rs
+expression: "format!(\"{}\\n{}\\n{}\\n{}\", i.begin().expect(\"names\"),\ni.batch(&rows).expect(\"names\"), Import\n{ json: false, ..i.clone() }.batch(&rows).expect(\"names\"),\ni.finish().expect(\"names\"))"
+---
+SET NOCOUNT ON;
+SET DATEFORMAT ymd;
+DROP TABLE IF EXISTS [#ssmw_import];
+SELECT CAST(0 AS bigint) AS [ssmw line], [Id], [Note], [Bytes]
+INTO [#ssmw_import]
+FROM [dbo].[It's]]]
+WHERE 1 = 0
+UNION ALL
+SELECT CAST(0 AS bigint), [Id], [Note], [Bytes]
+FROM [dbo].[It's]]]
+WHERE 1 = 0;
+
+INSERT [#ssmw_import] ([ssmw line], [Id], [Note], [Bytes])
+SELECT s.n, s.c0, s.c1, CONVERT(varbinary(max), s.c2, CASE WHEN s.c2 LIKE N'0x%' THEN 1 ELSE 2 END)
+FROM OPENJSON(N'[[2,"1","O''Brien \"x\"\u000a\\",null],[3,"2",null,null]]') WITH (
+	n bigint '$[0]',
+	c0 nvarchar(max) '$[1]',
+	c1 nvarchar(max) '$[2]',
+	c2 nvarchar(max) '$[3]'
+) AS s;
+
+INSERT [#ssmw_import] ([ssmw line], [Id], [Note], [Bytes])
+SELECT s.n, s.c0, s.c1, CONVERT(varbinary(max), s.c2, CASE WHEN s.c2 LIKE N'0x%' THEN 1 ELSE 2 END)
+FROM (VALUES
+	(2, N'1', N'O''Brien "x"
+\', CAST(NULL AS nvarchar(max))),
+	(3, N'2', CAST(NULL AS nvarchar(max)), CAST(NULL AS nvarchar(max)))
+) AS s (n, c0, c1, c2);
+
+SET NOCOUNT ON;
+SET XACT_ABORT ON;
+DECLARE @rows bigint;
+BEGIN TRANSACTION;
+DELETE FROM [dbo].[It's]]];
+SET IDENTITY_INSERT [dbo].[It's]]] ON;
+INSERT [dbo].[It's]]] ([Id], [Note], [Bytes])
+SELECT [Id], [Note], [Bytes]
+FROM [#ssmw_import]
+ORDER BY [ssmw line];
+SET @rows = ROWCOUNT_BIG();
+SET IDENTITY_INSERT [dbo].[It's]]] OFF;
+COMMIT TRANSACTION;
+DROP TABLE [#ssmw_import];
+SELECT @rows AS imported;
