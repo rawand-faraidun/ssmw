@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows
 After 0.1.0 the entries are made from the commit messages by release-plz.
 
 ## [Unreleased]
+## [0.1.0](https://github.com/rawand-faraidun/ssmw/releases/tag/v0.1.0) - 2027-01-02
 
 The first release: SQL Server Management Workbench, to manage Microsoft SQL Server and Azure SQL on any system. It comes
 as a **web version** (a container image of about 20 MB, or one program file) and as a **desktop app** (macOS, Windows,
