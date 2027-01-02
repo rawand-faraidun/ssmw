@@ -159,6 +159,38 @@ serverTest('back up, its history, and restore as another database', async ({ pag
 	await expect(restoring.getByRole('status')).toContainText('Query executed successfully')
 })
 
+test('a folder typed in the file browser stays when the server answers late', async ({ page }) => {
+	test.skip(inApp, 'changes what a browser does')
+	let late = 0
+	await page.routeWebSocket(/\/ws$/, ws => {
+		const server = ws.connectToServer()
+		server.onMessage(message => {
+			if (late) setTimeout(() => ws.send(message), late)
+			else ws.send(message)
+		})
+	})
+	await signIn(page)
+	await connectServer(page, `E2E late ${Date.now()}`)
+	await expect(queryWindow(page).getByRole('status')).toContainText('Ready', { timeout: 20_000 })
+	await page
+		.getByRole('tree', { name: 'Object Explorer' })
+		.getByRole('button', { name: /^Databases$/ })
+		.first()
+		.click({ button: 'right' })
+	late = 2000
+	await page.getByRole('menuitem', { name: 'Restore Database…' }).click()
+	await page.getByRole('form', { name: 'Restore Database' }).getByRole('button', { name: 'Browse…' }).click()
+	const picker = page.getByRole('dialog', { name: 'Locate file on the server' })
+	const folder = picker.getByLabel('Folder', { exact: true })
+	await folder.fill('/var/opt/mssql')
+	// The server's own folder is listed meanwhile; what was typed waits for Enter.
+	await expect(picker.getByRole('table')).toBeVisible({ timeout: 20_000 })
+	await expect(folder).toHaveValue('/var/opt/mssql')
+	await folder.press('Enter')
+	await expect(picker.getByRole('row', { name: /^data/ })).toBeVisible({ timeout: 20_000 })
+	await expect(folder).toHaveValue('/var/opt/mssql')
+})
+
 test('restores to a marked transaction, a step at a time', async ({ page }) => {
 	const db = `SsmwE2EMarks${Date.now()}`
 	const file = `/var/opt/mssql/backup/${db}.bak`

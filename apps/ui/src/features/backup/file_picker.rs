@@ -124,6 +124,14 @@ pub(crate) fn FilePickerDialog(
 			}
 		});
 	}
+	// What is typed in *Folder* and not gone to yet: an answer that comes meanwhile must not replace it.
+	let typed = RwSignal::new(None::<String>);
+	let go_to_typed = move || {
+		if let Some(place) = typed.try_get_untracked().flatten() {
+			typed.set(None);
+			path.set(place);
+		}
+	};
 	let folder = RwSignal::new(None::<Result<ServerFolder, String>>);
 	let drives = RwSignal::new(Vec::<ServerDrive>::new());
 	// The name of a folder to create in the current one (`Some` while its field shows).
@@ -253,8 +261,14 @@ pub(crate) fn FilePickerDialog(
 					class="grow"
 					aria-label=t!("Folder")
 					use:takes_focus
-					prop:value=move || path.get()
-					on:change=move |ev| path.set(event_target_value(&ev))
+					prop:value=move || typed.get().unwrap_or_else(|| path.get())
+					on:input=move |ev| typed.set(Some(event_target_value(&ev)))
+					on:keydown=move |ev| {
+						if ev.key() == "Enter" {
+							go_to_typed();
+						}
+					}
+					on:blur=move |_| go_to_typed()
 				/>
 				<span class="hint">{free}</span>
 				<button
