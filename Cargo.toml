@@ -66,7 +66,7 @@ flate2 = "1.1.10"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4.3"
 mimalloc = { version = "0.1.52", default-features = false }
-mssql-tds = { version = "0.3.0", default-features = false }
+mssql-tds = { version = "0.5.0", default-features = false }
 native-tls = "0.2.18"
 openssl = { version = "0.10.82", features = ["vendored"] }
 quick-xml = "0.42.0"
