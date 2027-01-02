@@ -1,6 +1,6 @@
 # SSMW development image: Rust + WASM + musl cross toolchain, go-sqlcmd.
 # Also used by CI and by `cargo xtask` helpers that run builds in a container.
-FROM rust:1.99.1-slim-trixie
+FROM rust:1.101.0-slim-trixie
 
 ARG USERNAME=vscode
 ARG USER_UID=1000
